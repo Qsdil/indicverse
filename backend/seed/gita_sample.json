@@ -1,0 +1,1406 @@
+{
+  "label": "sample",
+  "source_url": [
+    "https://sa.wikisource.org/w/index.php?oldid=408369",
+    "https://en.wikisource.org/w/index.php?oldid=9206900",
+    "https://sa.wikisource.org/w/index.php?oldid=333675",
+    "https://en.wikisource.org/w/index.php?oldid=9815155"
+  ],
+  "retrieved_at": "2026-12-19T00:33:50+00:00",
+  "licence_note": "Sanskrit: the Bhagavad Gita is an ancient work in the public domain. The text is the transcription on Sanskrit Wikisource, which does not name its printed edition. English: Annie Besant, The Bhagavad-Gita, 4th edition, G. A. Natesan, Madras, 1922, from English Wikisource. It is in the public domain in the United States (published before 1931) and in countries with a term of life plus 70 years or less (Besant died in 1933). Wikisource site text has the licence CC BY-SA 4.0.",
+  "edition_code": "BG-SAMPLE",
+  "area": "gita_yoga",
+  "passages": [
+    {
+      "ref": "BG 2.1",
+      "chapter": 2,
+      "verse": 1,
+      "padas": [
+        "सञ्जय उवाच",
+        "तं तथा कृपयाविष्टमश्रुपूर्णाकुलेक्षणम् ।",
+        "विषीदन्तमिदं वाक्यमुवाच मधुसूदनः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.2",
+      "chapter": 2,
+      "verse": 2,
+      "padas": [
+        "श्रीभगवानुवाच",
+        "कुतस्त्वा कश्मलमिदं विषमे समुपस्थितम् ।",
+        "अनार्यजुष्टमस्वर्ग्यमकीर्तिकरमर्जुन ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.3",
+      "chapter": 2,
+      "verse": 3,
+      "padas": [
+        "क्लैब्यं मा स्म गमः पार्थ नैतत्त्वय्युपपद्यते ।",
+        "क्षुद्रं हृदयदौर्बल्यं त्यक्त्वोत्तिष्ठ परन्तप ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.4",
+      "chapter": 2,
+      "verse": 4,
+      "padas": [
+        "अर्जुन उवाच",
+        "कथं भीष्ममहं संख्ये द्रोणं च मधुसूदन ।",
+        "इषुभिः प्रति योत्स्यामि पूजार्हावरिसूदन ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.5",
+      "chapter": 2,
+      "verse": 5,
+      "padas": [
+        "गुरूनहत्वा हि महानुभावान् श्रेयो भोक्तुं भैक्ष्यमपीह लोके ।",
+        "हत्वार्थकामांस्तु गुरूनिहैव भुञ्जीय भोगान् रुधिरप्रदिग्धान् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.6",
+      "chapter": 2,
+      "verse": 6,
+      "padas": [
+        "न चैतद्विद्मः कतरन्नो गरीयो यद्वा जयेम यदि वा नो जयेयुः ।",
+        "यानेव हत्वा न जिजीविषाम- स्तेऽवस्थिताः प्रमुखे धार्तराष्ट्राः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.7",
+      "chapter": 2,
+      "verse": 7,
+      "padas": [
+        "कार्पण्यदोषोपहतस्वभावः पृच्छामि त्वां धर्मसम्मूढचेताः ।",
+        "यच्छ्रेयः स्यान्निश्चितं ब्रूहि तन्मे शिष्यस्तेऽहं शाधि मां त्वां प्रपन्नम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.8",
+      "chapter": 2,
+      "verse": 8,
+      "padas": [
+        "न हि प्रपश्यामि ममापनुद्याद् यच्छोकमुच्छोषणमिन्द्रियाणाम् ।",
+        "अवाप्य भूमावसपत्नमृद्धं राज्यं सुराणामपि चाधिपत्यम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.9",
+      "chapter": 2,
+      "verse": 9,
+      "padas": [
+        "सञ्जय उवाच",
+        "एवमुक्त्वा हृषीकेशं गुडाकेशः परन्तप ।",
+        "न योत्स्य इति गोविन्दमुक्त्वा तूष्णीं बभूव ह ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.10",
+      "chapter": 2,
+      "verse": 10,
+      "padas": [
+        "तमुवाच हृषीकेशः प्रहसन्निव भारत ।",
+        "सेनयोरुभयोर्मध्ये विषीदन्तमिदं वचः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.11",
+      "chapter": 2,
+      "verse": 11,
+      "padas": [
+        "श्रीभगवानुवाच",
+        "अशोच्यानन्वशोचस्त्वं प्रज्ञावादांश्च भाषसे ।",
+        "गतासूनगतासूंश्च नानुशोचन्ति पण्डिताः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.12",
+      "chapter": 2,
+      "verse": 12,
+      "padas": [
+        "न त्वेवाहं जातु नासं न त्वं नेमे जनाधिपाः ।",
+        "न चैव न भविष्यामः सर्वे वयमतः परम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.13",
+      "chapter": 2,
+      "verse": 13,
+      "padas": [
+        "देहिनोऽस्मिन्यथा देहे कौमारं यौवनं जरा ।",
+        "तथा देहान्तरप्राप्तिर्धीरस्तत्र न मुह्यति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.14",
+      "chapter": 2,
+      "verse": 14,
+      "padas": [
+        "मात्रास्पर्शास्तु कौन्तेय शीतोष्णसुखदुःखदाः ।",
+        "आगमापायिनोऽनित्यास्तांस्तितिक्षस्व भारत ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.15",
+      "chapter": 2,
+      "verse": 15,
+      "padas": [
+        "यं हि न व्यथयन्त्येते पुरुषं पुरुषर्षभ ।",
+        "समदुःखसुखं धीरं सोऽमृतत्वाय कल्पते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.16",
+      "chapter": 2,
+      "verse": 16,
+      "padas": [
+        "नासतो विद्यते भावो नाभावो विद्यते सतः ।",
+        "उभयोरपि दृष्टोऽन्तस्त्वनयोस्तत्त्वदर्शिभिः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.17",
+      "chapter": 2,
+      "verse": 17,
+      "padas": [
+        "अविनाशि तु तद्विद्धि येन सर्वमिदं ततम् ।",
+        "विनाशमव्ययस्यास्य न कश्चित्कर्तुमर्हति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.18",
+      "chapter": 2,
+      "verse": 18,
+      "padas": [
+        "अन्तवन्त इमे देहा नित्यस्योक्ताः शरीरिणः ।",
+        "अनाशिनोऽप्रमेयस्य तस्माद्युध्यस्व भारत ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.19",
+      "chapter": 2,
+      "verse": 19,
+      "padas": [
+        "य एनं वेत्ति हन्तारं यश्चैनं मन्यते हतम् ।",
+        "उभौ तौ न विजानीतो नायं हन्ति न हन्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.20",
+      "chapter": 2,
+      "verse": 20,
+      "padas": [
+        "न जायते म्रियते वा कदाचिन्नायं भूत्वा भविता वा न भूयः ।",
+        "अजो नित्यः शाश्वतोऽयं पुराणो न हन्यते हन्यमाने शरीरे ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.21",
+      "chapter": 2,
+      "verse": 21,
+      "padas": [
+        "वेदाविनाशिनं नित्यं य एनमजमव्ययम् ।",
+        "कथं स पुरुषः पार्थ कं घातयति हन्ति कम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.22",
+      "chapter": 2,
+      "verse": 22,
+      "padas": [
+        "वासांसि जीर्णानि यथा विहाय नवानि गृह्णाति नरोऽपराणि ।",
+        "तथा शरीराणि विहाय जीर्णान्यन्यानि संयाति नवानि देही ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.23",
+      "chapter": 2,
+      "verse": 23,
+      "padas": [
+        "नैनं छिन्दन्ति शस्त्राणि नैनं दहति पावकः ।",
+        "न चैनं क्लेदयन्त्यापो न शोषयति मारुतः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.24",
+      "chapter": 2,
+      "verse": 24,
+      "padas": [
+        "अच्छेद्योऽयमदाह्योऽयमक्लेद्योऽशोष्य एव च ।",
+        "नित्यः सर्वगतः स्थाणुरचलोऽयं सनातनः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.25",
+      "chapter": 2,
+      "verse": 25,
+      "padas": [
+        "अव्यक्तोऽयमचिन्त्योऽयमविकार्योऽयमुच्यते ।",
+        "तस्मादेवं विदित्वैनं नानुशोचितुमर्हसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.26",
+      "chapter": 2,
+      "verse": 26,
+      "padas": [
+        "अथ चैनं नित्यजातं नित्यं वा मन्यसे मृतम् ।",
+        "तथापि त्वं महाबाहो नैवं शोचितुमर्हसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.27",
+      "chapter": 2,
+      "verse": 27,
+      "padas": [
+        "जातस्य हि ध्रुवो मृत्युर्ध्रुवं जन्म मृतस्य च ।",
+        "तस्मादपरिहार्येऽर्थे न त्वं शोचितुमर्हसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.28",
+      "chapter": 2,
+      "verse": 28,
+      "padas": [
+        "अव्यक्तादीनि भूतानि व्यक्तमध्यानि भारत ।",
+        "अव्यक्तनिधनान्येव तत्र का परिदेवना ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.29",
+      "chapter": 2,
+      "verse": 29,
+      "padas": [
+        "आश्चर्यवत्पश्यति कश्चिदेनमाश्चर्यवद्वदति तथैव चान्यः ।",
+        "आश्चर्यवच्चैनमन्यः शृणोति श्रुत्वाप्येनं वेद न चैव कश्चित् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.30",
+      "chapter": 2,
+      "verse": 30,
+      "padas": [
+        "देही नित्यमवध्योऽयं देहे सर्वस्य भारत ।",
+        "तस्मात्सर्वाणि भूतानि न त्वं शोचितुमर्हसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.31",
+      "chapter": 2,
+      "verse": 31,
+      "padas": [
+        "स्वधर्ममपि चावेक्ष्य न विकम्पितुमर्हसि ।",
+        "धर्म्याद्धि युद्धाच्छ्रेयोऽन्यत्क्षत्रियस्य न विद्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.32",
+      "chapter": 2,
+      "verse": 32,
+      "padas": [
+        "यदृच्छया चोपपन्नं स्वर्गद्वारमपावृतम् ।",
+        "सुखिनः क्षत्रियाः पार्थ लभन्ते युद्धमीदृशम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.33",
+      "chapter": 2,
+      "verse": 33,
+      "padas": [
+        "अथ चेत्त्वमिमं धर्म्यं संग्रामं न करिष्यसि ।",
+        "ततः स्वधर्मं कीर्तिं च हित्वा पापमवाप्स्यसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.34",
+      "chapter": 2,
+      "verse": 34,
+      "padas": [
+        "अकीर्तिं चापि भूतानि कथयिष्यन्ति तेऽव्ययाम् ।",
+        "सम्भावितस्य चाकीर्तिर्मरणादतिरिच्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.35",
+      "chapter": 2,
+      "verse": 35,
+      "padas": [
+        "भयाद्रणादुपरतं मंस्यन्ते त्वां महारथाः ।",
+        "येषां च त्वं बहुमतो भूत्वा यास्यसि लाघवम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.36",
+      "chapter": 2,
+      "verse": 36,
+      "padas": [
+        "अवाच्यवादांश्च बहून्वदिष्यन्ति तवाहिताः ।",
+        "निन्दन्तस्तव सामर्थ्यं ततो दुःखतरं नु किम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.37",
+      "chapter": 2,
+      "verse": 37,
+      "padas": [
+        "हतो वा प्राप्स्यसि स्वर्गं जित्वा वा भोक्ष्यसे महीम् ।",
+        "तस्मादुत्तिष्ठ कौन्तेय युद्धाय कृतनिश्चयः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.38",
+      "chapter": 2,
+      "verse": 38,
+      "padas": [
+        "सुखदुःखे समे कृत्वा लाभालाभौ जयाजयौ ।",
+        "ततो युद्धाय युज्यस्व नैवं पापमवाप्स्यसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.39",
+      "chapter": 2,
+      "verse": 39,
+      "padas": [
+        "एषा तेऽभिहिता सांख्ये बुद्धिर्योगे त्विमां शृणु ।",
+        "बुद्ध्या युक्तो यया पार्थ कर्मबन्धं प्रहास्यसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.40",
+      "chapter": 2,
+      "verse": 40,
+      "padas": [
+        "नेहाभिक्रमनाशोऽस्ति प्रत्यवायो न विद्यते ।",
+        "स्वल्पमप्यस्य धर्मस्य त्रायते महतो भयात् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.41",
+      "chapter": 2,
+      "verse": 41,
+      "padas": [
+        "व्यवसायात्मिका बुद्धिरेकेह कुरुनन्दन ।",
+        "बहुशाखा ह्यनन्ताश्च बुद्धयोऽव्यवसायिनाम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.42",
+      "chapter": 2,
+      "verse": 42,
+      "padas": [
+        "यामिमां पुष्पितां वाचं प्रवदन्त्यविपश्चितः ।",
+        "वेदवादरताः पार्थ नान्यदस्तीति वादिनः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.43",
+      "chapter": 2,
+      "verse": 43,
+      "padas": [
+        "कामात्मानः स्वर्गपरा जन्मकर्मफलप्रदाम् ।",
+        "क्रियाविशेषबहुलां भोगैश्वर्यगतिं प्रति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.44",
+      "chapter": 2,
+      "verse": 44,
+      "padas": [
+        "भोगैश्वर्यप्रसक्तानां तयापहृतचेतसाम् ।",
+        "व्यवसायात्मिका बुद्धिः समाधौ न विधीयते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.45",
+      "chapter": 2,
+      "verse": 45,
+      "padas": [
+        "त्रैगुण्यविषया वेदा निस्त्रैगुण्यो भवार्जुन ।",
+        "निर्द्वन्द्वो नित्यसत्त्वस्थो निर्योगक्षेम आत्मवान् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.46",
+      "chapter": 2,
+      "verse": 46,
+      "padas": [
+        "यावानर्थ उदपाने सर्वतः संप्लुतोदके ।",
+        "तावान्सर्वेषु वेदेषु ब्राह्मणस्य विजानतः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.47",
+      "chapter": 2,
+      "verse": 47,
+      "padas": [
+        "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन ।",
+        "मा कर्मफलहेतुर्भूर्मा ते सङ्गोऽस्त्वकर्मणि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.48",
+      "chapter": 2,
+      "verse": 48,
+      "padas": [
+        "योगस्थः कुरु कर्माणि सङ्गं त्यक्त्वा धनंजय ।",
+        "सिद्ध्यसिद्ध्योः समो भूत्वा समत्वं योग उच्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.49",
+      "chapter": 2,
+      "verse": 49,
+      "padas": [
+        "दूरेण ह्यवरं कर्म बुद्धियोगाद्धनंजय ।",
+        "बुद्धौ शरणमन्विच्छ कृपणाः फलहेतवः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.50",
+      "chapter": 2,
+      "verse": 50,
+      "padas": [
+        "बुद्धियुक्तो जहातीह उभे सुकृतदुष्कृते ।",
+        "तस्माद्योगाय युज्यस्व योगः कर्मसु कौशलम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.51",
+      "chapter": 2,
+      "verse": 51,
+      "padas": [
+        "कर्मजं बुद्धियुक्ता हि फलं त्यक्त्वा मनीषिणः ।",
+        "जन्मबन्धविनिर्मुक्ताः पदं गच्छन्त्यनामयम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.52",
+      "chapter": 2,
+      "verse": 52,
+      "padas": [
+        "यदा ते मोहकलिलं बुद्धिर्व्यतितरिष्यति ।",
+        "तदा गन्तासि निर्वेदं श्रोतव्यस्य श्रुतस्य च ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.53",
+      "chapter": 2,
+      "verse": 53,
+      "padas": [
+        "श्रुतिविप्रतिपन्ना ते यदा स्थास्यति निश्चला ।",
+        "समाधावचला बुद्धिस्तदा योगमवाप्स्यसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.54",
+      "chapter": 2,
+      "verse": 54,
+      "padas": [
+        "अर्जुन उवाच",
+        "स्थितप्रज्ञस्य का भाषा समाधिस्थस्य केशव ।",
+        "स्थितधीः किं प्रभाषेत किमासीत व्रजेत किम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.55",
+      "chapter": 2,
+      "verse": 55,
+      "padas": [
+        "श्रीभगवानुवाच",
+        "प्रजहाति यदा कामान्सर्वान्पार्थ मनोगतान् ।",
+        "आत्मन्येवात्मना तुष्टः स्थितप्रज्ञस्तदोच्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.56",
+      "chapter": 2,
+      "verse": 56,
+      "padas": [
+        "दुःखेष्वनुद्विग्नमनाः सुखेषु विगतस्पृहः ।",
+        "वीतरागभयक्रोधः स्थितधीर्मुनिरुच्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.57",
+      "chapter": 2,
+      "verse": 57,
+      "padas": [
+        "यः सर्वत्रानभिस्नेहस्तत्तत्प्राप्य शुभाशुभम् ।",
+        "नाभिनन्दति न द्वेष्टि तस्य प्रज्ञा प्रतिष्ठिता ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.58",
+      "chapter": 2,
+      "verse": 58,
+      "padas": [
+        "यदा संहरते चायं कूर्मोऽङ्गानीव सर्वशः ।",
+        "इन्द्रियाणीन्द्रियार्थेभ्यस्तस्य प्रज्ञा प्रतिष्ठिता ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.59",
+      "chapter": 2,
+      "verse": 59,
+      "padas": [
+        "विषया विनिवर्तन्ते निराहारस्य देहिनः ।",
+        "रसवर्जं रसोऽप्यस्य परं दृष्ट्वा निवर्तते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.60",
+      "chapter": 2,
+      "verse": 60,
+      "padas": [
+        "यततो ह्यपि कौन्तेय पुरुषस्य विपश्चितः ।",
+        "इन्द्रियाणि प्रमाथीनि हरन्ति प्रसभं मनः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.61",
+      "chapter": 2,
+      "verse": 61,
+      "padas": [
+        "तानि सर्वाणि संयम्य युक्त आसीत मत्परः ।",
+        "वशे हि यस्येन्द्रियाणि तस्य प्रज्ञा प्रतिष्ठिता ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.62",
+      "chapter": 2,
+      "verse": 62,
+      "padas": [
+        "ध्यायतो विषयान्पुंसः सङ्गस्तेषूपजायते ।",
+        "सङ्गात्संजायते कामः कामात्क्रोधोऽभिजायते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.63",
+      "chapter": 2,
+      "verse": 63,
+      "padas": [
+        "क्रोधाद्भवति संमोहः संमोहात्स्मृतिविभ्रमः ।",
+        "स्मृतिभ्रंशाद्बुद्धिनाशो बुद्धिनाशात्प्रणश्यति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.64",
+      "chapter": 2,
+      "verse": 64,
+      "padas": [
+        "रागद्वेषवियुक्तैस्तु विषयानिन्द्रियैश्चरन् ।",
+        "आत्मवश्यैर्विधेयात्मा प्रसादमधिगच्छति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.65",
+      "chapter": 2,
+      "verse": 65,
+      "padas": [
+        "प्रसादे सर्वदुःखानां हानिरस्योपजायते ।",
+        "प्रसन्नचेतसो ह्याशु बुद्धिः पर्यवतिष्ठते ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.66",
+      "chapter": 2,
+      "verse": 66,
+      "padas": [
+        "नास्ति बुद्धिरयुक्तस्य न चायुक्तस्य भावना ।",
+        "न चाभावयतः शान्तिरशान्तस्य कुतः सुखम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.67",
+      "chapter": 2,
+      "verse": 67,
+      "padas": [
+        "इन्द्रियाणां हि चरतां यन्मनोऽनु विधीयते ।",
+        "तदस्य हरति प्रज्ञां वायुर्नावमिवाम्भसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.68",
+      "chapter": 2,
+      "verse": 68,
+      "padas": [
+        "तस्माद्यस्य महाबाहो निगृहीतानि सर्वशः ।",
+        "इन्द्रियाणीन्द्रियार्थेभ्यस्तस्य प्रज्ञा प्रतिष्ठिता ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.69",
+      "chapter": 2,
+      "verse": 69,
+      "padas": [
+        "या निशा सर्वभूतानां तस्यां जागर्ति संयमी ।",
+        "यस्यां जाग्रति भूतानि सा निशा पश्यतो मुनेः ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.70",
+      "chapter": 2,
+      "verse": 70,
+      "padas": [
+        "आपूर्यमाणमचलप्रतिष्ठं समुद्रमापः प्रविशन्ति यद्वत् ।",
+        "तद्वत्कामा यं प्रविशन्ति सर्वे स शान्तिमाप्नोति न कामकामी ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.71",
+      "chapter": 2,
+      "verse": 71,
+      "padas": [
+        "विहाय कामान्यः सर्वान् पुमांश्चरति निःस्पृहः ।",
+        "निर्ममो निरहंकारः स शान्तिमधिगच्छति ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.72",
+      "chapter": 2,
+      "verse": 72,
+      "padas": [
+        "एषा ब्राह्मी स्थितिः पार्थ नैनां प्राप्य विमुह्यति ।",
+        "स्थित्वास्यामन्तकालेऽपि ब्रह्मनिर्वाणमृच्छति ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.1",
+      "chapter": 12,
+      "verse": 1,
+      "padas": [
+        "अर्जुन उवाच",
+        "एवं सततयुक्ता ये भक्तास्त्वां पर्युपासते ।",
+        "ये चाप्यक्षरमव्यक्तं तेषां के योगवित्तमाः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.2",
+      "chapter": 12,
+      "verse": 2,
+      "padas": [
+        "श्रीभगवानुवाच",
+        "मय्यावेश्य मनो ये मां नित्ययुक्ता उपासते ।",
+        "श्रद्धया परयोपेतास्ते मे युक्ततमा मताः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.3",
+      "chapter": 12,
+      "verse": 3,
+      "padas": [
+        "ये त्वक्षरमनिर्देश्यमव्यक्तं पर्युपासते ।",
+        "सर्वत्रगमचिन्त्यं च कूटस्थमचलं ध्रुवम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.4",
+      "chapter": 12,
+      "verse": 4,
+      "padas": [
+        "संनियम्येन्द्रियग्रामं सर्वत्र समबुद्धयः ।",
+        "ते प्राप्नुवन्ति मामेव सर्वभूतहिते रताः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.5",
+      "chapter": 12,
+      "verse": 5,
+      "padas": [
+        "क्लेशोऽधिकतरस्तेषामव्यक्तासक्तचेतसाम् ।",
+        "अव्यक्ता हि गतिर्दुःखं देहवद्भिरवाप्यते ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.6",
+      "chapter": 12,
+      "verse": 6,
+      "padas": [
+        "ये तु सर्वाणि कर्माणि मयि संन्यस्य मत्पराः ।",
+        "अनन्येनैव योगेन मां ध्यायन्त उपासते ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.7",
+      "chapter": 12,
+      "verse": 7,
+      "padas": [
+        "तेषामहं समुद्धर्ता मृत्युसंसारसागरात् ।",
+        "भवामि नचिरात्पार्थ मय्यावेशितचेतसाम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.8",
+      "chapter": 12,
+      "verse": 8,
+      "padas": [
+        "मय्येव मन आधत्स्व मयि बुद्धिं निवेशय ।",
+        "निवसिष्यसि मय्येव अत ऊर्ध्वं न संशयः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.9",
+      "chapter": 12,
+      "verse": 9,
+      "padas": [
+        "अथ चित्तं समाधातुं न शक्नोषि मयि स्थिरम् ।",
+        "अभ्यासयोगेन ततो मामिच्छाप्तुं धनंजय ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.10",
+      "chapter": 12,
+      "verse": 10,
+      "padas": [
+        "अभ्यासेऽप्यसमर्थोऽसि मत्कर्मपरमो भव ।",
+        "मदर्थमपि कर्माणि कुर्वन्सिद्धिमवाप्स्यसि ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.11",
+      "chapter": 12,
+      "verse": 11,
+      "padas": [
+        "अथैतदप्यशक्तोऽसि कर्तुं मद्योगमाश्रितः ।",
+        "सर्वकर्मफलत्यागं ततः कुरु यतात्मवान् ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.12",
+      "chapter": 12,
+      "verse": 12,
+      "padas": [
+        "श्रेयो हि ज्ञानमभ्यासाज्ज्ञानाद्ध्यानं विशिष्यते ।",
+        "ध्यानात्कर्मफलत्यागस्त्यागाच्छान्तिरनन्तरम् ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.13",
+      "chapter": 12,
+      "verse": 13,
+      "padas": [
+        "अद्वेष्टा सर्वभूतानां मैत्रः करुण एव च ।",
+        "निर्ममो निरहंकारः समदुःखसुखः क्षमी ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.14",
+      "chapter": 12,
+      "verse": 14,
+      "padas": [
+        "संतुष्टः सततं योगी यतात्मा दृढनिश्चयः ।",
+        "मय्यर्पितमनोबुद्धिर्यो मद्भक्तः स मे प्रियः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.15",
+      "chapter": 12,
+      "verse": 15,
+      "padas": [
+        "यस्मान्नोद्विजते लोको लोकान्नोद्विजते च यः ।",
+        "हर्षामर्षभयोद्वेगैर्मुक्तो यः स च मे प्रियः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.16",
+      "chapter": 12,
+      "verse": 16,
+      "padas": [
+        "अनपेक्षः शुचिर्दक्ष उदासीनो गतव्यथः ।",
+        "सर्वारम्भपरित्यागी यो मद्भक्तः स मे प्रियः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.17",
+      "chapter": 12,
+      "verse": 17,
+      "padas": [
+        "यो न हृष्यति न द्वेष्टि न शोचति न काङ्क्षति ।",
+        "शुभाशुभपरित्यागी भक्तिमान्यः स मे प्रियः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.18",
+      "chapter": 12,
+      "verse": 18,
+      "padas": [
+        "समः शत्रौ च मित्रे च तथा मानापमानयोः ।",
+        "शीतोष्णसुखदुःखेषु समः सङ्गविवर्जितः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.19",
+      "chapter": 12,
+      "verse": 19,
+      "padas": [
+        "तुल्यनिन्दास्तुतिर्मौनी सन्तुष्टो येन केनचित् ।",
+        "अनिकेतः स्थिरमतिर्भक्तिमान्मे प्रियो नरः ॥"
+      ]
+    },
+    {
+      "ref": "BG 12.20",
+      "chapter": 12,
+      "verse": 20,
+      "padas": [
+        "ये तु धर्म्यामृतमिदं यथोक्तं पर्युपासते ।",
+        "श्रद्दधाना मत्परमा भक्तास्तेऽतीव मे प्रियाः ॥"
+      ]
+    }
+  ],
+  "translations": [
+    {
+      "ref": "BG 2.1",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Sanjaya said: To him thus with pity overcome, with smarting brimming eyes, despondent, Madhusûdana spake these words:"
+    },
+    {
+      "ref": "BG 2.2",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Blessed Lord said: Whence hath this dejection befallen thee in this perilous strait, ignoble, heaven-closing, infamous, O Arjuna?"
+    },
+    {
+      "ref": "BG 2.3",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Yield not to impotence, O Partha! it doth not befit thee. Shake off this paltry faint-heartedness! Stand up, Parantapa!"
+    },
+    {
+      "ref": "BG 2.4",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Arjuna said: How, O Madhusûdana, shall I attack Bhîshma and Drona with arrows in battle, they who are worthy of reverence, O slayer of foes?"
+    },
+    {
+      "ref": "BG 2.5",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Better in this world to eat even the beggar's crust than to slay these most noble Gurus. Slaying these Gurus, our well-wishers, I should taste of blood-besprinkled feasts."
+    },
+    {
+      "ref": "BG 2.6",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Nor know I which for us be the better, that we conquer them or they conquer us—these, whom having slain we should not care to live, even these arrayed against us, the sons of Dhritarâshtra."
+    },
+    {
+      "ref": "BG 2.7",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "My heart is weighed down with the vice of faintness; my mind is confused as to duty. I ask thee which may be the better—that tell me decisively. I am thy disciple, suppliant to Thee; teach me."
+    },
+    {
+      "ref": "BG 2.8",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "For I see not that it would drive away this anguish that withers up my senses, if I should attain unrivalled monarchy on earth, or even the sovereignty of the Shining Ones."
+    },
+    {
+      "ref": "BG 2.9",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Sanjaya said: Gudâkesha, conqueror of his foes, having thus addressed Hrishîkesha and said to Govinda, \"I will not fight!\", became silent."
+    },
+    {
+      "ref": "BG 2.10",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Then Hrishîkesha, smiling, as it were, O Bhârata, spake these words to him, despondent, in the midst of the two armies:"
+    },
+    {
+      "ref": "BG 2.11",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Blessed Lord said: Thou grievest for those that should not be grieved for, yet speakest words of wisdom. The wise grieve neither for the living nor for the dead."
+    },
+    {
+      "ref": "BG 2.12",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Nor at any time verily was I not, nor thou, nor these princes of men, nor verily shall we ever cease to be, hereafter."
+    },
+    {
+      "ref": "BG 2.13",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "As the dweller in the body experienceth in the body childhood, youth, old age, so passeth he on to another body; the steadfast one grieveth not thereat."
+    },
+    {
+      "ref": "BG 2.14",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The contacts of matter, O son of Kuntî, giving cold and heat, pleasure and pain, they come and go, impermanent; endure them bravely, O Bhârata."
+    },
+    {
+      "ref": "BG 2.15",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The man whom these torment not, O chief of men, balanced in pain and pleasure, steadfast, he is fitted for immortality."
+    },
+    {
+      "ref": "BG 2.16",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The unreal hath no being; the real never ceaseth to be; the truth about both hath been perceived by the seers of the essence of things."
+    },
+    {
+      "ref": "BG 2.17",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Know That to be indestructible by whom all this is pervaded. Nor can any work the destruction of that imperishable One."
+    },
+    {
+      "ref": "BG 2.18",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "These bodies of the embodied One, who is eternal, indestructible and immeasurable, are known as finite. Therefore fight, O Bhârata."
+    },
+    {
+      "ref": "BG 2.19",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He who regardeth this as a slayer, and he who thinketh he is slain, both of them are ignorant. He slayeth not, nor is he slain."
+    },
+    {
+      "ref": "BG 2.20",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He is not born, nor doth he die; nor having been, ceaseth he any more to be; unborn, perpetual, eternal and ancient, he is not slain when the body is slaughtered."
+    },
+    {
+      "ref": "BG 2.21",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Who knoweth him indestructible, perpetual, unborn, undiminishing, how can that man slay, O Pârtha, or cause to be slain?"
+    },
+    {
+      "ref": "BG 2.22",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "As a man, casting off worn-out garments, taketh new ones, so the dweller in the body, casting off worn-out bodies, entereth into others that are new."
+    },
+    {
+      "ref": "BG 2.23",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Weapons cleave him not, nor fire burneth him, nor waters wet him, nor wind drieth him away."
+    },
+    {
+      "ref": "BG 2.24",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Uncleavable he, incombustible he, and indeed neither to be wetted nor dried away; perpetual, all-pervasive, stable, immovable, ancient."
+    },
+    {
+      "ref": "BG 2.25",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Unmanifest, unthinkable, immutable, he is called; therefore knowing him as such, thou shouldst not grieve."
+    },
+    {
+      "ref": "BG 2.26",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Or if thou thinkest of him as being constantly born and constantly dying, even then, O mighty-armed, thou shouldst not grieve."
+    },
+    {
+      "ref": "BG 2.27",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "For certain is death for the born, and certain is birth for the dead; therefore over the inevitable thou shouldst not grieve."
+    },
+    {
+      "ref": "BG 2.28",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Beings are unmanifest in their origin, manifest in their midmost state, O Bhârata, unmanifest likewise are they in dissolution. What room then for lamentation?"
+    },
+    {
+      "ref": "BG 2.29",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "As marvellous one regardeth him; as marvellous another speaketh thereof; as marvellous another heareth thereof; yet having heard none indeed understandeth."
+    },
+    {
+      "ref": "BG 2.30",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "This dweller in the body of everyone is ever invulnerable, O Bhârata; therefore thou shouldst not grieve for any creature."
+    },
+    {
+      "ref": "BG 2.31",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Further, looking to thine own duty thou shouldst not tremble; for there is nothing more welcome to a Kshattriya than righteous war."
+    },
+    {
+      "ref": "BG 2.32",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Happy the Kshattriyas, O Pârtha, who obtain such a fight, offered unsought as an open door to heaven."
+    },
+    {
+      "ref": "BG 2.33",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "But if thou wilt not carry on this righteous warfare, then casting away thine own duty and thine honour, thou wilt incur sin."
+    },
+    {
+      "ref": "BG 2.34",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Men will recount thy perpetual dishonour, and, to one highly esteemed, dishonour exceedeth death."
+    },
+    {
+      "ref": "BG 2.35",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The great car-warriors will think thee fled from the battle from fear, and thou, that wast highly thought of by them, wilt be lightly held."
+    },
+    {
+      "ref": "BG 2.36",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Many unseemly words will be spoken by thine enemies, slandering thy strength; what more painful than that?"
+    },
+    {
+      "ref": "BG 2.37",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Slain, thou wilt obtain heaven; victorious, thou wilt enjoy the earth; therefore stand up, O son of Kuntî, resolute to fight."
+    },
+    {
+      "ref": "BG 2.38",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Taking as equal pleasure and pain, gain and loss, victory and defeat, gird thee for the battle; thus thou shalt not incur sin."
+    },
+    {
+      "ref": "BG 2.39",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "This teaching set forth to thee is in accordance with the Sâñkhya; hear it now according to the Yoga, imbued with which teaching, O Pârtha, thou shalt cast away the bonds of action."
+    },
+    {
+      "ref": "BG 2.40",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "In this there is no loss of effort, nor is there transgression. Even a little of this knowledge protects from great fear."
+    },
+    {
+      "ref": "BG 2.41",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The determinate Reason is but one-pointed, O joy of the Kurus; many-branched and endless are the thoughts of the irresolute."
+    },
+    {
+      "ref": "BG 2.42",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Flowery speech is uttered by the foolish, rejoicing in the letter of the Vedas, O Pârtha, saying: \"There is naught but this\";"
+    },
+    {
+      "ref": "BG 2.43",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "With desire for self, with heaven for goal, they offer birth as the fruit of action, and prescribe many and various ceremonies for the attainment of pleasure and lordship."
+    },
+    {
+      "ref": "BG 2.44",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "For them who cling to pleasure and lordship, whose minds are captivated by such teaching, is not designed this determinate Reason, on contemplation steadily bent."
+    },
+    {
+      "ref": "BG 2.45",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Vedas deal with the three attributes; be thou above these three attributes, O Arjuna; beyond the pairs of opposites, ever steadfast in purity, careless of possessions, full of the Self."
+    },
+    {
+      "ref": "BG 2.46",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "All the Vedas are as useful to an enlightened Brâhmana as is a tank in a place covered all over with water."
+    },
+    {
+      "ref": "BG 2.47",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Thy business is with the action only, never with its fruits; so let not the fruit of action be thy motive, nor be thou to inaction attached."
+    },
+    {
+      "ref": "BG 2.48",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Perform action, O Dhananjaya, dwelling in union with the divine, renouncing attachments and balanced evenly in success and failure: equilibrium is called yoga."
+    },
+    {
+      "ref": "BG 2.49",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Far lower than the Yoga of Discrimination is action, O Dhananjaya. Take thou refuge in the Pure Reason; pitiable are they who work for fruit."
+    },
+    {
+      "ref": "BG 2.50",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "United to the Pure Reason one abandoneth here both good and evil deeds; therefore cleave thou to yoga; yoga is skill in action."
+    },
+    {
+      "ref": "BG 2.51",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Sages, united to the Pure Reason, renounce the fruit which action yieldeth, and, liberated from the bonds of birth, they go to the blissful seat."
+    },
+    {
+      "ref": "BG 2.52",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "When thy mind shall escape from this tangle of delusion, then thou shalt rise to indifference as to what has been heard and shall be heard."
+    },
+    {
+      "ref": "BG 2.53",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "When thy mind, bewildered by the Scriptures, shall stand immovable, fixed in contemplation, then shalt thou attain unto yoga."
+    },
+    {
+      "ref": "BG 2.54",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Arjuna said: What the mark, of him who is stable of mind, steadfast in contemplation, O Keshava? How doth the stable-minded talk, how doth he sit, how walk?"
+    },
+    {
+      "ref": "BG 2.55",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Blessed Lord said: When a man abandoneth, O Pârtha, all the desires of the heart, and is satisfied in the Self by the Self, then is he called stable in mind."
+    },
+    {
+      "ref": "BG 2.56",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He whose mind is free from anxiety amid pains, indifferent amid pleasures, loosed from passion, fear and anger, is called a sage of stable mind."
+    },
+    {
+      "ref": "BG 2.57",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He who on every side is without attachments, whatever hap of fair and foul, who neither likes nor dislikes, of such a one the understanding is well poised."
+    },
+    {
+      "ref": "BG 2.58",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "When, again, as a tortoise draws in on all sides its limbs, he withdraws his senses from the objects of sense, then is his understanding well poised."
+    },
+    {
+      "ref": "BG 2.59",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The objects of sense, but not the relish for them, turn away from an abstemious dweller in the body; and even relish turneth away from him after the Supreme is seen."
+    },
+    {
+      "ref": "BG 2.60",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "O son of Kuntî, the excited senses of even a wise man, though he be striving, impetuously carry away his mind."
+    },
+    {
+      "ref": "BG 2.61",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Having restrained them all, he should sit harmonised, I his supreme goal; for, whose senses are mastered, of him the understanding is well poised."
+    },
+    {
+      "ref": "BG 2.62",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Man, musing on the objects of sense, conceiveth an attachment to these; from attachment ariseth desire; from desire anger cometh forth;"
+    },
+    {
+      "ref": "BG 2.63",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "From anger proceedeth delusion; from delusion confused memory; from confused memory the destruction of Reason; from destruction of Reason he perishes."
+    },
+    {
+      "ref": "BG 2.64",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "But the disciplined self, moving among sense-objects with senses free from attraction and repulsion, mastered by the Self, goeth to peace."
+    },
+    {
+      "ref": "BG 2.65",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "In that Peace the extinction of all pains ariseth for him, for of him whose heart is peaceful the Reason soon attaineth equilibrium."
+    },
+    {
+      "ref": "BG 2.66",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "There is no Pure Reason for the non-harmonised, nor for the non-harmonised is there concentration; for him without concentration there is no peace, and for the unpeaceful how can there be happiness?"
+    },
+    {
+      "ref": "BG 2.67",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Such of the roving senses as the mind yieldeth to, that hurries away the understanding, just as the gale hurries away a ship upon the waters."
+    },
+    {
+      "ref": "BG 2.68",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Therefore, O mighty-armed, whose senses are all completely restrained from the objects of sense, of him the understanding is well poised."
+    },
+    {
+      "ref": "BG 2.69",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "That which is the night of all beings, for the disciplined man is the time of waking; when other beings are waking, then is it night for the sage who seeth."
+    },
+    {
+      "ref": "BG 2.70",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He attaineth Peace, into whom all desires flow as rivers flow into the ocean, which is filled with water, but remaineth unmoved—not he who desireth desires."
+    },
+    {
+      "ref": "BG 2.71",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Whoso forsaketh all desires and goeth onwards free from yearnings, selfless and without egoism—he goeth to Peace."
+    },
+    {
+      "ref": "BG 2.72",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "This is the Eternal state, O son of Prithâ. Having attained thereto, none is bewildered. Who, even at the death-hour, is established therein, he goeth to the Nirvâna of the Eternal."
+    },
+    {
+      "ref": "BG 12.1",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Arjuna said: Those devotees who ever harmonised worship Thee, and those also who worship the Indestructible, the Unmanifested, whether of these is the more learned in yoga?"
+    },
+    {
+      "ref": "BG 12.2",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The Blessed Lord said: They who with mind fixed on Me ever harmonised worship Me, with faith supreme endowed, these, in My opinion, are best in yoga."
+    },
+    {
+      "ref": "BG 12.3",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "They who worship the Indestructible, the Ineffable, the unmanifested, Omnipresent, and Unthinkable, the Unchanging, Immutable, Eternal,"
+    },
+    {
+      "ref": "BG 12.4",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Restraining and subduing the senses, regarding everything equally, in the welfare of all rejoicing, these also come unto Me."
+    },
+    {
+      "ref": "BG 12.5",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "The difficulty of those whose minds are set on the Unmanifested is greater; for the path of the Unmanifested is hard for the embodied to reach."
+    },
+    {
+      "ref": "BG 12.6",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Those verily who, renouncing all actions in Me and intent on Me, worship meditating on Me, with whole-hearted yoga,"
+    },
+    {
+      "ref": "BG 12.7",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "These I speedily lift up from the ocean of death and existence, O Pârtha, their minds being fixed on Me."
+    },
+    {
+      "ref": "BG 12.8",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Place thy mind in me, into Me let thy Reason enter; then without doubt thou shalt abide in Me hereafter."
+    },
+    {
+      "ref": "BG 12.9",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "And if thou art not able firmly to fix thy mind on Me, then by the yoga of practice seek to reach Me, O Dhananjaya."
+    },
+    {
+      "ref": "BG 12.10",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "If also thou art not equal to constant practice, be intent on My service; performing actions for My sake, thou shalt attain perfection."
+    },
+    {
+      "ref": "BG 12.11",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "If even to do this thou hast not strength, then, taking refuge in union with Me, renounce all fruit of action with the self controlled."
+    },
+    {
+      "ref": "BG 12.12",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Better indeed is wisdom than constant-practice; than wisdom, meditation is better; than meditation, renunciation of the fruit of action; on renunciation follows peace."
+    },
+    {
+      "ref": "BG 12.13",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He who beareth no ill-will to any being, friendly and compassionate, without attachment and egoism, balanced in pleasure and pain, and forgiving,"
+    },
+    {
+      "ref": "BG 12.14",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Ever content, harmonious, with the self-controlled, resolute, with mind and Reason dedicated to Me, he, My devotee, is dear to Me."
+    },
+    {
+      "ref": "BG 12.15",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He from whom the world doth not shrink away, who doth not shrink away from the world, freed from the anxieties of joy, anger, and fear, he is dear to me."
+    },
+    {
+      "ref": "BG 12.16",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He who wants nothing, is pure, expert, passionless, untroubled, renouncing every undertaking, he, My devotee, is dear to Me."
+    },
+    {
+      "ref": "BG 12.17",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "He who neither loveth nor hateth, nor grieveth, nor desireth, renouncing good and evil, full of devotion, he is dear to Me."
+    },
+    {
+      "ref": "BG 12.18",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Alike to foe and friend, and also in fame and ignominy, alike in cold and heat, pleasures and pains, destitute of attachment,"
+    },
+    {
+      "ref": "BG 12.19",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "Taking equally praise and reproach, silent, wholly content with what cometh, homeless, firm in mind, full of devotion, that man is dear to Me."
+    },
+    {
+      "ref": "BG 12.20",
+      "language": "en",
+      "translator": "Annie Besant",
+      "text": "They verily who partake of this life-giving wisdom as taught herein, endued with faith, I their supreme Object, devotees, they are surpassingly dear to Me."
+    }
+  ]
+}

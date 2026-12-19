@@ -1,0 +1,327 @@
+{
+  "label": "sample",
+  "cases": [
+    {
+      "id": "exact-01",
+      "input": "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन । मा कर्मफलहेतुर्भूर्मा ते सङ्गोऽस्त्वकर्मणि ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.47",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-02",
+      "input": "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन ।",
+      "expected": "found",
+      "expected_ref": "BG 2.47",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-03",
+      "input": "न जायते म्रियते वा कदाचिन्नायं भूत्वा भविता वा न भूयः । अजो नित्यः शाश्वतोऽयं पुराणो न हन्यते हन्यमाने शरीरे ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.20",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-04",
+      "input": "वासांसि जीर्णानि यथा विहाय नवानि गृह्णाति नरोऽपराणि ।\nतथा शरीराणि विहाय जीर्णान्यन्यानि संयाति नवानि देही ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.22",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-05",
+      "input": "नैनं छिन्दन्ति शस्त्राणि नैनं दहति पावकः  न चैनं क्लेदयन्त्यापो न शोषयति मारुतः",
+      "expected": "found",
+      "expected_ref": "BG 2.23",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-06",
+      "input": "तस्मादपरिहार्येऽर्थे न त्वं शोचितुमर्हसि ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.27",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-07",
+      "input": "योगस्थः कुरु कर्माणि सङ्गं त्यक्त्वा धनंजय । सिद्ध्यसिद्ध्योः समो भूत्वा समत्वं योग उच्यते ॥ ४८ ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.48",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-08",
+      "input": "अशोच्यानन्वशोचस्त्वं प्रज्ञावादांश्च भाषसे । गतासूनगतासूंश्च नानुशोचन्ति पण्डिताः ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.11",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-09",
+      "input": "श्रीभगवानुवाच मय्यावेश्य मनो ये मां नित्ययुक्ता उपासते । श्रद्धया परयोपेतास्ते मे युक्ततमा मताः ॥",
+      "expected": "found",
+      "expected_ref": "BG 12.2",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-10",
+      "input": "ध्यायतो विषयान्पुंसः सङ्गस्तेषूपजायते । सङ्गात्सञ्जायते कामः कामात्क्रोधोऽभिजायते ॥",
+      "expected": "found",
+      "expected_ref": "BG 2.62",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-11",
+      "input": "अद्वेष्टा सर्वभूतानां मैत्रः करुण एव च । निर्ममो निरहंकारः समदुःखसुखः क्षमी ॥",
+      "expected": "found",
+      "expected_ref": "BG 12.13",
+      "kind": "exact"
+    },
+    {
+      "id": "exact-12",
+      "input": "नासतो विद्यते भावो नाभावो विद्यते सतः ।",
+      "expected": "found",
+      "expected_ref": "BG 2.16",
+      "kind": "exact"
+    },
+    {
+      "id": "iast-01",
+      "input": "karmaṇy evādhikāras te mā phaleṣu kadācana | mā karma-phala-hetur bhūr mā te saṅgo 'stv akarmaṇi ||",
+      "expected": "found",
+      "expected_ref": "BG 2.47",
+      "kind": "iast"
+    },
+    {
+      "id": "iast-02",
+      "input": "na jāyate mriyate vā kadācin nāyaṃ bhūtvā bhavitā vā na bhūyaḥ",
+      "expected": "found",
+      "expected_ref": "BG 2.20",
+      "kind": "iast"
+    },
+    {
+      "id": "iast-03",
+      "input": "vāsāṃsi jīrṇāni yathā vihāya navāni gṛhṇāti naro 'parāṇi",
+      "expected": "found",
+      "expected_ref": "BG 2.22",
+      "kind": "iast"
+    },
+    {
+      "id": "iast-04",
+      "input": "yoga-sthaḥ kuru karmāṇi saṅgaṁ tyaktvā dhanañjaya",
+      "expected": "found",
+      "expected_ref": "BG 2.48",
+      "kind": "iast"
+    },
+    {
+      "id": "iast-05",
+      "input": "adveṣṭā sarva-bhūtānāṃ maitraḥ karuṇa eva ca",
+      "expected": "found",
+      "expected_ref": "BG 12.13",
+      "kind": "iast"
+    },
+    {
+      "id": "ocr-error-01",
+      "input": "कर्मण्येवाधिकारस्ते मा पलेषु कदाचन । मा कर्मफलहेतुर्भूर्मा ते सङ्गेऽस्त्वकर्मणि ॥",
+      "expected": "close_match",
+      "expected_ref": "BG 2.47",
+      "kind": "ocr_error"
+    },
+    {
+      "id": "ocr-error-02",
+      "input": "देहिनोऽस्मिन्यथा देहे कोमारं यौवनं जरा । तथा देहान्तरप्राप्तिर्धीरस्तत्र न गुह्यति ॥",
+      "expected": "close_match",
+      "expected_ref": "BG 2.13",
+      "kind": "ocr_error"
+    },
+    {
+      "id": "ocr-error-03",
+      "input": "वासांसि जीर्णानि यथा विहाय नवानि गृह्णानि नरोऽपराणि । तथा शरीराणि विहाय जीर्णान्यन्यानि संपाति नवानि देही ॥",
+      "expected": "close_match",
+      "expected_ref": "BG 2.22",
+      "kind": "ocr_error"
+    },
+    {
+      "id": "ocr-error-04",
+      "input": "कोधाद्भवति संगोहः संमोहात्स्मृतिविभ्रमः । स्मृतिभ्रंशाद्बुद्धिनाशो बुद्धिनाशात्प्रणश्यति ॥",
+      "expected": "close_match",
+      "expected_ref": "BG 2.63",
+      "kind": "ocr_error"
+    },
+    {
+      "id": "ocr-error-05",
+      "input": "नैनं भिन्दन्ति शस्ताणि",
+      "expected": "close_match",
+      "expected_ref": "BG 2.23",
+      "kind": "ocr_error"
+    },
+    {
+      "id": "translation-01",
+      "input": "Thy business is with the action only, never with its fruits",
+      "expected": "found",
+      "expected_ref": "BG 2.47",
+      "kind": "translation"
+    },
+    {
+      "id": "translation-02",
+      "input": "Weapons cleave him not, nor fire burneth him, nor waters wet him, nor wind drieth him away.",
+      "expected": "found",
+      "expected_ref": "BG 2.23",
+      "kind": "translation"
+    },
+    {
+      "id": "translation-03",
+      "input": "For certain is death for the born, and certain is birth for the dead",
+      "expected": "found",
+      "expected_ref": "BG 2.27",
+      "kind": "translation"
+    },
+    {
+      "id": "translation-04",
+      "input": "From anger proceedeth delusion; from delusion confused memory",
+      "expected": "found",
+      "expected_ref": "BG 2.63",
+      "kind": "translation"
+    },
+    {
+      "id": "translation-05",
+      "input": "He from whom the world doth not shrink away, who doth not shrink away from the world",
+      "expected": "found",
+      "expected_ref": "BG 12.15",
+      "kind": "translation"
+    },
+    {
+      "id": "paraphrase-01",
+      "input": "You have a right to do your work, but never to the results of that work.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.47",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "paraphrase-02",
+      "input": "Just as a person takes off old clothes and puts on new ones, the soul leaves old bodies and enters new ones.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.22",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "paraphrase-03",
+      "input": "The soul cannot be cut by weapons, burned by fire, made wet by water, or dried by the wind.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.23",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "paraphrase-04",
+      "input": "Everyone who is born will surely die, and everyone who dies will surely be born again.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.27",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "paraphrase-05",
+      "input": "A person who does not disturb the world, and whom the world cannot disturb, is dear to me.",
+      "expected": "close_match",
+      "expected_ref": "BG 12.15",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "misattributed-01",
+      "input": "Whatever happened, happened for the good. Whatever is happening, is happening for the good. Whatever will happen, will also happen for the good.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "misattributed-02",
+      "input": "You came empty handed, and you will leave empty handed.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "misattributed-03",
+      "input": "Change is the law of the universe.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "misattributed-04",
+      "input": "जो हुआ, वह अच्छा हुआ, जो हो रहा है, वह अच्छा हो रहा है, जो होगा, वह भी अच्छा ही होगा।",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "misattributed-05",
+      "input": "तुम्हारा क्या गया, जो तुम रोते हो?",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "other-text-01",
+      "input": "यदा यदा हि धर्मस्य ग्लानिर्भवति भारत । अभ्युत्थानमधर्मस्य तदात्मानं सृजाम्यहम् ॥",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "other_text"
+    },
+    {
+      "id": "other-text-02",
+      "input": "जितात्मनः प्रशान्तस्य परमात्मा समाहितः । शीतोष्णसुखदुःखेषु तथा मानापमानयोः ॥",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "other_text"
+    },
+    {
+      "id": "other-text-03",
+      "input": "असतो मा सद्गमय तमसो मा ज्योतिर्गमय मृत्योर्मा अमृतं गमय",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "other_text"
+    },
+    {
+      "id": "other-text-04",
+      "input": "The Lord is my shepherd; I shall not want. He maketh me to lie down in green pastures.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "other_text"
+    },
+    {
+      "id": "reference-01",
+      "input": "BG 2.47",
+      "expected": "found",
+      "expected_ref": "BG 2.47",
+      "kind": "reference"
+    },
+    {
+      "id": "reference-02",
+      "input": "गीता १२.१३",
+      "expected": "found",
+      "expected_ref": "BG 12.13",
+      "kind": "reference"
+    },
+    {
+      "id": "reference-03",
+      "input": "Bhagavad Gita chapter 2 verse 20",
+      "expected": "found",
+      "expected_ref": "BG 2.20",
+      "kind": "reference"
+    },
+    {
+      "id": "short-01",
+      "input": "कर्म",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "short"
+    },
+    {
+      "id": "short-02",
+      "input": "yoga",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "short"
+    }
+  ]
+}

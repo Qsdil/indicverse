@@ -1,0 +1,43 @@
+.nameboard {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.nameboard-filled {
+  background: var(--board-yellow);
+  color: var(--on-board-yellow);
+}
+
+.nameboard-outline {
+  border-color: var(--board-yellow);
+}
+
+.nameboard-grey {
+  border-color: var(--rule);
+}
+
+.nameboard > span {
+  display: block;
+}
+
+.nameboard-dev {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.nameboard-iast {
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.nameboard-local {
+  font-size: var(--text-sm);
+  font-weight: 400;
+}

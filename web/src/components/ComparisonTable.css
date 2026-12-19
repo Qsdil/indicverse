@@ -1,0 +1,126 @@
+/* Phone first: each row shows the user line, then the stored line. */
+.comparison,
+.comparison tbody,
+.comparison tr,
+.comparison td {
+  display: block;
+}
+
+.comparison {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.comparison thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.comparison tr {
+  padding: var(--space-2) var(--space-3);
+}
+
+.comparison tr + tr {
+  border-top: 1px solid var(--rule);
+}
+
+.comparison td {
+  padding: 0;
+  font-family: var(--font-verse);
+  font-size: var(--verse-size);
+  line-height: var(--verse-line-height);
+  overflow-wrap: anywhere;
+}
+
+.comparison td + td {
+  margin-top: var(--space-1);
+}
+
+.comparison td:empty {
+  display: none;
+}
+
+.comparison td::before {
+  content: attr(data-label);
+  /* The column header already gives this text to a screen reader. */
+  content: attr(data-label) / "";
+  display: block;
+  color: var(--ink-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--body-line-height);
+}
+
+.diff {
+  background: var(--diff-mark);
+  color: inherit;
+  text-decoration: underline dotted 2px;
+  text-underline-offset: 0.25em;
+}
+
+/* Keep the screen reader text out of a copied selection. */
+.diff .visually-hidden {
+  user-select: none;
+}
+
+.comparison-legend {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+
+@media (min-width: 720px) {
+  .comparison {
+    display: table;
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+
+  .comparison thead {
+    position: static;
+    display: table-header-group;
+    clip-path: none;
+  }
+
+  .comparison tbody {
+    display: table-row-group;
+  }
+
+  .comparison tr {
+    display: table-row;
+  }
+
+  .comparison th,
+  .comparison td,
+  .comparison td:empty {
+    display: table-cell;
+    height: 48px;
+    padding: var(--space-1) var(--space-3);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .comparison th {
+    font-size: var(--text-sm);
+    font-weight: 700;
+    vertical-align: bottom;
+    overflow-wrap: anywhere;
+  }
+
+  .comparison th + th,
+  .comparison td + td {
+    border-left: 1px solid var(--rule);
+  }
+
+  .comparison tbody tr {
+    border-top: 1px solid var(--rule);
+  }
+
+  .comparison td::before {
+    content: none;
+  }
+}

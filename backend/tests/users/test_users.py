@@ -1,0 +1,227 @@
+import hashlib
+
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import select, text
+
+from app.db import get_session
+from app.errors import register_error_handlers
+from app.modules.audit.models import AuditEntry
+from app.modules.auth.models import UserRole, UserSession
+from app.modules.users.models import ApiKey
+from app.modules.users.service import api_key_client
+from tests.conftest import login_as, make_user
+
+NEW_USER = {
+    "email": "New.Person@Example.org",
+    "display_name": "New Person",
+    "password": "a-long-password-123",
+    "roles": [
+        {"role": "reviewer", "area": "gita_yoga"},
+        {"role": "expert", "area": "gita_yoga"},
+    ],
+}
+
+
+def _admin(db, client):
+    admin = make_user(db, "superadmin", totp=True)
+    return admin, login_as(client, admin)
+
+
+def _roles(db, user_id):
+    rows = db.execute(select(UserRole.role, UserRole.area).where(UserRole.user_id == user_id)).all()
+    return sorted((r, a) for r, a in rows)
+
+
+def _actions(db):
+    return [a for (a,) in db.execute(select(AuditEntry.action).order_by(AuditEntry.id))]
+
+
+def test_superadmin_creates_user_with_two_roles(db, client):
+    _, headers = _admin(db, client)
+    response = client.post(
+        "/api/v1/users", json={**NEW_USER, "reason": "new team"}, headers=headers
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["email"] == "new.person@example.org"
+    assert sorted((r["role"], r["area"]) for r in body["roles"]) == [
+        ("expert", "gita_yoga"),
+        ("reviewer", "gita_yoga"),
+    ]
+    assert "password" not in response.text and "hash" not in response.text
+    entry = (
+        db.execute(select(AuditEntry).where(AuditEntry.action == "user.create")).scalars().all()[-1]
+    )
+    assert entry.reason == "new team"
+    assert entry.actor_role == "superadmin"
+    assert entry.target_id == body["id"]
+
+
+def test_non_superadmin_cannot_create_user(db, client):
+    user = make_user(db, "developer", area="gita_yoga", totp=True)
+    headers = login_as(client, user)
+    response = client.post("/api/v1/users", json=NEW_USER, headers=headers)
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [
+        [{"role": "reviewer", "area": None}],
+        [{"role": "superadmin", "area": "gita_yoga"}],
+        [{"role": "wizard", "area": None}],
+        [{"role": "reviewer", "area": "cooking"}],
+        [],
+    ],
+)
+def test_invalid_roles_rejected(db, client, roles):
+    _, headers = _admin(db, client)
+    response = client.post("/api/v1/users", json={**NEW_USER, "roles": roles}, headers=headers)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_role"
+
+
+def test_short_password_rejected(db, client):
+    _, headers = _admin(db, client)
+    response = client.post("/api/v1/users", json={**NEW_USER, "password": "short"}, headers=headers)
+    assert response.status_code == 422
+
+
+def test_duplicate_email_rejected(db, client):
+    _, headers = _admin(db, client)
+    assert client.post("/api/v1/users", json=NEW_USER, headers=headers).status_code == 201
+    again = client.post("/api/v1/users", json=NEW_USER, headers=headers)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "email_exists"
+
+
+def test_list_users_hides_secrets(db, client):
+    _, headers = _admin(db, client)
+    response = client.get("/api/v1/users", headers=headers)
+    assert response.status_code == 200
+    item = response.json()[0]
+    assert set(item) == {"id", "email", "display_name", "is_active", "roles"}
+
+
+def test_replace_roles(db, client):
+    _, headers = _admin(db, client)
+    created = client.post("/api/v1/users", json=NEW_USER, headers=headers).json()
+    response = client.put(
+        f"/api/v1/users/{created['id']}/roles",
+        json={"roles": [{"role": "reader", "area": None}], "reason": "left team"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert _roles(db, created["id"]) == [("reader", None)]
+    assert "user.roles_change" in _actions(db)
+
+
+def test_superadmin_cannot_remove_own_superadmin_role(db, client):
+    admin, headers = _admin(db, client)
+    response = client.put(
+        f"/api/v1/users/{admin.id}/roles",
+        json={"roles": [{"role": "reader", "area": None}]},
+        headers=headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "self_change"
+
+
+def test_deactivate_deletes_sessions(db, client):
+    _, headers = _admin(db, client)
+    target = make_user(db, "reader")
+    other = TestClient(client.app)
+    login_as(other, target)
+    assert db.query(UserSession).filter(UserSession.user_id == target.id).count() == 1
+    response = client.post(
+        f"/api/v1/users/{target.id}/deactivate", json={"reason": "left"}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    db.refresh(target)
+    assert target.is_active is False
+    assert db.query(UserSession).filter(UserSession.user_id == target.id).count() == 0
+    assert "user.deactivate" in _actions(db)
+
+
+def test_superadmin_cannot_deactivate_self(db, client):
+    admin, headers = _admin(db, client)
+    response = client.post(f"/api/v1/users/{admin.id}/deactivate", json={}, headers=headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "self_change"
+
+
+def _make_key(client, headers, name="partner"):
+    response = client.post(
+        "/api/v1/api-keys", json={"name": name, "reason": "partner"}, headers=headers
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_api_key_shown_once_and_hashed(db, client):
+    _, headers = _admin(db, client)
+    body = _make_key(client, headers)
+    key = body["key"]
+    prefix, secret = key.split("_")[1], key.split("_", 2)[2]
+    assert key.startswith("jg_") and len(prefix) == 8
+    row = db.execute(select(ApiKey)).scalars().one()
+    assert row.prefix == prefix
+    assert row.key_hash == hashlib.sha256(key.encode()).hexdigest()
+    dump = db.execute(text("SELECT row_to_json(a)::text FROM api_keys a")).scalar_one()
+    assert secret not in dump
+    listed = client.get("/api/v1/api-keys", headers=headers)
+    assert set(listed.json()[0]) == {"id", "name", "prefix", "created_at", "revoked_at"}
+    assert secret not in listed.text
+    audit_text = " ".join(
+        str(v) for e in db.execute(select(AuditEntry)).scalars() for v in (e.reason, e.target_id)
+    )
+    assert secret not in audit_text
+    assert "api_key.create" in _actions(db)
+
+
+def _key_app(db):
+    app = FastAPI()
+    register_error_handlers(app)
+    app.dependency_overrides[get_session] = lambda: db
+
+    @app.get("/who")
+    def who(row: ApiKey = Depends(api_key_client)):
+        return {"name": row.name}
+
+    return TestClient(app)
+
+
+def test_valid_key_accepted(db, client):
+    _, headers = _admin(db, client)
+    key = _make_key(client, headers)["key"]
+    assert _key_app(db).get("/who", headers={"X-API-Key": key}).json() == {"name": "partner"}
+
+
+def test_revoked_key_rejected(db, client):
+    _, headers = _admin(db, client)
+    body = _make_key(client, headers)
+    revoke = client.post(
+        f"/api/v1/api-keys/{body['id']}/revoke", json={"reason": "leak"}, headers=headers
+    )
+    assert revoke.status_code == 200, revoke.text
+    response = _key_app(db).get("/who", headers={"X-API-Key": body["key"]})
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_api_key"
+    assert "api_key.revoke" in _actions(db)
+
+
+@pytest.mark.parametrize("value", [None, "garbage", "jg_abcdefgh_wrong", "jg_zzzzzzzz_x"])
+def test_bad_key_rejected(db, value):
+    headers = {} if value is None else {"X-API-Key": value}
+    response = _key_app(db).get("/who", headers=headers)
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_api_key"
+
+
+def test_wrong_secret_with_real_prefix_rejected(db, client):
+    _, headers = _admin(db, client)
+    key = _make_key(client, headers)["key"]
+    bad = key[:-3] + ("aaa" if not key.endswith("aaa") else "bbb")
+    assert _key_app(db).get("/who", headers={"X-API-Key": bad}).status_code == 401

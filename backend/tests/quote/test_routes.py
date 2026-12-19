@@ -1,0 +1,399 @@
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+from starlette.requests import Request
+
+from app.modules.quote import ratelimit
+from app.modules.quote.ratelimit import check_rate, client_key
+from app.modules.search.embed import FakeEmbedder, get_embedder
+from app.modules.users.service import create_api_key
+from tests.conftest import TEST_PASSWORD, login_as, make_user, publish_fixture
+
+FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "bg_sample.json"
+BG_2_47 = "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन । मा कर्मफलहेतुर्भूर् मा ते सङ्गोऽस्त्वकर्मणि ॥"
+URL = "/api/v1/quote/check"
+
+# Each response body of this file. The last test reads this list.
+BODIES: list[str] = []
+
+
+@pytest.fixture
+def published(db):
+    publish_fixture(db, FIXTURE)
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(client):
+    client.app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
+
+
+@pytest.fixture(autouse=True)
+def fixed_window(monkeypatch):
+    """Keep one window for the whole test. A slow test must not cross a window edge."""
+    real = ratelimit._window
+    cache = {}
+
+    def window(seconds):
+        cache.setdefault(seconds, (real(seconds)[0], 50.0))
+        return cache[seconds]
+
+    monkeypatch.setattr(ratelimit, "_window", window)
+
+
+def post(client, body, headers=None):
+    response = client.post(URL, json=body, headers=headers)
+    BODIES.append(response.text)
+    return response
+
+
+def request_with(client_host, forwarded=None) -> Request:
+    headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+    return Request({"type": "http", "headers": headers, "client": (client_host, 1234)})
+
+
+def test_check_found_shape(client, db, published):
+    response = post(client, {"text": BG_2_47, "ui_language": "en"})
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "verdict",
+        "input_script",
+        "editions_searched",
+        "results",
+        "input_too_short",
+    }
+    assert body["verdict"] == "found"
+    assert body["input_script"] == "devanagari"
+    assert body["input_too_short"] is False
+    assert body["editions_searched"] == [
+        {"code": "BG-SAMPLE", "title": "Bhagavad Gita sample", "year": None}
+    ]
+    result = body["results"][0]
+    assert set(result) == {
+        "ref",
+        "match_kind",
+        "score",
+        "nameboard",
+        "edition",
+        "padas",
+        "comparison",
+        "translation",
+        "credits",
+        "page_image_url",
+    }
+    assert result["ref"] == "BG 2.47"
+    assert result["match_kind"] == "exact"
+    assert result["nameboard"] == {
+        "dev": "भगवद्गीता २.४७",
+        "iast": "Bhagavadgītā 2.47",
+        "en": "Bhagavad Gita 2.47",
+        "hi": "भगवद्गीता २.४७",
+    }
+    assert result["edition"] == {"code": "BG-SAMPLE", "title": "Bhagavad Gita sample", "year": None}
+    assert len(result["padas"]) == 4
+    assert set(result["comparison"][0]) == {"pada_index", "stored", "user"}
+    assert set(result["comparison"][0]["stored"][0]) == {"text", "same"}
+    assert result["translation"]["language"] == "en"
+    assert set(result["translation"]) == {"text", "translator", "language"}
+    assert result["credits"]["edition"] == "Bhagavad Gita sample"
+    assert result["credits"]["approver"] == "Test reviewer"
+    assert result["credits"]["version"] == 1
+    assert result["credits"]["translator"] == result["translation"]["translator"]
+    assert result["page_image_url"] is None
+
+
+def test_translation_falls_back_to_english(client, db, published):
+    body = post(client, {"text": BG_2_47, "ui_language": "hi"}).json()
+    assert body["results"][0]["translation"]["language"] == "en"
+
+
+def test_input_too_short_flag(client, db, published):
+    body = post(client, {"text": "कर्म"}).json()
+    assert body["verdict"] == "not_found"
+    assert body["input_too_short"] is True
+
+
+@pytest.mark.parametrize("value", ["", "   ", "x" * 1001])
+def test_input_validation(client, db, value):
+    response = post(client, {"text": value})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_text"
+
+
+def test_trimmed_text_of_1000_chars_is_valid(client, db):
+    response = post(client, {"text": "  " + "x" * 1000 + "  "})
+    assert response.status_code == 200
+
+
+def test_ui_language_is_checked(client, db):
+    response = post(client, {"text": "abc", "ui_language": "fr"})
+    assert response.status_code == 422
+
+
+def test_unreleased_passage_not_returned(client, db):
+    from app.modules.register.models import Edition, Source
+    from app.modules.review.models import ReviewItem
+    from app.modules.review.service import decide
+    from app.modules.texts.importer import import_texts
+
+    source = Source(
+        code="BG",
+        title_en="Bhagavad Gita",
+        title_dev="भगवद्गीता",
+        period="ancient",
+        area="gita_yoga",
+    )
+    db.add(source)
+    db.flush()
+    db.add(Edition(source_id=source.id, code="BG-SAMPLE", title="Sample"))
+    db.flush()
+    developer = make_user(db, "developer", totp=True)
+    reviewer = make_user(db, "reviewer", area="gita_yoga", totp=True)
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    import_texts(db, data, developer)
+    items = db.execute(select(ReviewItem).where(ReviewItem.author_id == developer.id)).scalars()
+    for item in list(items):
+        decide(db, item.id, reviewer, "approve", None)
+    body = post(client, {"text": BG_2_47}).json()
+    assert body["verdict"] == "not_found"
+    assert body["results"] == []
+
+
+def _consent_rows(db):
+    return db.execute(
+        text("SELECT query, ui_language, verdict, refs FROM personal.consented_answers")
+    ).all()
+
+
+def test_consent_stores_row_without_ip(client, db, published):
+    post(client, {"text": "  " + BG_2_47 + "  ", "ui_language": "hi", "consent": True})
+    rows = _consent_rows(db)
+    assert len(rows) == 1
+    assert rows[0].query == BG_2_47
+    assert rows[0].ui_language == "hi"
+    assert rows[0].verdict == "found"
+    assert rows[0].refs == ["BG 2.47"]
+    columns = {
+        row[0]
+        for row in db.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'personal' AND table_name = 'consented_answers'"
+            )
+        )
+    }
+    assert columns == {"id", "at", "query", "ui_language", "verdict", "refs"}
+
+
+def test_no_consent_no_row(client, db, published):
+    post(client, {"text": BG_2_47})
+    post(client, {"text": BG_2_47, "consent": False})
+    assert _consent_rows(db) == []
+
+
+def test_rate_limit(client, db, published):
+    for _ in range(30):
+        assert post(client, {"text": "abc"}).status_code == 200
+    response = post(client, {"text": "abc"})
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "rate_limited"
+    assert 1 <= int(response.headers["Retry-After"]) <= 60
+
+
+def test_api_key_has_own_limit(client, db):
+    admin = make_user(db, "superadmin", totp=True)
+    _, key = create_api_key(db, actor=admin, name="test", reason=None)
+    for _ in range(31):
+        assert post(client, {"text": "abc"}, {"X-API-Key": key}).status_code == 200
+    # The key limit is separate from the client limit.
+    assert post(client, {"text": "abc"}).status_code == 200
+
+
+def test_api_key_limit_is_120(client, db):
+    admin = make_user(db, "superadmin", totp=True)
+    row, key = create_api_key(db, actor=admin, name="test", reason=None)
+    for _ in range(120):
+        assert check_rate(f"quote:apikey:{row.id}", limit=120)
+    response = post(client, {"text": "abc"}, {"X-API-Key": key})
+    assert response.status_code == 429
+
+
+def test_invalid_api_key(client, db):
+    response = post(client, {"text": "abc"}, {"X-API-Key": "jg_abcdefgh_wrong"})
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "invalid_api_key"
+
+
+def test_public_passage_route(client, db, published):
+    response = client.get("/api/v1/passages/public/BG/2/47")
+    BODIES.append(response.text)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["verdict"] == "found"
+    assert len(body["results"]) == 1
+    assert body["results"][0]["ref"] == "BG 2.47"
+    assert body["results"][0]["match_kind"] == "reference"
+    assert body["results"][0]["score"] == 100
+    assert body["results"][0]["credits"]["approver"] == "Test reviewer"
+
+
+def test_public_passage_not_found(client, db, published):
+    for path in ("BG/2/999", "XX/2/47"):
+        response = client.get(f"/api/v1/passages/public/{path}")
+        BODIES.append(response.text)
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "not_found"
+
+
+def test_public_passage_is_rate_limited(client, db, published):
+    for _ in range(30):
+        assert client.get("/api/v1/passages/public/BG/2/47").status_code == 200
+    response = client.get("/api/v1/passages/public/BG/2/47")
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
+
+
+def test_login_is_rate_limited(client, db):
+    user = make_user(db, "reader")
+    for _ in range(10):
+        response = client.post(
+            "/api/v1/auth/login", json={"email": user.email, "password": "wrong-password"}
+        )
+        assert response.status_code == 401
+    response = client.post(
+        "/api/v1/auth/login", json={"email": user.email, "password": TEST_PASSWORD}
+    )
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "rate_limited"
+    assert "Retry-After" in response.headers
+
+
+def test_login_works_under_limit(client, db):
+    user = make_user(db, "reader")
+    assert login_as(client, user)
+
+
+def test_check_rate_counts_and_stops():
+    assert [check_rate("t:one", limit=3) for _ in range(5)] == [True, True, True, False, False]
+    assert check_rate("t:two", limit=3) is True
+
+
+def test_check_rate_stores_only_a_hash(db):
+    check_rate("t:secret-name")
+    stored = db.execute(text("SELECT key_hash FROM rate_counters")).scalars().all()
+    assert stored
+    assert all("secret-name" not in value and len(value) == 64 for value in stored)
+
+
+def test_old_windows_are_deleted(engine, monkeypatch):
+    # The cleanup counts from the window start, not from the current time.
+    window_start, _ = ratelimit._window(60)
+    with engine.begin() as connection:
+        for name, age in (("old", timedelta(seconds=150)), ("recent", timedelta(seconds=70))):
+            connection.execute(
+                text(
+                    "INSERT INTO rate_counters (key_hash, window_start, count) VALUES (:k, :w, 1)"
+                ),
+                {"k": name, "w": window_start - age},
+            )
+    monkeypatch.setattr(ratelimit, "_last_cleanup", float("-inf"))
+    check_rate("t:clean")
+    with engine.connect() as connection:
+        kept = set(connection.execute(text("SELECT key_hash FROM rate_counters")).scalars())
+    assert "old" not in kept
+    assert "recent" in kept
+
+
+def test_check_rate_commits_at_once(engine):
+    """The counter row lock must not stay while the request runs."""
+    holder = Session(bind=engine)
+    try:
+        holder.execute(text("SELECT 1"))  # request A holds its own open transaction
+        assert check_rate("t:lock", limit=5) is True
+        with engine.connect() as other:  # a third connection sees the committed count
+            other.execute(text("SET lock_timeout = '1s'"))
+            assert other.execute(text("SELECT count FROM rate_counters")).scalar() == 1
+        assert check_rate("t:lock", limit=5) is True
+        with engine.connect() as other:
+            other.execute(text("SET lock_timeout = '1s'"))
+            other.execute(text("UPDATE rate_counters SET count = count"))
+            other.rollback()
+    finally:
+        holder.close()
+
+
+def test_client_key_uses_rightmost_untrusted_forwarded_value():
+    direct = client_key(request_with("172.18.0.2", "9.9.9.9"))
+    # The client can add values on the left. Only the right values are real.
+    assert client_key(request_with("172.18.0.2", "1.2.3.4, 9.9.9.9")) == direct
+    assert client_key(request_with("10.0.0.9", "  9.9.9.9  ")) == direct
+    assert client_key(request_with("172.18.0.2", "1.2.3.4, 10.0.0.5")) == client_key(
+        request_with("172.18.0.2", "1.2.3.4")
+    )
+    assert client_key(request_with("172.18.0.2", "1.2.3.4, 5.6.7.8, 10.0.0.5")) == client_key(
+        request_with("172.18.0.2", "5.6.7.8")
+    )
+    assert client_key(request_with("172.18.0.2", "1.2.3.4")) != direct
+
+
+def test_client_key_all_trusted_forwarded_uses_client_host():
+    plain = client_key(request_with("172.18.0.2"))
+    assert client_key(request_with("172.18.0.2", "10.0.0.5, 192.168.1.1")) == plain
+
+
+def test_client_key_ipv4_mapped_peer_is_trusted():
+    mapped = client_key(request_with("::ffff:10.0.0.5", "9.9.9.9"))
+    assert mapped == client_key(request_with("10.0.0.5", "9.9.9.9"))
+    assert mapped != client_key(request_with("::ffff:10.0.0.5"))
+    outside = client_key(request_with("::ffff:203.0.113.7", "9.9.9.9"))
+    assert outside == client_key(request_with("203.0.113.7"))
+
+
+def test_text_over_10000_chars_is_invalid_text(client, db):
+    response = post(client, {"text": "x" * 10001})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_text"
+
+
+def test_client_key_ignores_forwarded_for_from_other_hosts():
+    plain = client_key(request_with("203.0.113.7"))
+    assert client_key(request_with("203.0.113.7", "1.2.3.4")) == plain
+    assert plain != client_key(request_with("203.0.113.8"))
+
+
+def test_client_key_invalid_forwarded_for_uses_client_host():
+    plain = client_key(request_with("172.18.0.2"))
+    assert client_key(request_with("172.18.0.2", "not-an-ip")) == plain
+    assert client_key(request_with("172.18.0.2", "9.9.9.9, not-an-ip")) == plain
+    assert client_key(request_with("172.18.0.2", "")) == plain
+
+
+def test_client_key_is_hex_and_hides_ip():
+    key = client_key(request_with("203.0.113.7"))
+    assert len(key) == 64
+    int(key, 16)
+    assert "203" not in key
+
+
+def test_trusted_proxies_setting_is_comma_separated(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("JG_TRUSTED_PROXIES", "10.1.0.0/16, 127.0.0.1/32")
+    settings = Settings()
+    assert settings.trusted_proxies == ["10.1.0.0/16", "127.0.0.1/32"]
+
+
+def test_no_word_fake_in_responses(client, db, published):
+    post(client, {"text": BG_2_47, "ui_language": "en"})
+    post(client, {"text": "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन"})
+    post(client, {"text": "zzzz qqqq wwww xxxx vvvv"})
+    post(client, {"text": ""})
+    post(client, {"text": "abc"}, {"X-API-Key": "bad"})
+    BODIES.append(client.get("/api/v1/passages/public/BG/2/47").text)
+    BODIES.append(client.get("/api/v1/passages/public/BG/9/9").text)
+    assert BODIES
+    assert "fake" not in json.dumps(BODIES).lower()

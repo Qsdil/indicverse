@@ -1,0 +1,14 @@
+services:
+  db-test:
+    image: pgvector/pgvector:pg17
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: jg
+      POSTGRES_PASSWORD: jg
+      POSTGRES_DB: jg_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jg -d jg_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

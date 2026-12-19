@@ -1,0 +1,302 @@
+import hashlib
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import Select, select
+from sqlalchemy.orm import Session
+
+from app.errors import AppError
+from app.modules.audit.service import canonical_json, record
+from app.modules.auth.models import User
+from app.modules.jobs import service as jobs
+from app.modules.releases import signing
+from app.modules.releases.models import Release
+from app.modules.review.models import Approval, ReviewItem
+from app.modules.texts.models import Passage, Translation
+
+LIST_LIMIT = 200
+TEXT_MODELS = {"passage": Passage, "translation": Translation}
+
+
+def public_passages(session: Session) -> Select:
+    """Select the passages that the public can see: released, in a valid release."""
+    return (
+        select(Passage)
+        .join(Release, Release.id == Passage.release_id)
+        .where(Passage.status == "released", Release.valid.is_(True))
+    )
+
+
+def public_translations(session: Session) -> Select:
+    """Select the public translations. Their passage item must also be public."""
+    public_passage_items = (
+        select(Passage.item_id)
+        .join(Release, Release.id == Passage.release_id)
+        .where(Passage.status == "released", Release.valid.is_(True))
+    )
+    return (
+        select(Translation)
+        .join(Release, Release.id == Translation.release_id)
+        .where(
+            Translation.status == "released",
+            Release.valid.is_(True),
+            Translation.passage_item_id.in_(public_passage_items),
+        )
+    )
+
+
+def _passage_ref(session: Session, passage_item_id: uuid.UUID) -> str | None:
+    return session.execute(
+        select(Passage.ref)
+        .where(Passage.item_id == passage_item_id)
+        .order_by(Passage.version)
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def content_sha256(session: Session, item_type: str, row: Passage | Translation) -> str:
+    """Hash the public fields of a text row (Ruling R16)."""
+    if item_type == "passage":
+        content = {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
+    else:
+        content = {
+            "ref": _passage_ref(session, row.passage_item_id),
+            "language": row.language,
+            "translator": row.translator,
+            "text": row.text,
+        }
+    return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
+
+
+def _check_independent(
+    session: Session, item_type: str, row: Passage | Translation, releaser: User
+) -> None:
+    review = session.execute(
+        select(ReviewItem).where(
+            ReviewItem.item_type == item_type,
+            ReviewItem.item_id == row.item_id,
+            ReviewItem.version == row.version,
+        )
+    ).scalar_one_or_none()
+    if review is None or review.status != "approved":
+        raise AppError(409, "not_approved", "Each item must be approved before release.")
+    approvers = set(
+        session.execute(
+            select(Approval.approver_id).where(
+                Approval.review_item_id == review.id, Approval.decision == "approve"
+            )
+        ).scalars()
+    )
+    if releaser.id in {row.created_by, review.author_id} | approvers:
+        raise AppError(
+            403,
+            "releaser_not_independent",
+            "The author or an approver of an item cannot release it.",
+        )
+
+
+def _lock_versions(
+    session: Session, item_type: str, item_id: uuid.UUID
+) -> list[Passage | Translation]:
+    model = TEXT_MODELS[item_type]
+    return list(
+        session.execute(
+            select(model).where(model.item_id == item_id).order_by(model.version).with_for_update()
+        ).scalars()
+    )
+
+
+def create_release(
+    session: Session,
+    item_refs: list[tuple[str, uuid.UUID, int]],
+    releaser: User,
+    note: str | None,
+) -> Release:
+    """Sign a manifest of approved items and make the items public."""
+    if not item_refs:
+        raise AppError(422, "invalid_items", "The release needs one or more items.")
+    if any(item_type not in TEXT_MODELS for item_type, _, _ in item_refs):
+        raise AppError(422, "invalid_items", "An item type is not known.")
+    keys = [(item_type, str(item_id)) for item_type, item_id, _ in item_refs]
+    if len(set(keys)) != len(keys):
+        raise AppError(422, "invalid_items", "The release has the same item more than one time.")
+
+    # Lock all versions of each item in a fixed order. This prevents deadlocks.
+    ordered = sorted(item_refs, key=lambda ref: (ref[0], str(ref[1]), ref[2]))
+    selected = []
+    for item_type, item_id, version in ordered:
+        versions = _lock_versions(session, item_type, item_id)
+        row = next((v for v in versions if v.version == version), None)
+        if row is None:
+            raise AppError(404, "not_found", "An item does not exist.")
+        selected.append((item_type, row, versions))
+
+    for item_type, row, versions in selected:
+        released = [v.version for v in versions if v.status == "released"]
+        if released and row.version <= max(released):
+            raise AppError(409, "older_version", "A same or newer version of an item is released.")
+    for item_type, row, _ in selected:
+        if row.status != "approved":
+            raise AppError(409, "not_approved", "Each item must be approved before release.")
+    for item_type, row, _ in selected:
+        _check_independent(session, item_type, row, releaser)
+
+    passages_here = {row.item_id for item_type, row, _ in selected if item_type == "passage"}
+    for item_type, row, _ in selected:
+        if item_type != "translation" or row.passage_item_id in passages_here:
+            continue
+        public = session.execute(
+            public_passages(session).where(Passage.item_id == row.passage_item_id).limit(1)
+        ).first()
+        if public is None:
+            raise AppError(
+                409, "passage_not_released", "The passage of a translation is not released."
+            )
+
+    at = datetime.now(UTC)
+    manifest = {
+        "items": [
+            {
+                "type": item_type,
+                "item_id": str(row.item_id),
+                "version": row.version,
+                "content_sha256": content_sha256(session, item_type, row),
+            }
+            for item_type, row, _ in selected
+        ],
+        "at": at.isoformat(),
+        "releaser_id": str(releaser.id),
+    }
+    release = Release(
+        manifest=manifest,
+        manifest_sha256=signing.manifest_sha256(manifest),
+        signature=signing.sign(manifest),
+        releaser_id=releaser.id,
+        note=note,
+        at=at,
+        valid=True,
+    )
+    session.add(release)
+    session.flush()
+
+    # Replace the old versions first. The unique index allows one released version (R19).
+    for _, row, versions in selected:
+        for other in versions:
+            if other.status == "released":
+                other.status = "replaced"
+    session.flush()
+    for _, row, _ in selected:
+        row.status = "released"
+        row.release_id = release.id
+    session.flush()
+
+    jobs.enqueue(
+        session,
+        "embed_items",
+        {"items": [[t, str(row.item_id), row.version] for t, row, _ in selected]},
+    )
+    record(
+        session,
+        actor_id=releaser.id,
+        actor_role="superadmin",
+        action="release.create",
+        target_type="release",
+        target_id=str(release.id),
+        after={"items": len(selected), "manifest_sha256": release.manifest_sha256},
+    )
+    return release
+
+
+def _release_ok(session: Session, release: Release) -> bool:
+    manifest = release.manifest
+    if not signing.verify(manifest, release.signature):
+        return False
+    if signing.manifest_sha256(manifest) != release.manifest_sha256:
+        return False
+    expected = set()
+    try:
+        for item in manifest["items"]:
+            model = TEXT_MODELS[item["type"]]
+            if not isinstance(item["version"], int):
+                return False
+            row = session.execute(
+                select(model).where(
+                    model.item_id == uuid.UUID(item["item_id"]),
+                    model.version == item["version"],
+                    model.release_id == release.id,
+                )
+            ).scalar_one_or_none()
+            if row is None or content_sha256(session, item["type"], row) != item["content_sha256"]:
+                return False
+            expected.add((item["type"], row.id))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    # No other row can claim this release.
+    actual = {
+        (item_type, row_id)
+        for item_type, model in TEXT_MODELS.items()
+        for row_id in session.execute(
+            select(model.id).where(model.release_id == release.id)
+        ).scalars()
+    }
+    return actual == expected
+
+
+def verify_all_releases(session: Session) -> list[uuid.UUID]:
+    """Check each valid release. Mark each failed release not valid. Return the failed ids."""
+    releases = session.execute(
+        select(Release).where(Release.valid.is_(True)).order_by(Release.at, Release.id)
+    ).scalars()
+    failed = []
+    for release in list(releases):
+        if _release_ok(session, release):
+            continue
+        release.valid = False
+        failed.append(release.id)
+        session.flush()
+        record(
+            session,
+            actor_id=None,
+            actor_role=None,
+            action="release.invalid",
+            target_type="release",
+            target_id=str(release.id),
+        )
+    return failed
+
+
+def present(release: Release) -> dict:
+    return {
+        "id": release.id,
+        "at": release.at,
+        "releaser_id": release.releaser_id,
+        "note": release.note,
+        "valid": release.valid,
+        "manifest_sha256": release.manifest_sha256,
+        "manifest": release.manifest,
+    }
+
+
+def list_releases(session: Session) -> list[dict]:
+    rows = session.execute(
+        select(Release).order_by(Release.at.desc(), Release.id).limit(LIST_LIMIT)
+    ).scalars()
+    return [present(release) for release in rows]
+
+
+def list_candidates(session: Session) -> list[dict]:
+    """List the approved items that are not released."""
+    result = []
+    for item_type, model in TEXT_MODELS.items():
+        rows = session.execute(
+            select(model)
+            .where(model.status == "approved")
+            .order_by(model.created_at, model.id)
+            .limit(LIST_LIMIT)
+        ).scalars()
+        for row in rows:
+            ref = row.ref if item_type == "passage" else _passage_ref(session, row.passage_item_id)
+            result.append(
+                {"type": item_type, "item_id": row.item_id, "version": row.version, "ref": ref}
+            )
+    return result

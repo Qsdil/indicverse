@@ -1,0 +1,58 @@
+:root {
+  /* Colour (DESIGN.md Section 2) */
+  --ground: #fffdf6;
+  --surface: #ffffff;
+  --ink: #141414;
+  --ink-muted: #4a4a45;
+  --rule: #d9d4c3;
+  --rail-blue: #1d3b8b;
+  --on-rail-blue: #ffffff;
+  --board-yellow: #f2c230;
+  --on-board-yellow: #141414;
+  --diff-mark: #fbe7a1;
+  --signal-green: #2e7d4f;
+  --amber: #b26b00;
+  --danger: #b3261e;
+
+  /* Type scale (rem) */
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-md: 1.125rem;
+  --text-lg: 1.375rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.25rem;
+  --verse-size: 1.375rem;
+  --verse-size-staff: 1.125rem;
+  --verse-line-height: 1.9;
+  --body-line-height: 1.6;
+
+  /* Fonts */
+  --font-ui: "Mukta", "Noto Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-verse: "Tiro Devanagari Sanskrit", "Mukta", "Noto Sans", "Noto Sans Devanagari", serif;
+
+  /* Public spacing (px) */
+  --space-1: 8px;
+  --space-2: 12px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 48px;
+  --space-7: 64px;
+
+  /* Staff spacing (px) */
+  --staff-space-1: 4px;
+  --staff-space-2: 8px;
+  --staff-space-3: 12px;
+  --staff-space-4: 16px;
+  --staff-space-5: 24px;
+  --staff-space-6: 32px;
+
+  /* Layout */
+  --page-max: 960px;
+  --top-bar-height: 56px;
+  --staff-top-bar-height: 48px;
+  --radius: 4px;
+  --focus-ring: 3px solid var(--rail-blue);
+  --focus-offset: 2px;
+}

@@ -1,0 +1,38 @@
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+
+class AppError(Exception):
+    """An error that the API shows to the client as JSON."""
+
+    def __init__(self, status: int, code: str, message: str, extra: dict | None = None) -> None:
+        super().__init__(message)
+        self.extra = extra
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(AppError)
+    async def handle_app_error(request: Request, error: AppError) -> JSONResponse:
+        content = {"error": {"code": error.code, "message": error.message}}
+        if error.extra:
+            content.update(error.extra)
+        return JSONResponse(status_code=error.status, content=content)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(
+        request: Request, error: RequestValidationError
+    ) -> JSONResponse:
+        # A text that is too long for the quote body has the same code as a text that is empty.
+        if request.url.path == "/api/v1/quote/check" and any(
+            tuple(item["loc"]) == ("body", "text") and item["type"] == "string_too_long"
+            for item in error.errors()
+        ):
+            return await handle_app_error(
+                request, AppError(422, "invalid_text", "Give text of 1 to 1000 characters.")
+            )
+        return await request_validation_exception_handler(request, error)

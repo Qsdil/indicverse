@@ -1,0 +1,570 @@
+.staff-main h2 {
+  margin: 0;
+  width: fit-content;
+  font-size: var(--text-md);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+
+.staff-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-3);
+  margin-top: var(--staff-space-6);
+}
+
+.staff-part p,
+.staff-entry p,
+.staff-confirm p {
+  margin: 0;
+}
+
+.staff-part-error,
+.staff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--staff-space-2) var(--staff-space-3);
+}
+
+.staff-main .staff-done {
+  width: fit-content;
+  max-width: 75ch;
+  margin-top: var(--staff-space-3);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.staff-done:empty {
+  position: absolute;
+}
+
+.staff-muted,
+.staff-id {
+  color: var(--ink-muted);
+}
+
+.staff-id {
+  display: block;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.staff-nowrap {
+  white-space: nowrap;
+}
+
+.staff-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Buttons */
+.button-secondary,
+.button-danger {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 var(--staff-space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.button-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.button-secondary:hover,
+.button-danger:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.staff-main button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.staff-confirm {
+  display: grid;
+  gap: var(--staff-space-2);
+  min-width: 280px;
+  padding: var(--staff-space-2) 0;
+}
+
+.staff-main kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  margin-left: var(--staff-space-2);
+  padding: 0 var(--staff-space-1);
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.staff-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* Tables */
+.staff-table {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scrollbar-color: var(--ink-muted) transparent;
+}
+
+.staff-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.staff-table th,
+.staff-table td {
+  height: 36px;
+  padding: var(--staff-space-1) var(--staff-space-3);
+  text-align: left;
+  vertical-align: top;
+}
+
+.staff-table tr + tr > *,
+.staff-table tbody > tr > * {
+  border-top: 1px solid var(--rule);
+}
+
+.staff-table thead th {
+  color: var(--ink-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.staff-table .ref-handle {
+  font-size: inherit;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+.staff-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--staff-space-1);
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.staff-badge svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.staff-badge-ok svg {
+  color: var(--signal-green);
+}
+
+.staff-badge-pending svg {
+  color: var(--amber);
+}
+
+.staff-badge-closed svg,
+.staff-badge-plain svg {
+  color: var(--ink-muted);
+}
+
+.staff-badge-danger svg {
+  color: var(--danger);
+}
+
+/* Forms */
+.staff-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--staff-space-4);
+  max-width: 800px;
+}
+
+.staff-keys-form {
+  margin-top: var(--staff-space-4);
+}
+
+.staff-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-items: end;
+  gap: var(--staff-space-3) var(--staff-space-4);
+  width: 100%;
+}
+
+.staff-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-1);
+  width: 100%;
+  max-width: 480px;
+}
+
+.staff-field label {
+  font-weight: 700;
+}
+
+.staff-field input,
+.staff-field select,
+.staff-field textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--staff-space-2) var(--staff-space-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  caret-color: var(--rail-blue);
+  font: inherit;
+}
+
+.staff-field input:not([type="file"]),
+.staff-field select {
+  height: 44px;
+}
+
+.staff-field textarea {
+  resize: vertical;
+}
+
+.staff-panel {
+  margin-top: var(--staff-space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+
+.staff-panel summary {
+  min-height: 44px;
+  padding: var(--staff-space-2) var(--staff-space-4);
+  border-radius: var(--radius);
+  color: var(--rail-blue);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.staff-panel summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.staff-panel form {
+  padding: var(--staff-space-2) var(--staff-space-4) var(--staff-space-4);
+}
+
+.staff-tags,
+.staff-role {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  align-items: end;
+  gap: 0 var(--staff-space-4);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.staff-role {
+  gap: var(--staff-space-2) var(--staff-space-4);
+}
+
+.staff-role .button-secondary {
+  justify-self: start;
+}
+
+.staff-tags legend,
+.staff-role legend {
+  padding: 0;
+  font-weight: 700;
+}
+
+.staff-check {
+  display: flex;
+  align-items: center;
+  gap: var(--staff-space-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.staff-check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--rail-blue);
+}
+
+.staff-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--staff-space-3);
+  margin-top: var(--staff-space-4);
+}
+
+.staff-filters .staff-field {
+  flex: 1 1 200px;
+  max-width: 360px;
+}
+
+.staff-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--staff-space-2) var(--staff-space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.staff-progress progress {
+  width: 240px;
+  max-width: 100%;
+  height: 12px;
+  accent-color: var(--rail-blue);
+}
+
+.staff-candidates {
+  width: 100%;
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  list-style: none;
+}
+
+.staff-candidates li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.staff-candidates .staff-check {
+  padding: 0 var(--staff-space-3);
+}
+
+/* The checkbox is at the edge of a scroll area. An inner ring stays visible. */
+.staff-candidates :focus-visible,
+.staff-items button:focus-visible {
+  outline-offset: -3px;
+}
+
+.staff-new-key {
+  display: grid;
+  gap: var(--staff-space-3);
+  max-width: 800px;
+  margin-top: var(--staff-space-2);
+  padding: var(--staff-space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.staff-new-key .staff-key {
+  font-family: ui-monospace, monospace;
+}
+
+/* Review: the list is above the detail, and at its left side from 1024px. */
+.staff-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-5);
+}
+
+.staff-list {
+  display: grid;
+  align-content: start;
+  gap: var(--staff-space-4);
+  min-width: 0;
+  margin-top: var(--staff-space-4);
+}
+
+.staff-review .staff-part {
+  align-content: start;
+  margin-top: 0;
+}
+
+.staff-review .staff-detail .staff-part {
+  margin-top: var(--staff-space-4);
+}
+
+.staff-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--staff-space-2);
+  font-size: var(--text-sm);
+}
+
+.staff-hints kbd {
+  margin: 0;
+}
+
+.staff-hints span {
+  margin-right: var(--staff-space-2);
+}
+
+.staff-items {
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  list-style: none;
+}
+
+.staff-items li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.staff-items button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--staff-space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--staff-space-1) var(--staff-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.staff-items .staff-badge {
+  margin-left: auto;
+}
+
+.staff-items button:hover .ref-handle {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.staff-items button[aria-current] {
+  background: var(--rail-blue);
+  color: var(--on-rail-blue);
+}
+
+.staff-items button[aria-current] svg {
+  color: inherit;
+}
+
+.staff-items button[aria-current]:focus-visible {
+  outline-color: var(--on-rail-blue);
+  outline-offset: -5px;
+}
+
+.staff-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-4);
+  max-width: 800px;
+  margin-top: var(--staff-space-4);
+  overflow-wrap: anywhere;
+}
+
+.staff-detail p {
+  margin: 0;
+}
+
+.staff-detail .ref-handle {
+  font-size: var(--text-lg);
+}
+
+.staff-detail-type {
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.staff-source {
+  /* The title stays visible above the text. This is TITLE_SPACE in useTextInView.ts. */
+  scroll-margin-top: 64px;
+  display: grid;
+  gap: var(--staff-space-2);
+}
+
+.staff-verse {
+  font-family: var(--font-verse);
+  font-size: var(--verse-size-staff);
+  line-height: var(--verse-line-height);
+}
+
+.staff-translation {
+  max-width: 75ch;
+  font-size: var(--text-md);
+}
+
+.staff-meta,
+.staff-history-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--staff-space-1) var(--staff-space-4);
+  font-size: var(--text-sm);
+}
+
+.staff-decisions,
+.staff-history {
+  display: grid;
+  gap: var(--staff-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-history li {
+  padding-top: var(--staff-space-3);
+  border-top: 1px solid var(--rule);
+}
+
+.staff-history s {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.staff-decide {
+  display: grid;
+  gap: var(--staff-space-3);
+}
+
+@media (min-width: 1024px) {
+  .staff-review {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+
+  .staff-items {
+    max-height: calc(100vh - 376px);
+    min-height: 88px;
+  }
+}

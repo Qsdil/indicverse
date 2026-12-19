@@ -1,0 +1,367 @@
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
+import { RefHandle } from "../components/RefHandle";
+import { readSaved, save } from "../storage";
+import { CheckField, NoteField, SelectField } from "./Fields";
+import { useAction, useLoad } from "./hooks";
+import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
+import { PageTitle } from "./PageTitle";
+import { permission, STATE_ICONS, type Decision, type ReviewItem } from "./review";
+import { ReviewHistory } from "./ReviewHistory";
+import { hasCode, useStaffRequest, useStaffUser } from "./session";
+import { useTextInView } from "./useTextInView";
+
+const FILTERS = ["open", "approved", "rejected", "all"];
+const SHORTCUTS: Partial<Record<Decision, string>> = { approve: "a", reject: "r" };
+const SHORTCUTS_KEY = "jg.shortcuts";
+const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+interface SourceTextProps {
+  item: ReviewItem;
+  ref: RefObject<HTMLDivElement | null>;
+}
+
+function SourceText({ item, ref }: SourceTextProps) {
+  const { t } = useTranslation();
+  if (item.item_type === "passage") {
+    return (
+      <div className="staff-source" ref={ref}>
+        <div className="staff-verse" lang="sa">
+          {item.text.padas.map((pada, index) => (
+            <p key={index}>{pada}</p>
+          ))}
+        </div>
+        <p className="staff-verse" lang="sa-Latn">
+          {item.text.iast}
+        </p>
+      </div>
+    );
+  }
+  const { passage } = item.text;
+  return (
+    <div className="staff-source" ref={ref}>
+      {passage ? (
+        <>
+          <p className="staff-verse" lang="sa">
+            {passage.text_dev}
+          </p>
+          <p className="staff-verse" lang="sa-Latn">
+            {passage.iast}
+          </p>
+          <p className="staff-meta">
+            <span>
+              {t("staff.review.verseOf", {
+                edition: passage.edition_code,
+                version: passage.version,
+              })}
+            </span>
+            <Badge kind={STATE_ICONS[passage.status] ?? "plain"}>
+              {t(`staff.states.${passage.status}`)}
+            </Badge>
+          </p>
+        </>
+      ) : (
+        <p>{t("staff.review.noVerse")}</p>
+      )}
+      <p className="staff-translation" lang={item.text.language}>
+        {item.text.text}
+      </p>
+      <p className="staff-muted">
+        {t("staff.review.translator")} <Stated value={item.text.translator} />
+      </p>
+    </div>
+  );
+}
+
+function Decisions({ item }: { item: ReviewItem }) {
+  const { t } = useTranslation();
+  const me = useStaffUser();
+  if (item.approvals.length === 0) return null;
+  return (
+    <ul className="staff-decisions" aria-label={t("staff.review.decisions")}>
+      {item.approvals.map(({ approver_id, role, decision, note, at }) => (
+        <li key={`${approver_id} ${at}`}>
+          <strong>{t(`staff.review.made.${decision}`)}</strong> ·{" "}
+          {approver_id === me.id ? t("staff.you") : t(`staff.roles.${role}`)} ·{" "}
+          <DateTime value={at} />
+          {note ? <p>{note}</p> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface DetailProps {
+  item: ReviewItem;
+  text: RefObject<HTMLDivElement | null>;
+  note: string;
+  onNote: (note: string) => void;
+  shortcuts: boolean;
+  busy: boolean;
+  error: string | null;
+  onDecide: (decision: Decision) => void;
+}
+
+function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: DetailProps) {
+  const { t } = useTranslation();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const [needsNote, setNeedsNote] = useState(false);
+  const { allowed, why } = permission(useStaffUser(), item);
+  const ref = item.text.ref ?? t("notStated");
+  const approvers = item.approvals.filter(({ decision }) => decision === "approve");
+  const count = new Set(approvers.map(({ approver_id }) => approver_id)).size;
+
+  // A decision can remove the button that has the focus. Then the title gets the focus.
+  const shown = useRef(allowed.length);
+  useEffect(() => {
+    if (allowed.length < shown.current && document.activeElement === document.body) {
+      heading.current?.focus();
+    }
+    shown.current = allowed.length;
+  }, [allowed.length]);
+
+  function decide(decision: Decision) {
+    const missing = decision === "add_detail" && !note.trim();
+    setNeedsNote(missing);
+    if (missing) noteField.current?.focus();
+    else onDecide(decision);
+  }
+
+  return (
+    <section className="staff-detail" aria-label={ref}>
+      <h2 ref={heading} tabIndex={-1}>
+        <RefHandle code={ref} />{" "}
+        <span className="staff-detail-type">
+          {t("staff.typeVersion", { type: t(`staff.types.${item.item_type}`), version: item.version })}
+        </span>
+      </h2>
+      <SourceText item={item} ref={text} />
+      <div className="staff-meta">
+        <Badge kind={STATE_ICONS[item.status] ?? "plain"}>{t(`staff.states.${item.status}`)}</Badge>
+        <span>{t(`staff.areas.${item.area}`)}</span>
+        <span>{t("staff.review.approvals", { count, total: item.required_approvals })}</span>
+        <span>
+          {t("staff.review.added")} <DateTime value={item.created_at} />
+        </span>
+      </div>
+      {item.risk === "high" ? <p>{t("staff.review.highRisk")}</p> : null}
+      <Decisions item={item} />
+      {why ? <p>{t(why)}</p> : null}
+      {allowed.length > 0 ? (
+        <div className="staff-decide">
+          <NoteField
+            ref={noteField}
+            label={t("staff.note")}
+            value={note}
+            onChange={(event) => onNote(event.target.value)}
+          />
+          <ErrorText>{needsNote ? t("staff.review.needsNote") : null}</ErrorText>
+          <div className="staff-actions" role="group" aria-label={t("staff.review.decision")}>
+            {allowed.map((decision) => {
+              const key = shortcuts ? SHORTCUTS[decision] : undefined;
+              return (
+                <button
+                  key={decision}
+                  type="button"
+                  className={decision === "approve" ? "button-primary" : "button-secondary"}
+                  aria-keyshortcuts={key}
+                  aria-busy={busy}
+                  onClick={() => decide(decision)}
+                >
+                  {t(`staff.review.${decision}`)}
+                  {key ? <kbd aria-hidden="true">{key}</kbd> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      <ErrorText>{error}</ErrorText>
+      {item.item_type === "passage" ? <ReviewHistory key={item.status} item={item} /> : null}
+    </section>
+  );
+}
+
+export function ReviewPage() {
+  const { t } = useTranslation();
+  const me = useStaffUser();
+  const request = useStaffRequest();
+  const [search, setSearch] = useSearchParams();
+  const wanted = search.get("status") ?? "open";
+  const filter = FILTERS.includes(wanted) ? wanted : "open";
+  const list = useLoad<ReviewItem[]>(`/api/v1/review${filter === "all" ? "" : `?status=${filter}`}`);
+  const id = search.get("item");
+  const listed = list.data?.find((item) => item.id === id);
+  // A link can open an item that is not in this list.
+  const single = useLoad<ReviewItem>(
+    id && list.data && !listed ? `/api/v1/review/${encodeURIComponent(id)}` : null,
+  );
+  const item = id ? (listed ?? single.data) : list.data?.[0];
+
+  const source = useTextInView(item?.id);
+  const buttons = useRef<HTMLUListElement>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  // The user can move to a different item before the answer. The message tells the reference.
+  const [decidedRef, setDecidedRef] = useState("");
+  const [done, setDone] = useState(false);
+  const [shortcuts, setShortcuts] = useState(() => readSaved(SHORTCUTS_KEY) !== "off");
+  const action = useAction({
+    not_open: "staff.review.closedNow",
+    already_decided: "staff.review.decided",
+    author_cannot_approve: "staff.review.author",
+    forbidden: "staff.review.role",
+  });
+
+  function select(next: string) {
+    setSearch(
+      (old) => {
+        old.set("item", next);
+        return old;
+      },
+      { replace: true },
+    );
+  }
+
+  function replace(changed: ReviewItem) {
+    const change = (old: ReviewItem) => (old.id === changed.id ? changed : old);
+    list.update((items) => items.map(change));
+    single.update(change);
+  }
+
+  function decide(target: ReviewItem, decision: Decision) {
+    if (action.busy) return;
+    setDecidedRef(target.text.ref ?? t("notStated"));
+    setDone(false);
+    const path = `/api/v1/review/${target.id}`;
+    void action.run(async () => {
+      try {
+        const note = notes[target.id]?.trim() || null;
+        const body = JSON.stringify({ decision, note });
+        replace(await request<ReviewItem>(`${path}/decision`, { method: "POST", body }));
+      } catch (error) {
+        if (hasCode(error, "not_open") || hasCode(error, "already_decided")) {
+          // The page has old data. If the new read fails, the first error is the important one.
+          await request<ReviewItem>(path).then(replace, () => {});
+        }
+        throw error;
+      }
+      setNotes((old) => ({ ...old, [target.id]: "" }));
+      setDone(true);
+    });
+  }
+
+  function switchShortcuts(on: boolean) {
+    setShortcuts(on);
+    save(SHORTCUTS_KEY, on ? "on" : "off");
+  }
+
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!shortcuts) return;
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.target instanceof Element && event.target.closest(FIELDS)) return;
+    if (event.key === "j" || event.key === "k") {
+      const items = list.data ?? [];
+      const now = items.findIndex((other) => other.id === item?.id);
+      const next = Math.max(0, now + (event.key === "j" ? 1 : -1));
+      if (next === now || next >= items.length) return;
+      select(items[next].id);
+      buttons.current?.querySelectorAll("button")[next]?.focus();
+      return;
+    }
+    const decision = event.key === "a" ? "approve" : event.key === "r" ? "reject" : null;
+    if (!decision || event.repeat || !item) return;
+    if (!permission(me, item).allowed.includes(decision)) return;
+    // The text can be below the list or above the window. Show it first. The next key decides.
+    if (source.check()) decide(item, decision);
+    else source.show();
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  return (
+    <>
+      <PageTitle title={t("staff.pages.review")} />
+      <div className="staff-review">
+        <div className="staff-list">
+          {/* The filter is outside the part, so it keeps the focus during a load. */}
+          <SelectField
+            label={t("staff.review.show")}
+            value={filter}
+            onChange={(event) => setSearch({ status: event.target.value })}
+            options={FILTERS.map((value) => ({ value, text: t(`staff.review.filters.${value}`) }))}
+          />
+          <Part title={t("staff.review.items")} load={list}>
+            {(items) =>
+              items.length === 0 ? (
+                <p>{t("staff.review.empty")}</p>
+              ) : (
+                <>
+                  <CheckField
+                    label={t("staff.review.shortcuts")}
+                    role="switch"
+                    checked={shortcuts}
+                    onChange={(event) => switchShortcuts(event.target.checked)}
+                  />
+                  {shortcuts ? (
+                    <p className="staff-hints">
+                      <kbd>j</kbd> <span>{t("staff.review.next")}</span> <kbd>k</kbd>{" "}
+                      <span>{t("staff.review.previous")}</span>
+                    </p>
+                  ) : null}
+                  <ul className="staff-items" ref={buttons}>
+                    {items.map((other) => (
+                      <li key={other.id}>
+                        <button
+                          type="button"
+                          aria-current={other.id === item?.id ? "true" : undefined}
+                          onClick={() => select(other.id)}
+                        >
+                          <RefHandle code={other.text.ref ?? t("notStated")} />
+                          <span>
+                            {t("staff.typeVersion", {
+                              type: t(`staff.types.${other.item_type}`),
+                              version: other.version,
+                            })}
+                          </span>
+                          <Badge kind={STATE_ICONS[other.status] ?? "plain"}>
+                            {t(`staff.states.${other.status}`)}
+                          </Badge>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )
+            }
+          </Part>
+        </div>
+        <div>
+          <DoneText>{done ? t("staff.review.saved", { ref: decidedRef }) : null}</DoneText>
+          {item ? (
+            <Detail
+              key={item.id}
+              item={item}
+              text={source.text}
+              note={notes[item.id] ?? ""}
+              onNote={(note) => setNotes((old) => ({ ...old, [item.id]: note }))}
+              shortcuts={shortcuts}
+              busy={action.busy}
+              error={action.error ? `${decidedRef}: ${t(action.error)}` : null}
+              onDecide={(decision) => decide(item, decision)}
+            />
+          ) : id && list.data ? (
+            <Part title={t("staff.review.item")} load={single}>
+              {() => null}
+            </Part>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,245 @@
+.staff-bar {
+  flex-wrap: wrap;
+  gap: 0 var(--staff-space-3);
+  min-height: var(--staff-top-bar-height);
+}
+
+.staff-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--staff-space-3);
+}
+
+.staff-user {
+  display: none;
+  max-width: 24ch;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.staff-logout {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--staff-space-3);
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.staff-logout:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.staff-logout-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+/* On a phone, the name is below the bar, because the bar has no space for it. */
+.staff-user-line {
+  margin: 0;
+  padding: var(--staff-space-1) var(--staff-space-4);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The bar is 48px and a control is 44px. An inner ring stays visible on all four sides. */
+.staff-bar .wordmark {
+  margin: 0 calc(-1 * var(--staff-space-1));
+  padding: 0 var(--staff-space-1);
+}
+
+.staff-bar a:focus-visible {
+  outline-offset: -1px;
+}
+
+.staff-bar button:focus-visible {
+  outline-offset: -5px;
+}
+
+.staff-bar .lang-switch button[aria-pressed="true"]:focus-visible {
+  outline-color: var(--rail-blue);
+}
+
+/* Login, TOTP, and messages */
+.staff-gate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--staff-space-4);
+  max-width: 432px;
+  padding: var(--staff-space-6) var(--staff-space-4);
+}
+
+.staff-gate h1,
+.staff-main h1 {
+  margin: 0;
+  width: fit-content;
+  font-size: var(--text-lg);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.staff-gate p {
+  margin: 0;
+}
+
+.staff-notice {
+  font-weight: 500;
+}
+
+.staff-notice:empty {
+  position: absolute;
+}
+
+.staff-error,
+.staff-gate .staff-logout-error {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.staff-form {
+  display: grid;
+  gap: var(--staff-space-1);
+  width: 100%;
+}
+
+.staff-form label {
+  font-weight: 700;
+}
+
+.staff-form input {
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: var(--staff-space-3);
+  padding: 0 var(--staff-space-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  caret-color: var(--rail-blue);
+  font: inherit;
+}
+
+.staff-form input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.staff-form .staff-error {
+  margin-bottom: var(--staff-space-3);
+}
+
+.staff-form .button-primary {
+  justify-self: start;
+  min-width: 128px;
+}
+
+.staff-form .staff-code {
+  max-width: 176px;
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.staff-qr {
+  display: block;
+  width: 220px;
+  height: 220px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.staff-key {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+  user-select: all;
+}
+
+/* Shell: the menu is a row below 1024px, and a 240px side menu from 1024px. */
+.staff-menu {
+  border-bottom: 1px solid var(--rule);
+}
+
+.staff-menu ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--staff-space-1);
+  margin: 0;
+  padding: var(--staff-space-2);
+  list-style: none;
+}
+
+.staff-menu a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--staff-space-3);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.staff-menu a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.staff-menu a[aria-current="page"] {
+  background: var(--rail-blue);
+  color: var(--on-rail-blue);
+}
+
+.staff-main {
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: var(--staff-space-4);
+}
+
+.staff-main p {
+  margin: var(--staff-space-2) 0 0;
+}
+
+@media (min-width: 720px) {
+  .staff-user {
+    display: block;
+  }
+
+  .staff-user-line {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .staff-body {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    min-height: calc(100vh - var(--staff-top-bar-height));
+  }
+
+  .staff-menu {
+    border-right: 1px solid var(--rule);
+    border-bottom: 0;
+  }
+
+  .staff-menu ul {
+    flex-direction: column;
+  }
+
+  .staff-main {
+    padding: var(--staff-space-5);
+  }
+}

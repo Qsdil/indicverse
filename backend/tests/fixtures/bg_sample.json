@@ -1,0 +1,60 @@
+{
+  "_note": "Test fixture only. Translation texts are placeholders, not a published translation.",
+  "edition_code": "BG-SAMPLE",
+  "area": "gita_yoga",
+  "passages": [
+    {
+      "ref": "BG 2.47",
+      "chapter": 2,
+      "verse": 47,
+      "padas": [
+        "कर्मण्येवाधिकारस्ते",
+        "मा फलेषु कदाचन ।",
+        "मा कर्मफलहेतुर्भूर्",
+        "मा ते सङ्गोऽस्त्वकर्मणि ॥"
+      ]
+    },
+    {
+      "ref": "BG 2.20",
+      "chapter": 2,
+      "verse": 20,
+      "padas": [
+        "न जायते म्रियते वा कदाचिन्",
+        "नायं भूत्वा भविता वा न भूयः ।",
+        "अजो नित्यः शाश्वतोऽयं पुराणो",
+        "न हन्यते हन्यमाने शरीरे ॥"
+      ]
+    },
+    {
+      "ref": "BG 4.7",
+      "chapter": 4,
+      "verse": 7,
+      "padas": [
+        "यदा यदा हि धर्मस्य",
+        "ग्लानिर्भवति भारत ।",
+        "अभ्युत्थानमधर्मस्य",
+        "तदात्मानं सृजाम्यहम् ॥"
+      ]
+    }
+  ],
+  "translations": [
+    {
+      "ref": "BG 2.47",
+      "language": "en",
+      "translator": "Test fixture placeholder (not a published translation)",
+      "text": "Test placeholder sentence one: act without desire for the result of the act."
+    },
+    {
+      "ref": "BG 2.20",
+      "language": "en",
+      "translator": "Test fixture placeholder (not a published translation)",
+      "text": "Test placeholder sentence two: the self is not born and does not die at any time."
+    },
+    {
+      "ref": "BG 4.7",
+      "language": "en",
+      "translator": "Test fixture placeholder (not a published translation)",
+      "text": "Test placeholder sentence three: right order falls and then the divine self appears."
+    }
+  ]
+}

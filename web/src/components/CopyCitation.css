@@ -1,0 +1,20 @@
+.copy-citation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.copy-citation-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.copy-citation-status p {
+  margin: 0;
+}
+
+.copy-citation-text {
+  font-weight: 700;
+  user-select: all;
+}
