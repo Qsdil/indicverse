@@ -9,8 +9,8 @@ interface ComparisonTableProps {
   inputScript: InputScript;
 }
 
-// Only a match with the Sanskrit text has a comparison. Thus "latin" is Harvard-Kyoto here.
-const INPUT_LANG: Record<InputScript, string> = {
+// Use this only for a match with the Sanskrit text. Thus "latin" is Harvard-Kyoto here.
+export const INPUT_LANG: Record<InputScript, string> = {
   devanagari: "sa",
   iast: "sa-Latn",
   latin: "sa-Latn",

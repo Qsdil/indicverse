@@ -23,7 +23,7 @@ def run_quote_set(session: Session, cases: list[dict], embedder: Embedder) -> Qu
     failures = []
     for case in cases:
         result = check_quote(session, case["input"], embedder)
-        refs = [match.passage.ref for match in result.results]
+        refs = [match.passage.ref for match in result.all_results]
         ref = case["expected_ref"]
         reasons = []
         if result.verdict == "found" and (case["expected"] == "not_found" or ref not in refs):

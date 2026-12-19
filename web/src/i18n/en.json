@@ -14,7 +14,8 @@
     "consent": "Help improve this tool",
     "consentHelp": "If you tick this box, we keep your text and its result. We do not keep your IP address.",
     "tooShort": "Type a longer part of the verse to check it.",
-    "ready": "The result is ready: {{verdict}}. Verses: {{total}}."
+    "ready": "The result is ready: {{verdict}}. Verses: {{total}}.",
+    "readyParts": "The result is ready: {{verdict}}. Parts: {{total}}."
   },
   "error": {
     "rateLimit": "Please wait one minute, then try again.",
@@ -27,6 +28,22 @@
     "not_found": "Not found in editions searched",
     "not_found_detail": "We did not find these words in the editions that we searched.",
     "name": { "found": "Found", "close_match": "Close match", "not_found": "Not found" }
+  },
+  "summary": {
+    "found": "Found: each part of your text",
+    "close_match": "Close match: some parts are different or not found",
+    "apart": "Close match: each part is found, but the parts are not together in the text",
+    "not_found": "Not found in editions searched"
+  },
+  "part": {
+    "number": "Part {{number}}",
+    "notConfirmed": "We cannot confirm this short text",
+    "speaker": "The speaker of the next verse"
+  },
+  "note": {
+    "part": "Your quote is a part of this verse.",
+    "short": "Your quote is too short for a sure result.",
+    "reference": "You typed {{typed}}. This verse is {{ref}}."
   },
   "editions": { "searched": "Editions searched", "item": "{{title}} (year: {{year}})" },
   "comparison": {

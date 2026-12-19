@@ -32,6 +32,9 @@ SAMPLE = Path(__file__).resolve().parents[2] / "seed" / "gita_sample.json"
         ("‘रामो गच्छति’", "रामो गच्छति"),  # quotation marks are not an avagraha
         ("'स्त्वकर्मणि", "ऽस्त्वकर्मणि"),
         ("राम: पठति", "रामः पठति"),  # a colon in place of a visarga
+        ("राम\u200d: पठति", "रामः पठति"),
+        ("“राम”: पठति", "रामः पठति"),
+        ("“राम उवाच”: मा", "राम उवाच मा"),
         ("राम उवाच: मा", "राम उवाच मा"),  # a colon as punctuation
         ("राम उवाच : मा", "राम उवाच मा"),
         ("श्रीभगवानुवाच: मा", "श्रीभगवानुवाच मा"),
@@ -78,6 +81,12 @@ def test_the_same_words_are_a_part(user, stored):
         ("राम : पठति", "राम पठति"),
         ("राम： पठति", "राम पठति"),  # a wide colon
         ("पठति राम:", "पठति राम"),
+        ("राम\u200d: पठति", "राम पठति"),  # a colon after a joiner
+        ("राम\u200c: पठति", "राम पठति"),
+        ("“राम”: पठति", "राम पठति"),  # a colon after a closing quotation mark
+        ("राम\ufe55 पठति", "राम पठति"),  # characters that look the same as a colon
+        ("राम\ufe13 पठति", "राम पठति"),
+        ("राम\u205a पठति", "राम पठति"),
         ("राम पठति: ।", "राम पठति ।"),  # the colon is not immediately before the danda
         ("tad-hitaM", "तधितं"),
         ("'vyaktamadhyāni bhārata", "व्यक्तमध्यानि भारत"),  # no closing quotation mark

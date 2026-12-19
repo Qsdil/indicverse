@@ -1,7 +1,13 @@
 import pytest
 
 from app.modules.register.models import Source
-from app.modules.search.reference import ParsedRef, parse_reference, remove_reference
+from app.modules.search.reference import (
+    ParsedRef,
+    find_references,
+    parse_reference,
+    remove_reference,
+    strip_reference,
+)
 
 ALIASES = ["BG", "Gita", "Bhagavad Gita", "गीता", "भगवद्गीता"]
 
@@ -74,6 +80,16 @@ def test_longest_alias_wins(db, source):
         ("रामः - श्रीमद् भगवद्गीता अध्याय २ श्लोक ४७", "रामः"),
         ("BG 2.47: rāmo gacchati", "rāmo gacchati"),
         ("(गीता २.४७) रामो गच्छति", "रामो गच्छति"),
+        # A reference in quotation marks (m99).
+        ("rāmo gacchati 'BG 2.47'", "rāmo gacchati"),
+        ("rāmo gacchati (‘BG 2.47’)", "rāmo gacchati"),
+        ("‘rāmo gacchati’ ‘BG 2.47’", "‘rāmo gacchati’"),
+        ("‘rāmo gacchati BG 2.47’", "‘rāmo gacchati’"),
+        ("'BG 2.47' rāmo gacchati", "rāmo gacchati"),
+        ("'BG 2.47': rāmo gacchati", "rāmo gacchati"),
+        ("'BG 2.47 rāmo gacchati'", "'rāmo gacchati'"),
+        ("BG 2.47 'vyaktamadhyāni", "'vyaktamadhyāni"),  # an avagraha stays
+        ("rāmo gacchati *BG 2.47* 🙏", "rāmo gacchati"),
         # Only the reference goes. The colon and the danda can have a meaning.
         ("राम: ॥ BG 2.47", "राम: ॥"),
         # These texts have no reference at an end.
@@ -92,3 +108,44 @@ def test_longest_alias_wins(db, source):
 )
 def test_remove_reference(db, source, text, rest):
     assert remove_reference(db, text) == rest
+
+
+@pytest.mark.parametrize(
+    ("text", "labels"),
+    [
+        ("rāmo gacchati (bg 2:47)", ["BG 2.47"]),
+        ("rāmo gacchati - गीता २.४७", ["BG 2.47"]),
+        ("Gita chapter 2 verse 47: rāmo gacchati", ["BG 2.47"]),
+        ("rāmo gacchati BG 2.47-48", ["BG 2.47-48"]),
+        ("rāmo gacchati BG 2.47-2.48", ["BG 2.47-48"]),
+        ("BG 2.46 rāmo gacchati BG 2.47", ["BG 2.47", "BG 2.46"]),
+        ("rāmo gacchati", []),
+        ("rāmo gacchati 2.47", []),
+    ],
+)
+def test_strip_reference_gives_the_typed_references(db, source, text, labels):
+    assert [ref.label for ref in strip_reference(db, text)[1]] == labels
+
+
+@pytest.mark.parametrize(
+    ("text", "inside"),
+    [
+        ("BG 2.46-48", True),
+        ("BG 2.47", True),
+        ("BG 2.48-50", False),
+        ("BG 3.47", False),
+        ("BG 1.1-3.1", True),
+    ],
+)
+def test_a_typed_range_includes_its_verses(db, source, text, inside):
+    typed = strip_reference(db, f"rāmo gacchati {text}")[1][0]
+    assert typed.includes("BG", 2, 47) is inside
+    assert typed.includes("RV", 2, 47) is False
+
+
+def test_find_references_gives_each_place(db, source):
+    text = "rāmo (BG 2.47) gacchati\nगीता २.४८: na 3.5 saṃgītā 2.49"
+    assert [text[start:end] for start, end, _ in find_references(db, text)] == [
+        "(BG 2.47)",
+        "गीता २.४८:",
+    ]

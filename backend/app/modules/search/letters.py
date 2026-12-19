@@ -25,14 +25,16 @@ _APOSTROPHES = "'’‘‛ʼ`´′"
 _AVAGRAHA_FORMS = re.compile(f"([ऽ{_APOSTROPHES}])")
 _SCRIPT_RUNS = re.compile(r"[ऀ-ॿ]+|[^ऀ-ॿ]+")
 _NO_LETTERS = rf"((?:(?![{_APOSTROPHES}])[\W\d_])*)"
-_QUOTE_PAIR = re.compile(
+QUOTE_PAIR = re.compile(
     rf"^{_NO_LETTERS}[{_APOSTROPHES}](.*)[{_APOSTROPHES}]{_NO_LETTERS}$", re.DOTALL
 )
 # A colon and the characters that look the same.
-_COLONS = "[:：꞉∶]"
+_COLONS = "[:：꞉∶\ufe55\ufe13\u205a]"
+# A joiner is not visible. A closing quotation mark can be between the word and the colon.
+_AFTER_WORD = "\u200b-\u200d\u2060\ufeff\"”’'»"
 # The last letters of a Devanagari word, possible spaces, and a colon.
-_COLON = re.compile(rf"([ऀ-ॣॱ-ॿ]+)(\s*){_COLONS}")
-_COLON_BEFORE_DANDA = re.compile(rf"(?<=[ऀ-ॣॱ-ॿ]){_COLONS}(?=[।॥])")
+_COLON = re.compile(rf"([ऀ-ॣॱ-ॿ]+)([\s{_AFTER_WORD}]*){_COLONS}")
+_COLON_BEFORE_DANDA = re.compile(rf"(?<=[ऀ-ॣॱ-ॿ{_AFTER_WORD}]){_COLONS}(?=[।॥])")
 _SPEAKER = re.compile("[उु]वाच$")
 # These letters are not in IAST or Harvard-Kyoto, but SLP1 uses them for other letters.
 _NOT_IN_LATIN = {"iast": set("wqfxz"), "latin": set("wqfx")}
@@ -48,6 +50,9 @@ _SILENT_MARKS = set("\u093c\u0951\u0952\u0953\u0954")
 _ORPHAN_SIGN = re.compile(
     "(?<![\u0915-\u0939\u093c])[\u093a\u093b\u093e-\u094f\u0955-\u0957\u0962\u0963]"
 )
+# The blocks that have Latin letters in a circle, in a square, or in parentheses.
+_ENCLOSED = re.compile("[\u2460-\u24ff\U0001f100-\U0001f1ff]")
+_ENCLOSED_NAME = re.compile(r"\bLATIN (CAPITAL|SMALL) LETTER ([A-Z])$")
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,7 @@ def _latin_case(word: str, keep_case: bool) -> str:
     return first + word[1:].lower()
 
 
-def _is_letter(char: str) -> bool:
+def is_letter(char: str) -> bool:
     """Tell if a character is a letter or a sign that changes a letter."""
     category = unicodedata.category(char)
     if category == "Mn":
@@ -92,11 +97,26 @@ def _is_letter(char: str) -> bool:
     return category[0] == "L" or category == "Mc"
 
 
+def plain_letters(text: str) -> str:
+    """Replace each letter in a circle or in a square with the plain letter. Keep the length.
+
+    Unicode has them as symbols, and the comparison ignores a symbol. But a reader sees a word.
+    """
+    return _ENCLOSED.sub(lambda match: _enclosed_letter(match[0]), text)
+
+
+def _enclosed_letter(char: str) -> str:
+    name = _ENCLOSED_NAME.search(unicodedata.name(char, ""))
+    if name is None:
+        return char
+    return name[2] if name[1] == "CAPITAL" else name[2].lower()
+
+
 def _slp1(run: str, script: str, keep_case: bool) -> list[str]:
     """Give the SLP1 letters of a run. A letter that SLP1 does not have stays as it is."""
     if script == "devanagari":
         if not "ऀ" <= run[0] <= "ॿ":
-            return [_FOREIGN + char for char in run if _is_letter(char)]
+            return [_FOREIGN + char for char in run if is_letter(char)]
         run = _ORPHAN_SIGN.sub(_FOREIGN, run)
         text = sanscript.transliterate(run, sanscript.DEVANAGARI, sanscript.SLP1)
         foreign = set()
@@ -111,7 +131,7 @@ def _slp1(run: str, script: str, keep_case: bool) -> list[str]:
     for char in text:
         if char in _SLP1_LETTERS:
             out.append(char)
-        elif char == _FOREIGN or _is_letter(char):
+        elif char == _FOREIGN or is_letter(char):
             out.append(_FOREIGN + char)
     return out
 
@@ -187,7 +207,7 @@ def user_readings(text: str) -> list[Letters]:
     replacements keep the words, so that the word numbers stay the same.
     """
     texts = []
-    for one in (_QUOTE_PAIR.sub(r'\1"\2"\3', text), text):
+    for one in (QUOTE_PAIR.sub(r'\1"\2"\3', text), text):
         texts += [
             _COLON.sub(_visarga, one),
             _COLON.sub(_visarga, _COLON_BEFORE_DANDA.sub("", one)),
@@ -212,10 +232,29 @@ def find_part(user: Letters, stored: Letters) -> int | None:
     return None
 
 
+@dataclass(frozen=True)
+class Span:
+    """The place of a quote in a stored text."""
+
+    start: int
+    end: int
+    at_start: bool
+    at_end: bool
+
+
+def part_span(readings: list[Letters], stored: Letters, body: int = 0) -> Span | None:
+    """Find a user text in a stored Sanskrit text. body is the first letter after the speaker."""
+    for user in readings:
+        start = find_part(user, stored)
+        if start is not None:
+            end = start + len(user.base)
+            return Span(start, end, start in (0, body), end == len(stored.base))
+    return None
+
+
 def is_part(user_text: str, stored_text: str) -> bool:
     """Tell if the stored Sanskrit text contains all the letters and words of the user text."""
-    stored = parse_letters(stored_text)
-    return any(find_part(user, stored) is not None for user in user_readings(user_text))
+    return part_span(user_readings(user_text), parse_letters(stored_text)) is not None
 
 
 def _plain_words(text: str) -> str:
@@ -224,10 +263,20 @@ def _plain_words(text: str) -> str:
     return f" {text_key(visible)} "
 
 
-def is_word_part(user_text: str, stored_text: str) -> bool:
-    """Tell if a stored translation contains all the words of the user text in sequence.
+def word_span(user_text: str, stored_text: str) -> Span | None:
+    """Find a user text in a stored translation. All its words must be there in sequence.
 
     The spaces count here: "in action" and "inaction" are different words.
     """
-    user = _plain_words(user_text)
-    return bool(user.strip()) and user in _plain_words(stored_text)
+    user, stored = _plain_words(user_text), _plain_words(stored_text)
+    start = stored.find(user) if user.strip() else -1
+    if start == -1:
+        return None
+    # The space after the last word is also the space before the next word.
+    end = start + len(user) - 1
+    return Span(start, end, start == 0, end == len(stored) - 1)
+
+
+def is_word_part(user_text: str, stored_text: str) -> bool:
+    """Tell if a stored translation contains all the words of the user text in sequence."""
+    return word_span(user_text, stored_text) is not None

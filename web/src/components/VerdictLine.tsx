@@ -6,7 +6,12 @@ import "./VerdictLine.css";
 interface VerdictLineProps {
   verdict: Verdict;
   edition?: string;
-  editionsSearched: EditionInfo[];
+  /** The list shows only for a miss. Without it, the miss has no list. */
+  editionsSearched?: EditionInfo[];
+  /** The text of the heading, if it is not the usual text of the verdict. */
+  text?: string;
+  level?: 2 | 3;
+  headingId?: string;
 }
 
 const ICON_PATHS: Record<Verdict, ReactNode> = {
@@ -17,29 +22,43 @@ const ICON_PATHS: Record<Verdict, ReactNode> = {
   not_found: <path d="M16 10.5a5.5 5.5 0 1 1-11 0a5.5 5.5 0 0 1 11 0zM14.5 14.5L19 19" />,
 };
 
-export function VerdictLine({ verdict, edition, editionsSearched }: VerdictLineProps) {
+export function EditionsSearched({ editions }: { editions: EditionInfo[] }) {
   const { t } = useTranslation();
+  if (editions.length === 0) return null;
+  return (
+    <>
+      <h3 className="verdict-editions-title">{t("editions.searched")}</h3>
+      <ul className="verdict-editions">
+        {editions.map(({ code, title, year }) => (
+          <li key={code}>{t("editions.item", { title, year: year ?? t("notStated") })}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function VerdictLine({
+  verdict,
+  edition,
+  editionsSearched = [],
+  text,
+  level = 2,
+  headingId,
+}: VerdictLineProps) {
+  const { t } = useTranslation();
+  const Heading = `h${level}` as const;
   return (
     <div className={`verdict verdict-${verdict}`}>
-      <h2 className="verdict-text">
+      <Heading id={headingId} className="verdict-text">
         <svg className="verdict-icon" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true">
           {ICON_PATHS[verdict]}
         </svg>
-        <span>{t(`verdict.${verdict}`, { edition })}</span>
-      </h2>
+        <span>{text ?? t(`verdict.${verdict}`, { edition })}</span>
+      </Heading>
       {verdict === "not_found" ? (
         <>
           <p>{t("verdict.not_found_detail")}</p>
-          {editionsSearched.length > 0 ? (
-            <>
-              <h3 className="verdict-editions-title">{t("editions.searched")}</h3>
-              <ul className="verdict-editions">
-                {editionsSearched.map(({ code, title, year }) => (
-                  <li key={code}>{t("editions.item", { title, year: year ?? t("notStated") })}</li>
-                ))}
-              </ul>
-            </>
-          ) : null}
+          <EditionsSearched editions={editionsSearched} />
         </>
       ) : null}
     </div>

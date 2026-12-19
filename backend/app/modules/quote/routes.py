@@ -107,6 +107,8 @@ def _result(session: Session, match: MatchResult, ui_language: str) -> dict:
             "version": passage.version,
         },
         "page_image_url": None,
+        "is_part": match.is_part,
+        "typed_ref": match.typed_ref,
     }
 
 
@@ -118,6 +120,16 @@ def build_response(session: Session, result: QuoteResult, ui_language: str) -> d
         "editions_searched": [asdict(edition) for edition in result.editions_searched],
         "results": [_result(session, match, ui_language) for match in result.results],
         "input_too_short": result.input_too_short,
+        "parts": [
+            {
+                "text": part.text,
+                "verdict": part.verdict,
+                "input_script": part.input_script,
+                "input_too_short": part.input_too_short,
+                "results": [_result(session, match, ui_language) for match in part.results],
+            }
+            for part in result.parts
+        ],
     }
 
 
@@ -158,7 +170,7 @@ def quote_check(
                 query=text,
                 ui_language=body.ui_language,
                 verdict=result.verdict,
-                refs=[match.passage.ref for match in result.results],
+                refs=list(dict.fromkeys(match.passage.ref for match in result.all_results)),
             )
         )
     return response

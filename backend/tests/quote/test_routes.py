@@ -65,7 +65,9 @@ def test_check_found_shape(client, db, published):
         "editions_searched",
         "results",
         "input_too_short",
+        "parts",
     }
+    assert body["parts"] == []
     assert body["verdict"] == "found"
     assert body["input_script"] == "devanagari"
     assert body["input_too_short"] is False
@@ -84,7 +86,10 @@ def test_check_found_shape(client, db, published):
         "translation",
         "credits",
         "page_image_url",
+        "is_part",
+        "typed_ref",
     }
+    assert (result["is_part"], result["typed_ref"]) == (False, None)
     assert result["ref"] == "BG 2.47"
     assert result["match_kind"] == "exact"
     assert result["nameboard"] == {
@@ -163,6 +168,32 @@ def test_unreleased_passage_not_returned(client, db):
     assert body["results"] == []
 
 
+LINE_2_48 = "योगस्थः कुरु कर्माणि सङ्गं त्यक्त्वा धनंजय"
+
+
+def test_a_mixed_paste_has_one_item_for_each_part(client, db, published):
+    body = post(client, {"text": f"{BG_2_47}\nBe the change (BG 2.48)"}).json()
+    assert (body["verdict"], body["results"], body["input_too_short"]) == ("close_match", [], False)
+    assert [set(part) for part in body["parts"]] == [
+        {"text", "verdict", "input_script", "input_too_short", "results"}
+    ] * 2
+    first, second = body["parts"]
+    assert (first["text"], first["verdict"], first["input_script"]) == (
+        BG_2_47,
+        "found",
+        "devanagari",
+    )
+    assert first["results"][0]["ref"] == "BG 2.47"
+    assert (second["text"], second["verdict"]) == ("Be the change (BG 2.48)", "not_found")
+    assert second["results"] == []
+
+
+def test_a_wrong_reference_is_in_the_result(client, db, published):
+    body = post(client, {"text": f"{BG_2_47} (BG 12.5)"}).json()
+    assert body["verdict"] == "found"
+    assert body["results"][0]["typed_ref"] == "BG 12.5"
+
+
 def _consent_rows(db):
     return db.execute(
         text("SELECT query, ui_language, verdict, refs FROM personal.consented_answers")
@@ -187,6 +218,14 @@ def test_consent_stores_row_without_ip(client, db, published):
         )
     }
     assert columns == {"id", "at", "query", "ui_language", "verdict", "refs"}
+
+
+def test_consent_stores_the_references_of_all_parts(client, db):
+    publish_fixture(db, FIXTURE.parents[2] / "seed" / "gita_sample.json")
+    value = f"{BG_2_47}\nhello to all\n{LINE_2_48}\n\n{BG_2_47}"
+    post(client, {"text": value, "consent": True})
+    row = _consent_rows(db)[0]
+    assert (row.query, row.verdict, row.refs) == (value, "close_match", ["BG 2.47", "BG 2.48"])
 
 
 def test_no_consent_no_row(client, db, published):

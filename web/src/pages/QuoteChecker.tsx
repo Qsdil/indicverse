@@ -6,16 +6,17 @@ import {
   type InputScript,
   type QuoteCheckRequest,
   type QuoteCheckResponse,
+  type QuotePart,
   type QuoteResult,
   type UiLanguage,
   type Verdict,
 } from "../api/types";
-import { ComparisonTable } from "../components/ComparisonTable";
+import { ComparisonTable, INPUT_LANG } from "../components/ComparisonTable";
 import { CopyCitation } from "../components/CopyCitation";
 import { CreditsRow } from "../components/CreditsRow";
 import { Nameboard } from "../components/Nameboard";
 import { RefHandle } from "../components/RefHandle";
-import { VerdictLine } from "../components/VerdictLine";
+import { EditionsSearched, VerdictLine } from "../components/VerdictLine";
 import "./QuoteChecker.css";
 
 const MAX_TEXT = 1000;
@@ -77,11 +78,22 @@ function useQuoteCheck() {
   return { state, check };
 }
 
-function StoredVerse({ padas, editionTitle }: { padas: string[]; editionTitle: string }) {
+/** A result is at level 3 below the verdict of the page, and at level 4 below that of a part. */
+type ResultLevel = 3 | 4;
+const LABEL_TAG = { 3: "h4", 4: "h5" } as const;
+
+interface StoredVerseProps {
+  padas: string[];
+  editionTitle: string;
+  level: ResultLevel;
+}
+
+function StoredVerse({ padas, editionTitle, level }: StoredVerseProps) {
   const { t } = useTranslation();
+  const Label = LABEL_TAG[level];
   return (
     <div>
-      <h4>{t("comparison.stored", { edition: editionTitle })}</h4>
+      <Label className="result-label">{t("comparison.stored", { edition: editionTitle })}</Label>
       <blockquote className="stored-verse" lang="sa">
         {padas.map((pada, index) => (
           <p key={index}>{pada}</p>
@@ -91,29 +103,61 @@ function StoredVerse({ padas, editionTitle }: { padas: string[]; editionTitle: s
   );
 }
 
+/** The facts that the user must know before they use the result. */
+function ResultNotes({ result, verdict }: { result: QuoteResult; verdict: Verdict }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {result.typed_ref === null ? null : (
+        <p className="result-note">
+          {t("note.reference", { typed: result.typed_ref, ref: result.ref })}
+        </p>
+      )}
+      {result.is_part ? (
+        <p className="result-note">{t(verdict === "found" ? "note.part" : "note.short")}</p>
+      ) : null}
+    </>
+  );
+}
+
 interface ResultBlockProps {
   result: QuoteResult;
-  variant: "filled" | "outline";
+  verdict: Verdict;
   inputScript: InputScript;
   lang: UiLanguage;
+  level?: ResultLevel;
   /** The verdict line. Only the first block has it. */
   children?: ReactNode;
 }
 
-function ResultBlock({ result, variant, inputScript, lang, children }: ResultBlockProps) {
+function ResultBlock({
+  result,
+  verdict,
+  inputScript,
+  lang,
+  level = 3,
+  children,
+}: ResultBlockProps) {
   const { t } = useTranslation();
   const nameId = useId();
   const { comparison, edition, translation } = result;
+  const Name = `h${level}` as const;
+  const Label = LABEL_TAG[level];
   return (
     <article className="result" aria-labelledby={nameId}>
       <div className="result-head">
         <div className="result-lead">
           {children}
           <RefHandle code={result.ref} />
+          <ResultNotes result={result} verdict={verdict} />
         </div>
-        <h3 id={nameId}>
-          <Nameboard board={result.nameboard} lang={lang} variant={variant} />
-        </h3>
+        <Name id={nameId} className="result-name">
+          <Nameboard
+            board={result.nameboard}
+            lang={lang}
+            variant={verdict === "found" ? "filled" : "outline"}
+          />
+        </Name>
       </div>
       {comparison.length > 0 ? (
         <ComparisonTable
@@ -122,10 +166,10 @@ function ResultBlock({ result, variant, inputScript, lang, children }: ResultBlo
           inputScript={inputScript}
         />
       ) : (
-        <StoredVerse padas={result.padas} editionTitle={edition.title} />
+        <StoredVerse padas={result.padas} editionTitle={edition.title} level={level} />
       )}
       <div>
-        <h4>{t("translation.title")}</h4>
+        <Label className="result-label">{t("translation.title")}</Label>
         {translation ? (
           <p className="result-translation" lang={translation.language}>
             {translation.text}
@@ -140,13 +184,130 @@ function ResultBlock({ result, variant, inputScript, lang, children }: ResultBlo
   );
 }
 
+function editionNames(results: QuoteResult[], lang: UiLanguage): string {
+  const titles = [...new Set(results.map((result) => result.edition.title))];
+  return new Intl.ListFormat(lang).format(titles);
+}
+
+interface PartVerdictProps {
+  part: QuotePart;
+  lang: UiLanguage;
+  headingId: string;
+}
+
+function PartVerdict({ part, lang, headingId }: PartVerdictProps) {
+  const { t } = useTranslation();
+  if (part.input_too_short) {
+    return (
+      <h3 id={headingId} className="part-short">
+        {t("part.notConfirmed")}
+      </h3>
+    );
+  }
+  // A speaker line has no verse of its own.
+  const text =
+    part.verdict === "found" && part.results.length === 0 ? t("part.speaker") : undefined;
+  return (
+    <VerdictLine
+      verdict={part.verdict}
+      edition={editionNames(part.results, lang)}
+      text={text}
+      level={3}
+      headingId={headingId}
+    />
+  );
+}
+
+/** Give the language of the user text, or undefined if it is not known. */
+function partLang({ results, input_script: script }: QuotePart): string | undefined {
+  const best = results[0];
+  if (best?.match_kind === "exact" || best?.match_kind === "chars") return INPUT_LANG[script];
+  if (best?.match_kind !== "translation") return undefined;
+  // The API gives the translation for the UI language. It is possibly not the matched one.
+  const language = best.translation?.language;
+  return (language === "hi") === (script === "devanagari") ? language : undefined;
+}
+
+interface PartBlockProps {
+  part: QuotePart;
+  number: number;
+  lang: UiLanguage;
+}
+
+function PartBlock({ part, number, lang }: PartBlockProps) {
+  const { t } = useTranslation();
+  const id = useId();
+  return (
+    <section className="part" aria-labelledby={`${id}-number ${id}-verdict`}>
+      <span id={`${id}-number`} hidden>
+        {t("part.number", { number })}
+      </span>
+      <div>
+        <PartVerdict part={part} lang={lang} headingId={`${id}-verdict`} />
+      </div>
+      <div>
+        <p className="part-label">{t("comparison.user")}</p>
+        <blockquote className="part-text" lang={partLang(part)}>
+          {part.text}
+        </blockquote>
+      </div>
+      {part.results.map((result) => (
+        <ResultBlock
+          key={`${result.edition.code} ${result.ref}`}
+          result={result}
+          verdict={part.verdict}
+          inputScript={part.input_script}
+          lang={lang}
+          level={4}
+        />
+      ))}
+    </section>
+  );
+}
+
+function summaryKey({ verdict, parts }: QuoteCheckResponse): string {
+  // Two true lines can be in a sequence that the text does not have.
+  if (verdict === "close_match" && parts.every((part) => part.verdict === "found")) {
+    return "summary.apart";
+  }
+  return `summary.${verdict}`;
+}
+
 interface ResultsProps {
   response: QuoteCheckResponse;
   lang: UiLanguage;
 }
 
+function PartResults({ response, lang }: ResultsProps) {
+  const { t } = useTranslation();
+  const { verdict, parts, editions_searched: editionsSearched } = response;
+  const hasMiss = parts.some((part) => part.verdict === "not_found" && !part.input_too_short);
+  return (
+    <>
+      <div className="result">
+        <VerdictLine
+          verdict={verdict}
+          text={t(summaryKey(response))}
+          editionsSearched={editionsSearched}
+        />
+      </div>
+      {parts.map((part, index) => (
+        <PartBlock key={index} part={part} number={index + 1} lang={lang} />
+      ))}
+      {hasMiss && verdict !== "not_found" ? (
+        <div className="part">
+          <div>
+            <EditionsSearched editions={editionsSearched} />
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function Results({ response, lang }: ResultsProps) {
   const { verdict, results, editions_searched: editionsSearched } = response;
+  if (response.parts.length > 0) return <PartResults response={response} lang={lang} />;
   if (verdict === "not_found") {
     return (
       <div className="result">
@@ -154,13 +315,12 @@ function Results({ response, lang }: ResultsProps) {
       </div>
     );
   }
-  const titles = [...new Set(results.map((result) => result.edition.title))];
-  const edition = new Intl.ListFormat(lang).format(titles);
+  const edition = editionNames(results, lang);
   return results.map((result, index) => (
     <ResultBlock
       key={`${result.edition.code} ${result.ref}`}
       result={result}
-      variant={verdict === "found" ? "filled" : "outline"}
+      verdict={verdict}
       inputScript={response.input_script}
       lang={lang}
     >
@@ -200,11 +360,10 @@ export function QuoteChecker() {
   function announcement(): string {
     if (!response) return "";
     if (tooShort) return t("quote.tooShort");
-    const verdict: Verdict = response.verdict;
-    return t("quote.ready", {
-      verdict: t(`verdict.name.${verdict}`),
-      total: response.results.length,
-    });
+    const verdict = t(`verdict.name.${response.verdict}`);
+    const { parts, results } = response;
+    if (parts.length > 0) return t("quote.readyParts", { verdict, total: parts.length });
+    return t("quote.ready", { verdict, total: results.length });
   }
 
   return (

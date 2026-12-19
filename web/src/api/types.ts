@@ -56,6 +56,19 @@ export interface QuoteResult {
   translation: QuoteTranslation | null;
   credits: QuoteCredits;
   page_image_url: string | null;
+  /** The quote is an exact part of the stored text, and not all of it. */
+  is_part: boolean;
+  /** The reference that the user typed, if it is not the reference of this verse. */
+  typed_ref: string | null;
+}
+
+/** One part of a paste. A speaker line that is correct is "found", and it has no results. */
+export interface QuotePart {
+  text: string;
+  verdict: Verdict;
+  input_script: InputScript;
+  input_too_short: boolean;
+  results: QuoteResult[];
 }
 
 export interface QuoteCheckResponse {
@@ -64,6 +77,8 @@ export interface QuoteCheckResponse {
   editions_searched: EditionInfo[];
   results: QuoteResult[];
   input_too_short: boolean;
+  /** Empty if the text was checked as one text. Else "results" is empty. */
+  parts: QuotePart[];
 }
 
 export interface QuoteCheckRequest {

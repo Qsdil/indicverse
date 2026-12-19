@@ -7,13 +7,11 @@ from pathlib import Path
 
 import pytest
 from indic_transliteration import sanscript
-from sqlalchemy.orm import Session
 
 from app.modules.quote.service import check_quote
 from app.modules.search.embed import FakeEmbedder
 from app.modules.search.letters import user_readings
 from app.modules.search.reference import remove_reference
-from tests.conftest import publish_fixture
 
 SAMPLE = Path(__file__).resolve().parents[2] / "seed" / "gita_sample.json"
 DATA = json.loads(SAMPLE.read_text(encoding="utf-8"))
@@ -35,17 +33,6 @@ def _exchange(text: str, first: int) -> str:
     return " ".join(words)
 
 
-@pytest.fixture(scope="module")
-def sample(engine):
-    """Publish the sample one time for all the rows of the tables."""
-    with engine.connect() as connection:
-        outer = connection.begin()
-        with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
-            publish_fixture(session, SAMPLE)
-            yield session
-        outer.rollback()
-
-
 @pytest.mark.parametrize(
     ("ref", "value"),
     [
@@ -56,6 +43,12 @@ def sample(engine):
         ("BG 2.47", IAST + " нет"),
         ("BG 2.47", HK + " xxq"),
         ("BG 2.48", BG_2_48 + ":"),
+        ("BG 2.48", BG_2_48 + "\u200d:"),  # m98
+        ("BG 2.48", BG_2_48 + "\u200c:"),
+        ("BG 2.48", f"“{BG_2_48}”:"),
+        ("BG 2.48", BG_2_48 + "\ufe55"),
+        ("BG 2.48", BG_2_48 + "\ufe13"),
+        ("BG 2.48", BG_2_48 + "\u205a"),
         ("BG 2.55", "प्रजहाति यदा कामान्सर्वान्पार्थ: मनोगतान्"),
         ("BG 2.28", "'vyaktamadhyāni bhārata"),
         ("BG 2.28", "'व्यक्तमध्यानि भारत"),
@@ -80,8 +73,11 @@ def sample(engine):
 def test_a_changed_text_is_a_close_match(sample, ref, value):
     result = check_quote(sample, value, FakeEmbedder())
     assert result.verdict == "close_match"
-    assert result.results[0].passage.ref == ref
-    assert result.results[0].score < 100
+    if not result.parts:
+        assert result.results[0].score < 100
+    # With parts, the true part is found, and the other words are not (Ruling R44).
+    assert result.parts == [] or {p.verdict for p in result.parts} > {"found"}
+    assert result.all_results[0].passage.ref == ref
 
 
 @pytest.mark.parametrize(
@@ -103,6 +99,11 @@ def test_a_changed_text_is_a_close_match(sample, ref, value):
         ("BG 2.47", f"“{ENGLISH}”"),
         ("BG 2.47", f"‘{ENGLISH}’ (BG 2.47)"),
         ("BG 2.47", f"'{IAST}' — BG 2.47"),
+        ("BG 2.47", f"{IAST} ‘BG 2.47’"),  # m99
+        ("BG 2.47", f"{P} ('गीता 2.47')"),
+        ("BG 2.47", f"‘{IAST} (BG 2.47)’"),
+        ("BG 2.47", f"'BG 2.47': {IAST}"),
+        ("BG 2.47", f"{P} *BG 2.47* 🙏"),
         ("BG 2.47", VERSE.replace("।", "|").replace("॥", "||")),
         ("BG 2.47", VERSE.replace(" ।", ",").replace(" ॥", "")),
         ("BG 2.48", BG_2_48.replace("नंज", "नञ्ज")),

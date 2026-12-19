@@ -1,20 +1,34 @@
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from rapidfuzz import fuzz
 from sqlalchemy import func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from app.modules.quote.compare import ComparisonRow, compare_rows
 from app.modules.quote.params import QuoteParams, get_params
+from app.modules.quote.parts import (
+    Part,
+    StoredText,
+    UserText,
+    divide,
+    is_speaker_line,
+    open_quote,
+    same_speaker,
+    similarity,
+)
 from app.modules.register.models import Edition, Source
 from app.modules.releases.service import public_passages, public_translations
 from app.modules.search.embed import DIMENSIONS, Embedder
-from app.modules.search.letters import is_part, is_word_part
-from app.modules.search.normalize import detect_script, text_key, to_key
-from app.modules.search.reference import parse_reference, remove_reference
+from app.modules.search.letters import Span, plain_letters, word_span
+from app.modules.search.normalize import detect_script
+from app.modules.search.reference import (
+    TypedRef,
+    find_references,
+    parse_reference,
+    strip_reference,
+)
 from app.modules.texts.models import Passage, Translation
 
 log = logging.getLogger(__name__)
@@ -30,6 +44,10 @@ FUZZY_LIMIT = 50
 SEMANTIC_LIMIT = 5
 FOUND_LIMIT = 5
 CLOSE_LIMIT = 3
+# The number of stored texts that can contain the lines of one paste.
+CONTAINING_LIMIT = 200
+# The last nasal of a line can be a different letter in the stored key.
+NASALS = "mnMNYR"
 # The highest score of a text that has a different letter or word.
 MAX_DIFFERENT_SCORE = 99.9
 
@@ -48,6 +66,26 @@ class MatchResult:
     score: float
     match_kind: MatchKind
     comparison: list[ComparisonRow]
+    # The place of the quote in the stored text. It is None if a letter is different.
+    span: Span | None = None
+    # A reference that the user typed, if it is not the reference of this verse (Ruling R43).
+    typed_ref: str | None = None
+
+    @property
+    def is_part(self) -> bool:
+        """Tell if the quote is an exact part of the stored text, and not all of it."""
+        return self.span is not None and not (self.span.at_start and self.span.at_end)
+
+
+@dataclass(frozen=True)
+class QuotePart:
+    """One part of a paste. A permitted speaker line is found, but it has no results."""
+
+    text: str
+    verdict: Verdict
+    input_script: str
+    results: list[MatchResult]
+    input_too_short: bool = False
 
 
 @dataclass(frozen=True)
@@ -58,6 +96,12 @@ class QuoteResult:
     editions_searched: list[EditionInfo]
     # True when the key is too short for a close_match (Ruling R26).
     input_too_short: bool = False
+    # Empty if the text was checked as one text. Else results is empty (Ruling R44).
+    parts: list[QuotePart] = field(default_factory=list)
+
+    @property
+    def all_results(self) -> list[MatchResult]:
+        return [*self.results, *(result for part in self.parts for result in part.results)]
 
 
 @dataclass(frozen=True)
@@ -72,13 +116,7 @@ def _score(needle: str, stored: str, same: bool) -> float:
 
     The search keys join some letters, so equal keys alone give less than 100.
     """
-    if same:
-        return 100.0
-    if len(needle) <= len(stored):
-        score = fuzz.partial_ratio(needle, stored)
-    else:
-        score = fuzz.ratio(needle, stored)
-    return min(score, MAX_DIFFERENT_SCORE)
+    return 100.0 if same else min(similarity(needle, stored), MAX_DIFFERENT_SCORE)
 
 
 def _editions_searched(session: Session) -> list[EditionInfo]:
@@ -152,9 +190,12 @@ def _passage_of(session: Session, translation: Translation) -> Passage | None:
     ).scalar_one_or_none()
 
 
-def _char_candidates(
-    session: Session, text: str, key: str, params: QuoteParams
-) -> list[_Candidate]:
+def _stored_verse(passage: Passage) -> StoredText:
+    return StoredText(passage.item_id, passage.key_slp1, padas=tuple(passage.padas), row=passage)
+
+
+def _char_candidates(session: Session, user: UserText, params: QuoteParams) -> list[_Candidate]:
+    key = user.key
     exact = _exact_passages(session, key)
     fuzzy = _fuzzy_rows(session, public_passages(session), Passage.key_slp1, key, Passage.ref)
     long_enough = len(key) >= params.min_found_key_len
@@ -164,7 +205,8 @@ def _char_candidates(
         if passage.id in seen:
             continue
         seen.add(passage.id)
-        same = is_part(text, passage.text_dev)
+        span = _stored_verse(passage).span(user)
+        same = span is not None
         score = _score(key, passage.key_slp1, same)
         found = long_enough and score >= params.found_ratio
         close = len(key) >= params.min_close_key_len and score >= params.close_ratio
@@ -175,14 +217,17 @@ def _char_candidates(
             translation=None,
             score=score,
             match_kind="exact" if same else "chars",
-            comparison=compare_rows(text, passage.padas),
+            comparison=compare_rows(user.text, passage.padas),
+            span=span,
         )
         out.append(_Candidate(result, found, close))
     return out
 
 
-def _translation_candidates(session: Session, text: str, params: QuoteParams) -> list[_Candidate]:
-    key = text_key(text)
+def _translation_candidates(
+    session: Session, user: UserText, params: QuoteParams
+) -> list[_Candidate]:
+    key = user.word_key
     if not key:
         return []
     rows = _fuzzy_rows(
@@ -190,8 +235,8 @@ def _translation_candidates(session: Session, text: str, params: QuoteParams) ->
     )
     out = []
     for translation in rows:
-        same = is_word_part(text, translation.text)
-        score = _score(key, translation.key_norm, same)
+        span = word_span(user.text, translation.text)
+        score = _score(key, translation.key_norm, span is not None)
         found = score >= params.translation_found_ratio and len(key) >= params.translation_min_len
         close = score >= params.close_ratio
         if not (found or close):
@@ -199,28 +244,31 @@ def _translation_candidates(session: Session, text: str, params: QuoteParams) ->
         passage = _passage_of(session, translation)
         if passage is None:
             continue
-        result = MatchResult(passage, translation, score, "translation", [])
+        result = MatchResult(passage, translation, score, "translation", [], span)
         out.append(_Candidate(result, found, close))
     return out
 
 
-def _embed(text: str, embedder: Embedder) -> list[float] | None:
+def _embed(texts: list[str], embedder: Embedder) -> list[list[float] | None]:
+    """Get the vectors of all the texts in one batch. An error gives no vectors."""
+    if not texts:
+        return []
+    nothing: list[list[float] | None] = [None] * len(texts)
     try:
-        vectors = embedder.embed([text])
+        vectors = embedder.embed(texts)
     except Exception as error:
         log.warning("Semantic step skipped: the embedder failed: %s", error)
-        return None
-    if len(vectors) != 1 or len(vectors[0]) != DIMENSIONS:
+        return nothing
+    if len(vectors) != len(texts) or any(len(vector) != DIMENSIONS for vector in vectors):
         log.warning("Semantic step skipped: the embedder gave a wrong vector.")
-        return None
-    return vectors[0]
+        return nothing
+    return list(vectors)
 
 
 def _semantic_candidates(
-    session: Session, text: str, embedder: Embedder, params: QuoteParams
+    session: Session, vector: list[float] | None, params: QuoteParams
 ) -> list[_Candidate]:
     """Find rows near the input meaning. A semantic hit can only give close_match."""
-    vector = _embed(text, embedder)
     if vector is None:
         return []
     out = []
@@ -235,8 +283,8 @@ def _semantic_candidates(
             .order_by(distance, model.id)
             .limit(SEMANTIC_LIMIT)
         ).all()
-        for row, similarity in rows:
-            if similarity < params.semantic_min:
+        for row, nearness in rows:
+            if nearness < params.semantic_min:
                 continue
             if model is Passage:
                 passage, translation = row, None
@@ -245,50 +293,361 @@ def _semantic_candidates(
                 if passage is None:
                     continue
             # Use the same 0-100 scale as the character scores.
-            result = MatchResult(passage, translation, similarity * 100, "semantic", [])
+            result = MatchResult(passage, translation, nearness * 100, "semantic", [])
             out.append(_Candidate(result, found=False, close=True))
     return out
 
 
-def _best_per_passage(results: list[MatchResult], limit: int) -> list[MatchResult]:
+def _source_code(session: Session, passage: Passage) -> str:
+    return session.get(Source, session.get(Edition, passage.edition_id).source_id).code
+
+
+def _agrees(session: Session, passage: Passage, typed: TypedRef) -> bool:
+    return typed.includes(_source_code(session, passage), passage.chapter, passage.verse)
+
+
+@dataclass
+class _Check:
+    """The result of the steps that do not need the embedder, for one text."""
+
+    text: str
+    script: str
+    typed: list[TypedRef] = field(default_factory=list)
+    reference: MatchResult | None = None
+    too_short: bool = False
+    candidates: list[_Candidate] = field(default_factory=list)
+
+    @property
+    def found(self) -> list[MatchResult]:
+        if self.reference is not None:
+            return [self.reference]
+        return [c.result for c in self.candidates if c.found]
+
+    @property
+    def is_located(self) -> bool:
+        return self.reference is not None or bool(self.candidates)
+
+    @property
+    def needs_vector(self) -> bool:
+        return not self.found and not self.too_short
+
+
+def _check_text(session: Session, text: str, params: QuoteParams) -> _Check:
+    """Check one text with the strict rules."""
+    passage = _reference_passage(session, text)
+    # The reference is not a part of the quote. Each other word is.
+    text, typed = strip_reference(session, text)
+    check = _Check(text, detect_script(text), typed)
+    if passage is not None:
+        check.reference = MatchResult(passage, None, 100.0, "reference", [])
+        return check
+    user = UserText(text)
+    if len(user.key) < params.min_close_key_len:
+        # A short key is part of too many verses. Do no further steps (Ruling R26).
+        check.too_short = True
+        return check
+    check.candidates = _char_candidates(session, user, params)
+    check.candidates += _translation_candidates(session, user, params)
+    return check
+
+
+def _best_per_passage(
+    session: Session, results: list[MatchResult], limit: int, typed: list[TypedRef]
+) -> list[MatchResult]:
+    """Give the best result of each passage. Compare each passage with the typed references."""
     best: dict[uuid.UUID, MatchResult] = {}
     for result in results:
         current = best.get(result.passage.item_id)
         if current is None or result.score > current.score:
             best[result.passage.item_id] = result
-    ordered = sorted(best.values(), key=lambda r: (-r.score, r.passage.ref))
-    return ordered[:limit]
+
+    def wrong(result: MatchResult) -> list[TypedRef]:
+        return [one for one in typed if not _agrees(session, result.passage, one)]
+
+    # Some verses have the same words. The verse that the user typed is the first one.
+    ordered = sorted(
+        best.values(), key=lambda r: (-r.score, len(wrong(r)) if typed else 0, r.passage.ref)
+    )
+    if not ordered or not wrong(ordered[0]):
+        return ordered[:limit]
+    return [
+        replace(result, typed_ref=bad[0].label) if (bad := wrong(result)) else result
+        for result in ordered[:limit]
+    ]
+
+
+def _finish(
+    session: Session, check: _Check, vector: list[float] | None, params: QuoteParams
+) -> tuple[Verdict, list[MatchResult]]:
+    if check.reference is not None:
+        return "found", [check.reference]
+    if check.found:
+        return "found", _best_per_passage(session, check.found, FOUND_LIMIT, check.typed)
+    candidates = check.candidates + _semantic_candidates(session, vector, params)
+    close = [c.result for c in candidates if c.close]
+    if close:
+        return "close_match", _best_per_passage(session, close, CLOSE_LIMIT, check.typed)
+    return "not_found", []
+
+
+class _DatabaseMatcher:
+    """Answer the questions of the division from the public texts."""
+
+    def __init__(self, session: Session, params: QuoteParams) -> None:
+        self.session = session
+        self.params = params
+        self.close_ratio = params.close_ratio
+        self.checks: dict[str, _Check] = {}
+
+    def check(self, text: str) -> _Check:
+        if text not in self.checks:
+            self.checks[text] = _check_text(self.session, text, self.params)
+        return self.checks[text]
+
+    def containing(self, texts: list[UserText]) -> list[StoredText]:
+        session, size = self.session, self.params.min_close_key_len
+        keys = {text.key[:-1] if text.key[-1:] in NASALS else text.key for text in texts}
+        tests = [
+            Passage.key_slp1.contains(key, autoescape=True)
+            for key in sorted(keys)
+            if len(key) >= size
+        ]
+        out = []
+        if tests:
+            query = public_passages(session).where(or_(*tests)).order_by(Passage.ref)
+            rows = session.execute(query.limit(CONTAINING_LIMIT)).scalars()
+            out += [_stored_verse(passage) for passage in rows]
+        tests = [
+            Translation.key_norm.contains(key, autoescape=True)
+            for key in sorted({text.word_key for text in texts})
+            if len(key) >= size
+        ]
+        if tests:
+            query = public_translations(session).where(or_(*tests)).order_by(Translation.id)
+            for row in session.execute(query.limit(CONTAINING_LIMIT)).scalars():
+                passage = _passage_of(session, row)
+                if passage is not None:
+                    out.append(
+                        StoredText(passage.item_id, row.key_norm, translation=row.text, row=passage)
+                    )
+        return out
+
+    def similar_verses(self, text: UserText) -> list[StoredText]:
+        rows = _fuzzy_rows(
+            self.session, public_passages(self.session), Passage.key_slp1, text.key, Passage.ref
+        )
+        return [_stored_verse(passage) for passage in rows]
+
+    def is_long(self, stored: StoredText, text: UserText) -> bool:
+        if stored.translation is None:
+            return len(text.key) >= self.params.min_found_key_len
+        return len(text.word_key) >= self.params.translation_min_len
+
+    def best_verse(self, text: str) -> StoredText | None:
+        check = self.check(text)
+        results = check.found or [c.result for c in check.candidates if c.close]
+        best = _best_per_passage(self.session, results, 1, check.typed)
+        return _stored_verse(best[0].passage) if best else None
+
+    def agrees(self, stored: StoredText, typed: TypedRef) -> bool:
+        return _agrees(self.session, stored.row, typed)
+
+
+def _permits_speaker(session: Session, line: str, passage: Passage) -> bool:
+    """Tell if the edition has this speaker for the verse.
+
+    The speaker is in the verse, or in the last speaker line before it. All the verses between
+    them must be there.
+    """
+    if is_speaker_line(passage.padas[0]):
+        return same_speaker(line, passage.padas[0])
+    if passage.chapter is None or passage.verse is None:
+        return False
+    rows = session.execute(
+        public_passages(session)
+        .with_only_columns(Passage.verse, Passage.padas)
+        .where(
+            Passage.edition_id == passage.edition_id,
+            Passage.chapter == passage.chapter,
+            Passage.verse < passage.verse,
+        )
+        .order_by(Passage.verse.desc())
+    )
+    expected = passage.verse
+    for verse, padas in rows:
+        expected -= 1
+        if verse != expected:
+            return False
+        for pada in reversed(padas):
+            if is_speaker_line(pada):
+                return same_speaker(line, pada)
+    return False
+
+
+def _is_next(first: Passage, second: Passage) -> bool:
+    return (
+        first.edition_id == second.edition_id
+        and None not in (first.chapter, first.verse)
+        and (second.chapter, second.verse) == (first.chapter, first.verse + 1)
+    )
+
+
+def _continues(a: MatchResult, b: MatchResult) -> bool:
+    """Tell if the words of b come immediately after the words of a in one stored text."""
+    return (
+        None not in (a.span, b.span)
+        and a.passage.id == b.passage.id
+        and (a.translation and a.translation.id) == (b.translation and b.translation.id)
+        and a.span.end == b.span.start
+    )
+
+
+def _is_splice(left: QuotePart, right: QuotePart) -> bool:
+    """Tell if the end of the first text and the start of the second text are not there."""
+    return all(a.span is not None and not a.span.at_end for a in left.results) and all(
+        b.span is not None and not b.span.at_start for b in right.results
+    )
+
+
+def _is_safe_limit(left: QuotePart, right: QuotePart, is_clear: bool) -> bool:
+    """Tell if two found parts can be together in a text that is "found".
+
+    Two true lines can make a false verse: a line between them is not there, or the lines are
+    from two verses. Thus the division alone is not sufficient, also with a clear limit.
+    """
+    is_splice = _is_splice(left, right)
+    for a in left.results:
+        for b in right.results:
+            if "reference" in (a.match_kind, b.match_kind):
+                return True
+            if a.span is None or b.span is None:
+                continue
+            if a.span.at_end and b.span.at_start:
+                # Two halves of verses are a true text only if the verses are consecutive.
+                if not (a.is_part and b.is_part) or _is_next(a.passage, b.passage):
+                    return True
+            is_same_verse = a.passage.id == b.passage.id
+            if (a.translation is None) != (b.translation is None):
+                if is_same_verse or not is_splice:
+                    return True
+                continue
+            # The same words, or the next words, in a different script.
+            repeats = is_same_verse and a.span == b.span
+            if (repeats or _continues(a, b)) and left.input_script != right.input_script:
+                return True
+    return is_clear and not is_splice and not _has_same_verse(left, right)
+
+
+def _is_safe_sequence(texts: list[tuple[QuotePart, bool]]) -> bool:
+    """Examine each found part with the part before it, and with some earlier parts.
+
+    The lines of a verse and of a translation can alternate, and a verse can be between two lines
+    of a different verse. The other text must not hide a line that is not there. Thus examine
+    also the last part of the same kind, and the last part from the same verse.
+    """
+    for index, (right, is_clear) in enumerate(texts):
+        if index and not _is_safe_limit(texts[index - 1][0], right, is_clear):
+            return False
+        has_kind = False
+        for before in range(index - 1, -1, -1):
+            left = texts[before][0]
+            if _is_translation(left) == _is_translation(right):
+                is_same_verse = _has_same_verse(left, right)
+                if (
+                    before < index - 1
+                    and (is_same_verse or not has_kind)
+                    and not _is_safe_limit(left, right, is_clear)
+                    and not any(_continues(a, b) for a in left.results for b in right.results)
+                ):
+                    return False
+                if is_same_verse:
+                    break
+                has_kind = True
+            is_clear = is_clear or texts[before][1]
+    return True
+
+
+def _has_same_verse(left: QuotePart, right: QuotePart) -> bool:
+    passages = {result.passage.id for result in left.results}
+    return any(result.passage.id in passages for result in right.results)
+
+
+def _is_translation(part: QuotePart) -> bool:
+    return part.results[0].translation is not None
+
+
+def _summary(parts: list[QuotePart], limits: list[Part]) -> Verdict:
+    if all(part.verdict == "found" for part in parts):
+        texts = [(p, limit.is_clear) for p, limit in zip(parts, limits, strict=True) if p.results]
+        return "found" if _is_safe_sequence(texts) else "close_match"
+    # A speaker line alone does not locate a text.
+    if any(part.results for part in parts):
+        return "close_match"
+    return "not_found"
+
+
+def _speaker_part(
+    session: Session, shown: str, text: str, following: QuotePart | None
+) -> QuotePart:
+    line = strip_reference(session, text)[0]
+    permitted = following is not None and any(
+        _permits_speaker(session, line, result.passage)
+        for result in following.results
+        if result.match_kind != "semantic"
+    )
+    verdict: Verdict = "found" if permitted else "not_found"
+    return QuotePart(shown, verdict, detect_script(line), [], not permitted)
 
 
 def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
-    """Find a quote in the public passages and translations. Give one of three verdicts."""
-    passage = _reference_passage(session, text)
-    # The reference is not a part of the quote. Each other word is.
-    text = remove_reference(session, text)
-    script = detect_script(text)
+    """Find a quote in the public passages and translations. Give one of three verdicts.
+
+    First check the full text. If it is not found, check each part of it (Ruling R44).
+    """
     editions = _editions_searched(session)
-
-    if passage is not None:
-        result = MatchResult(passage, None, 100.0, "reference", [])
-        return QuoteResult("found", script, [result], editions)
-
-    key = to_key(text)
-    if not key:
-        return QuoteResult("not_found", script, [], editions, input_too_short=True)
-
     params = get_params(session)
-    if len(key) < params.min_close_key_len:
-        # A short key is part of too many verses. Do no further steps (Ruling R26).
-        return QuoteResult("not_found", script, [], editions, input_too_short=True)
     _set_trigram_limit(session)
-    candidates = _char_candidates(session, text, key, params)
-    candidates += _translation_candidates(session, text, params)
-    found = [c.result for c in candidates if c.found]
-    if found:
-        return QuoteResult("found", script, _best_per_passage(found, FOUND_LIMIT), editions)
+    matcher = _DatabaseMatcher(session, params)
+    original, text = text, plain_letters(text)
+    full = matcher.check(text)
+    if full.found:
+        verdict, results = _finish(session, full, None, params)
+        return QuoteResult(verdict, full.script, results, editions)
 
-    candidates += _semantic_candidates(session, text, embedder, params)
-    close = [c.result for c in candidates if c.close]
-    if close:
-        return QuoteResult("close_match", script, _best_per_passage(close, CLOSE_LIMIT), editions)
-    return QuoteResult("not_found", script, [], editions)
+    opened = open_quote(text)
+    limits = divide(opened, find_references(session, opened), matcher)
+    checks = [
+        None if limit.is_speaker else matcher.check(opened[limit.start : limit.end])
+        for limit in limits
+    ]
+    waiting = [check for check in checks if check is not None and check.needs_vector]
+    if not any(check is not None and check.is_located for check in checks):
+        # Without a located part, the full text is possibly near one verse.
+        waiting += [full] if full.needs_vector else []
+    vectors = dict(
+        zip(map(id, waiting), _embed([c.text.strip() for c in waiting], embedder), strict=True)
+    )
+
+    parts: list[QuotePart] = []
+    # A speaker line needs the part after it, so start at the end.
+    for limit, check in reversed(list(zip(limits, checks, strict=True))):
+        shown = original[limit.start : limit.end].strip()
+        if check is None:
+            part = _speaker_part(
+                session, shown, opened[limit.start : limit.end], parts[0] if parts else None
+            )
+        else:
+            verdict, results = _finish(session, check, vectors.get(id(check)), params)
+            part = QuotePart(shown, verdict, check.script, results, check.too_short)
+        parts.insert(0, part)
+    if parts:
+        verdict = _summary(parts, limits)
+        if verdict != "not_found":
+            return QuoteResult(verdict, full.script, [], editions, parts=parts)
+
+    verdict, results = _finish(session, full, vectors.get(id(full)), params)
+    # If no part was long enough for a check, the user must type a longer text.
+    is_short = full.too_short and all(part.input_too_short for part in parts)
+    if parts and verdict == "not_found" and not is_short:
+        return QuoteResult(verdict, full.script, [], editions, parts=parts)
+    return QuoteResult(verdict, full.script, results, editions, full.too_short)

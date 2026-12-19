@@ -113,12 +113,12 @@
   margin-top: var(--space-6);
 }
 
-.result h3,
-.result h4 {
+.result-name,
+.result-label {
   margin: 0;
 }
 
-.result h4 {
+.result-label {
   font-size: var(--text-base);
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -135,6 +135,50 @@
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-1);
+}
+
+.result-note {
+  margin: var(--space-1) 0 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--rule);
+}
+
+.part .result {
+  margin-top: 0;
+}
+
+.part .verdict-editions-title {
+  margin-top: 0;
+}
+
+.part-short {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 32px;
+}
+
+.part-label {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+
+.part-text {
+  max-width: 70ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+  /* Keep the lines of the user. */
+  white-space: pre-line;
 }
 
 .stored-verse {

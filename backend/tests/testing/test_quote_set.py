@@ -106,6 +106,16 @@ def test_run_quote_set_counts_and_lists_failures(db, published):
     assert report.failures[0]["refs"] == ["BG 2.47"]
 
 
+def test_run_quote_set_reads_the_parts(db, published):
+    two = BG_2_47 + "\nhello to all of you"
+    report = run_quote_set(
+        db,
+        [case("mixed", two, "close_match", "BG 2.47"), case("other", two, "found", "BG 2.48")],
+        FakeEmbedder(),
+    )
+    assert (report.false_found, report.located) == (0, 1)
+
+
 def test_run_quote_set_with_no_real_quote(db):
     report = run_quote_set(db, [case("absent", "zzzz qqqq", "not_found", None)], FakeEmbedder())
     assert (report.real_quotes, report.located_rate) == (0, 0.0)

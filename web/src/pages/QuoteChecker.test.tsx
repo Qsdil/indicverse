@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QuoteCheckResponse, QuoteResult } from "../api/types";
+import type { QuoteCheckResponse, QuotePart, QuoteResult } from "../api/types";
 import i18n from "../i18n";
 import { QuoteChecker } from "./QuoteChecker";
 
@@ -30,6 +30,8 @@ const result: QuoteResult = {
   translation: { text: "Your right is to the work only.", translator: "E. Arnold", language: "en" },
   credits: { edition: "Gita Press", translator: "E. Arnold", approver: "A. Reviewer", version: 1 },
   page_image_url: null,
+  is_part: false,
+  typed_ref: null,
 };
 
 const found: QuoteCheckResponse = {
@@ -38,9 +40,30 @@ const found: QuoteCheckResponse = {
   editions_searched: [edition],
   results: [result],
   input_too_short: false,
+  parts: [],
 };
 
 const notFound: QuoteCheckResponse = { ...found, verdict: "not_found", results: [] };
+
+const next: QuoteResult = {
+  ...result,
+  ref: "BG 2.48",
+  nameboard: { ...result.nameboard, iast: "Bhagavad Gītā 2.48" },
+};
+const partOf = (text: string, part: Partial<QuotePart> = {}): QuotePart => ({
+  text,
+  verdict: "found",
+  input_script: "devanagari",
+  input_too_short: false,
+  results: [result],
+  ...part,
+});
+const inParts = (verdict: QuoteCheckResponse["verdict"], parts: QuotePart[]) => ({
+  ...found,
+  verdict,
+  results: [],
+  parts,
+});
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status });
@@ -56,6 +79,8 @@ function sentBody(fetchMock: ReturnType<typeof stubFetch>, call = 0) {
   return JSON.parse(String(fetchMock.mock.calls[call][1]?.body));
 }
 
+// The copy button of each result also has a status region.
+const pageStatus = () => screen.getAllByRole("status")[0];
 const input = () => screen.getByRole("textbox", { name: "Paste or type a quote" });
 const check = () => screen.getByRole("button", { name: "Check" });
 
@@ -281,6 +306,185 @@ describe("QuoteChecker", () => {
     expect(document.querySelector('meta[name="description"]')).toHaveAttribute(
       "content",
       expect.stringContaining("उद्धरण"),
+    );
+  });
+
+  it("shows a summary and one block for each part", async () => {
+    const parts = [
+      partOf("पहला भाग"),
+      partOf("दूसरा भाग", { verdict: "close_match", results: [next] }),
+      partOf("Good morning", { verdict: "not_found", input_script: "latin", results: [] }),
+      partOf("न", { verdict: "not_found", input_too_short: true, results: [] }),
+    ];
+    stubFetch(async () => json(inParts("close_match", parts)));
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Close match: some parts are different or not found",
+      }),
+    ).toBeInTheDocument();
+    expect(pageStatus()).toHaveTextContent(
+      "The result is ready: Close match. Parts: 4.",
+    );
+    const regions = screen.getAllByRole("region");
+    const verdicts = regions.map((region) => within(region).getByRole("heading", { level: 3 }));
+    expect(verdicts.map((heading) => heading.textContent)).toEqual([
+      "Found in Gita Press",
+      "Close match in Gita Press",
+      "Not found in editions searched",
+      "We cannot confirm this short text",
+    ]);
+    // The name has the heading, and not the detail text of a miss.
+    regions.forEach((region, index) => {
+      expect(region).toHaveAccessibleName(`Part ${index + 1} ${verdicts[index].textContent}`);
+    });
+    parts.forEach((part, index) => {
+      expect(within(regions[index]).getByText(part.text)).toBeInTheDocument();
+    });
+    expect(within(regions[1]).getByText("Bhagavad Gītā 2.48")).toBeInTheDocument();
+    // The list of editions shows one time.
+    expect(screen.getAllByText("Gita Press (year: 1923)")).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/fake/i);
+  });
+
+  it("marks the language of each part text", async () => {
+    const hindi = { text: "कर्म", translator: "A", language: "hi" };
+    const parts = [
+      partOf("a"),
+      partOf("b", { input_script: "iast", results: [{ ...result, match_kind: "chars" }] }),
+      partOf("c", { results: [{ ...result, match_kind: "translation", translation: hindi }] }),
+      // The language of these texts is not known. The first one is English with a Hindi translation.
+      partOf("g", {
+        input_script: "latin",
+        results: [{ ...result, match_kind: "translation", translation: hindi }],
+      }),
+      partOf("d", { results: [{ ...result, match_kind: "semantic" }] }),
+      partOf("e", { results: [{ ...result, match_kind: "reference" }] }),
+      partOf("f", { verdict: "not_found", results: [] }),
+    ];
+    stubFetch(async () => json(inParts("close_match", parts)));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findAllByRole("region");
+    const langs = parts.map((part) => screen.getByText(part.text).getAttribute("lang"));
+    expect(langs).toEqual(["sa", "sa-Latn", "hi", null, null, null, null]);
+  });
+
+  it("keeps the headings in a correct sequence", async () => {
+    const parts = [
+      partOf("a", { verdict: "not_found", results: [] }),
+      partOf("b"),
+      partOf("c", { results: [{ ...next, comparison: [] }] }),
+    ];
+    stubFetch(async () => json(inParts("close_match", parts)));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findAllByRole("region");
+    const levels = screen.getAllByRole("heading").map((heading) => Number(heading.tagName[1]));
+    expect(levels[0]).toBe(1);
+    levels.slice(1).forEach((level, index) => expect(level - levels[index]).toBeLessThanOrEqual(1));
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1);
+  });
+
+  it("shows a summary for parts that are all found", async () => {
+    const speaker = partOf("श्रीभगवानुवाच", { results: [] });
+    stubFetch(async () => json(inParts("found", [speaker, partOf("a")])));
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Found: each part of your text" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 3, name: "The speaker of the next verse" }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains a close match when each part is found", async () => {
+    stubFetch(async () => json(inParts("close_match", [partOf("a"), partOf("b")])));
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Close match: each part is found, but the parts are not together in the text",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("lists the editions one time when no part is found", async () => {
+    const miss = { verdict: "not_found", results: [] } satisfies Partial<QuotePart>;
+    stubFetch(async () =>
+      json(inParts("not_found", [partOf("a", miss), partOf("b", miss)])),
+    );
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Not found in editions searched" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Gita Press (year: 1923)")).toHaveLength(1);
+  });
+
+  it("tells that a found quote is a part of the verse", async () => {
+    stubFetch(async () => json({ ...found, results: [{ ...result, is_part: true }] }));
+    render(<QuoteChecker />);
+    await submit();
+    expect(await screen.findByText("Your quote is a part of this verse.")).toBeInTheDocument();
+  });
+
+  it("tells that a short exact part is not a sure result", async () => {
+    const short = { ...result, is_part: true, score: 100 };
+    stubFetch(async () => json({ ...found, verdict: "close_match", results: [short] }));
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByText("Your quote is too short for a sure result."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Your quote is a part of this verse.")).not.toBeInTheDocument();
+  });
+
+  it("tells that the typed reference is wrong", async () => {
+    stubFetch(async () => json({ ...found, results: [{ ...result, typed_ref: "BG 12.5" }] }));
+    render(<QuoteChecker />);
+    await submit();
+    expect(
+      await screen.findByText("You typed BG 12.5. This verse is BG 2.47."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no note when there is nothing to tell", async () => {
+    stubFetch(async () => json(found));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findByRole("article");
+    expect(screen.queryByText(/You typed|a part of this|too short/)).not.toBeInTheDocument();
+  });
+
+  it("shows the parts and the notes in Hindi", async () => {
+    await i18n.changeLanguage("hi");
+    const parts = [
+      partOf("a", { results: [{ ...result, is_part: true, typed_ref: "BG 12.5" }] }),
+      partOf("b", { verdict: "not_found", input_too_short: true, results: [] }),
+    ];
+    stubFetch(async () => json(inParts("close_match", parts)));
+    render(<QuoteChecker />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: QUOTE } });
+    await userEvent.click(screen.getByRole("button", { name: "जाँचें" }));
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "मिलता-जुलता पाठ: कुछ भाग अलग हैं या नहीं मिले",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("आपका उद्धरण इस श्लोक का एक अंश है।")).toBeInTheDocument();
+    expect(screen.getByText("आपने BG 12.5 लिखा है। यह श्लोक BG 2.47 है।")).toBeInTheDocument();
+    expect(screen.getByText("हम इस छोटे पाठ की पुष्टि नहीं कर सकते")).toBeInTheDocument();
+    expect(screen.getAllByRole("region")[1]).toHaveAccessibleName(
+      "भाग 2 हम इस छोटे पाठ की पुष्टि नहीं कर सकते",
+    );
+    expect(pageStatus()).toHaveTextContent(
+      "परिणाम तैयार है: मिलता-जुलता पाठ। भाग: 2।",
     );
   });
 });

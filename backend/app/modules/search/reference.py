@@ -1,4 +1,6 @@
 import re
+import unicodedata
+from bisect import bisect_right
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -24,8 +26,13 @@ _OPENING_MARKS = " \t\n([{–—-"
 _NUMBERS = (
     r"[\s.,:]*(?:(?:chapter|अध्याय)\s*)?\d+(?:\s|[.:,/-]|verse|श्लोक)+\d+(?:\s*[–-]\s*\d+)?(?!\d)"
 )
-_NUMBERS_AT_END = re.compile(_NUMBERS + r"[\s)\]}.,।॥|\"”]*$", re.IGNORECASE)
-_NUMBERS_AT_START = re.compile(_NUMBERS + r"[\s)\]}.,:–—-]*", re.IGNORECASE)
+_NUMBERS_ONLY = re.compile(_NUMBERS, re.IGNORECASE)
+_NUMBERS_AT_END = re.compile(_NUMBERS + r"(?P<marks>[\s)\]}.,।॥|\"”*_~'’]*)$", re.IGNORECASE)
+_NUMBERS_AT_START = re.compile(_NUMBERS + r"[\s)\]}.,:–—*_~-]*", re.IGNORECASE)
+_SINGLE_MARK = re.compile("['‘’]")
+_AFTER_QUOTED = re.compile(r"['’][\s)\]}.,:–—*_~-]*")
+_AFTER_REFERENCE = re.compile(r"[)\]}.,:\"”*_~]*")
+_BEFORE_REFERENCE = '([{"“*_~'
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,42 @@ class ParsedRef:
     source_code: str
     chapter: int
     verse: int
+
+
+@dataclass(frozen=True)
+class TypedRef:
+    """A reference that the user typed. It can be a range of verses."""
+
+    source_code: str
+    first: tuple[int, int]
+    last: tuple[int, int]
+
+    @property
+    def label(self) -> str:
+        label = f"{self.source_code} {self.first[0]}.{self.first[1]}"
+        if self.last == self.first:
+            return label
+        if self.last[0] == self.first[0]:
+            return f"{label}-{self.last[1]}"
+        return f"{label}-{self.last[0]}.{self.last[1]}"
+
+    def includes(self, source_code: str, chapter: int | None, verse: int | None) -> bool:
+        if source_code != self.source_code or chapter is None or verse is None:
+            return False
+        return self.first <= (chapter, verse) <= self.last
+
+
+def _typed_ref(source_code: str, numbers: str) -> TypedRef:
+    """Read "2.47", "2.47-48", or "2.47-2.48"."""
+    values = [int(value) for value in re.findall(r"\d+", numbers)]
+    first = (values[0], values[1])
+    if len(values) == 2:
+        last = first
+    elif len(values) == 3:
+        last = (values[0], values[2])
+    else:
+        last = (values[-2], values[-1])
+    return TypedRef(source_code, first, max(first, last))
 
 
 def _alias_map(session: Session) -> dict[str, str]:
@@ -62,31 +105,103 @@ def parse_reference(session: Session, text: str) -> ParsedRef | None:
     return ParsedRef(code, chapter, verse)
 
 
-def _is_source(text: str, aliases: set[str]) -> bool:
-    """Tell if a text is a source alias. Spaces and an honorific do not count."""
+def _joined_aliases(session: Session) -> dict[str, str]:
+    return {alias.replace(" ", ""): code for alias, code in _alias_map(session).items()}
+
+
+def _source_of(text: str, aliases: dict[str, str]) -> str | None:
+    """Give the source code of an alias. Spaces and an honorific do not count."""
     key = text_key(text).replace(" ", "")
-    return key in aliases or _HONORIFIC.sub("", key) in aliases
+    return aliases.get(key) or aliases.get(_HONORIFIC.sub("", key))
 
 
-def remove_reference(session: Session, text: str) -> str:
+def _without_symbols_at_end(text: str) -> str:
+    """Remove the emoji and the invisible characters at the end."""
+    end = len(text)
+    while end and (text[end - 1].isspace() or _is_symbol(text[end - 1])):
+        end -= 1
+    return text[:end]
+
+
+def _is_symbol(char: str) -> bool:
+    # A variation selector and a skin color are parts of an emoji.
+    return unicodedata.category(char) in ("So", "Sk", "Cf") or "\ufe00" <= char <= "\ufe0f"
+
+
+def strip_reference(session: Session, text: str) -> tuple[str, list[TypedRef]]:
     """Remove a reference at the start and at the end of a quote, for example "(BG 2.47)".
 
     A reference is a source alias with a chapter and a verse. All other words stay, because they
-    are a part of the quote. A text that is only a reference stays as it is.
+    are a part of the quote. A text that is only a reference stays as it is. The second value has
+    the references that the user typed.
     """
-    aliases = {alias.replace(" ", "") for alias in _alias_map(session)}
+    aliases = _joined_aliases(session)
+    typed = []
     rest = text
-    numbers = _NUMBERS_AT_END.search(rest)
+    body = _without_symbols_at_end(text)
+    numbers = _NUMBERS_AT_END.search(body)
     if numbers is not None:
-        words = list(_WORD.finditer(rest, 0, numbers.start()))[-MAX_ALIAS_WORDS:]
+        words = list(_WORD.finditer(body, 0, numbers.start()))[-MAX_ALIAS_WORDS:]
         for word in words:
-            if _is_source(rest[word.start() : words[-1].end()], aliases):
-                rest = rest[: word.start()].rstrip(_OPENING_MARKS)
+            alias = body[word.start() : words[-1].end()]
+            code = _source_of(alias, aliases)
+            if code is not None:
+                typed.append(_typed_ref(code, body[words[-1].end() : numbers.start("marks")]))
+                # A mark that closes a quotation around the quote stays.
+                marks = _SINGLE_MARK.findall(numbers["marks"])
+                closing = marks[1:] if _SINGLE_MARK.search(alias) else marks
+                rest = body[: word.start()].rstrip(_OPENING_MARKS + "*_~") + "".join(closing)
                 break
     words = list(_WORD.finditer(rest))[:MAX_ALIAS_WORDS]
     for word in reversed(words):
         numbers = _NUMBERS_AT_START.match(rest, word.end())
-        if numbers is not None and _is_source(rest[words[0].start() : word.end()], aliases):
+        if numbers is None:
+            continue
+        alias = rest[words[0].start() : word.end()]
+        code = _source_of(alias, aliases)
+        if code is not None:
+            typed.append(_typed_ref(code, numbers[0]))
             rest = rest[numbers.end() :]
+            opening = _SINGLE_MARK.search(alias)
+            if opening is not None:
+                closing = _AFTER_QUOTED.match(rest)
+                if closing is not None:
+                    rest = rest[closing.end() :]
+                elif _SINGLE_MARK.fullmatch(rest.rstrip()[-1:]):
+                    rest = opening[0] + rest
             break
-    return rest if any(char.isalpha() for char in rest) else text
+    if any(char.isalpha() for char in rest):
+        return rest, typed
+    return text, []
+
+
+def remove_reference(session: Session, text: str) -> str:
+    """Give the quote without the reference at its start and its end."""
+    return strip_reference(session, text)[0]
+
+
+def find_references(session: Session, text: str) -> list[tuple[int, int, TypedRef]]:
+    """Find each reference in a text. Give its start, its end, and its meaning."""
+    aliases = _joined_aliases(session)
+    words = list(_WORD.finditer(text))
+    ends = [word.end() for word in words]
+    found = []
+    for numbers in _NUMBERS_ONLY.finditer(text):
+        count = bisect_right(ends, numbers.start())
+        near = words[max(0, count - MAX_ALIAS_WORDS) : count]
+        if not near or any(map(str.isalnum, text[near[-1].end() : numbers.start()])):
+            continue
+        for word in near:
+            alias = text[word.start() : near[-1].end()]
+            code = _source_of(alias, aliases)
+            if code is None:
+                continue
+            start, end = word.start(), _AFTER_REFERENCE.match(text, numbers.end()).end()
+            while start and text[start - 1] in _BEFORE_REFERENCE:
+                start -= 1
+            if _SINGLE_MARK.search(alias):
+                closing = _SINGLE_MARK.match(text, end)
+                end = _AFTER_REFERENCE.match(text, closing.end()).end() if closing else end
+            found.append((start, end, _typed_ref(code, numbers[0])))
+            break
+    return found
