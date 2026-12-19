@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import get_session
+from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import COOKIE_NAME, current_user, user_roles
@@ -47,7 +47,7 @@ class TotpIn(BaseModel):
 
 
 @router.post("/login", response_model=None)
-def login(body: LoginIn, request: Request, session: Session = Depends(get_session)) -> JSONResponse:
+def login(body: LoginIn, request: Request, session: Session = DB_SESSION) -> JSONResponse:
     # Limit online password guessing (Ruling R12). Return the 429. Do not raise it.
     if not check_rate("login:" + client_key(request), limit=10, window_seconds=60):
         return rate_limited_response(60)
@@ -98,7 +98,7 @@ def login(body: LoginIn, request: Request, session: Session = Depends(get_sessio
 def logout(
     request: Request,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> JSONResponse:
     roles = [role for role, _ in user_roles(session, user)]
     session.delete(request.state.auth_session)
@@ -120,7 +120,7 @@ def me(
     request: Request,
     response: Response,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, Any]:
     response.headers.update(NO_STORE)
     return {
@@ -179,7 +179,7 @@ def _passed(
 def totp_enroll(
     response: Response,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, Any]:
     if user.totp_enabled:
         raise AppError(409, "already_enrolled", "TOTP is already set up.")
@@ -196,7 +196,7 @@ def totp_confirm(
     body: TotpIn,
     request: Request,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, str] | JSONResponse:
     if user.totp_enabled:
         raise AppError(409, "already_enrolled", "TOTP is already set up.")
@@ -222,7 +222,7 @@ def totp_verify(
     body: TotpIn,
     request: Request,
     user: User = Depends(current_user),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, str] | JSONResponse:
     if not user.totp_enabled or not user.totp_secret_enc:
         raise AppError(409, "not_enrolled", "TOTP is not set up.")

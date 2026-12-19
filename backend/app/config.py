@@ -10,6 +10,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_prefix="JG_")
 
+    # The value "test" permits the test-only options of app.cli. Only the tests set it.
+    env: str = "production"
     database_url: str
     secret_key: str
     signing_key_path: str

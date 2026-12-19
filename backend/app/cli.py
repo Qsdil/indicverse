@@ -9,30 +9,56 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_engine
+from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
+from app.modules.auth.totp import encrypt_secret
 from app.modules.releases.signing import generate_key
 from app.modules.search.embed import get_embedder
 from app.modules.testing.quote_set import run_quote_set
 from app.modules.texts.importer import import_texts
+from app.modules.users.service import validate_roles
 
 MIN_PASSWORD_LENGTH = 12
 
 
-def create_superadmin(email: str, name: str) -> int:
+def read_password() -> str | None:
+    """Ask on a terminal. In each other case, read one line from standard input."""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\r\n")
     password = getpass.getpass("Password: ")
     if getpass.getpass("Password again: ") != password:
         print("The passwords do not match.", file=sys.stderr)
+        return None
+    return password
+
+
+def create_user_command(
+    email: str, name: str, role: str, area: str | None, totp_secret: str | None
+) -> int:
+    if totp_secret is not None and get_settings().env != "test":
+        print("The option --totp-secret works only with JG_ENV=test.", file=sys.stderr)
+        return 1
+    try:
+        validate_roles([(role, area)])
+    except AppError as error:
+        print(error.message, file=sys.stderr)
+        return 1
+    password = read_password()
+    if password is None:
         return 1
     if len(password) < MIN_PASSWORD_LENGTH:
         print(f"The password needs {MIN_PASSWORD_LENGTH} or more characters.", file=sys.stderr)
         return 1
     with Session(get_engine()) as session:
         user = create_user(
-            session, email=email, display_name=name, password=password, role="superadmin"
+            session, email=email, display_name=name, password=password, role=role, area=area
         )
+        if totp_secret is not None:
+            user.totp_secret_enc = encrypt_secret(totp_secret)
+            user.totp_enabled = True
         session.commit()
-        print(f"Created superadmin {user.email}.")
+        print(f"Created {role} {user.email}.")
     return 0
 
 
@@ -75,9 +101,15 @@ def gen_signing_key() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
-    cmd = sub.add_parser("create-superadmin")
-    cmd.add_argument("--email", required=True)
-    cmd.add_argument("--name", required=True)
+    superadmin = sub.add_parser("create-superadmin")
+    superadmin.set_defaults(role="superadmin", area=None)
+    user = sub.add_parser("create-user")
+    user.add_argument("--role", required=True)
+    user.add_argument("--area")
+    for cmd in (superadmin, user):
+        cmd.add_argument("--email", required=True)
+        cmd.add_argument("--name", required=True)
+        cmd.add_argument("--totp-secret", help="only for tests, with JG_ENV=test")
     imp = sub.add_parser("import-texts")
     imp.add_argument("file")
     imp.add_argument("--actor-email", required=True)
@@ -91,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         return import_texts_command(args.file, args.actor_email)
     if args.command == "run-quote-set":
         return run_quote_set_command(args.file)
-    return create_superadmin(args.email, args.name)
+    return create_user_command(args.email, args.name, args.role, args.area, args.totp_secret)
 
 
 if __name__ == "__main__":

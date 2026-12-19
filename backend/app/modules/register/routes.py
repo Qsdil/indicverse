@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db import get_session
+from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import Area, User
@@ -115,26 +115,22 @@ def _role(session: Session, user: User) -> str:
 
 
 @router.post("/sources", status_code=201, response_model=SourceOut)
-def add_source(
-    body: SourceIn, actor: User = writer, session: Session = Depends(get_session)
-) -> Source:
+def add_source(body: SourceIn, actor: User = writer, session: Session = DB_SESSION) -> Source:
     return service.create_source(session, actor, _role(session, actor), body.model_dump())
 
 
 @router.get("/sources", response_model=list[SourceOut])
-def list_sources(actor: User = staff, session: Session = Depends(get_session)) -> list[Source]:
+def list_sources(actor: User = staff, session: Session = DB_SESSION) -> list[Source]:
     return list(session.execute(select(Source).order_by(Source.code)).scalars())
 
 
 @router.post("/editions", status_code=201, response_model=EditionOut)
-def add_edition(
-    body: EditionIn, actor: User = writer, session: Session = Depends(get_session)
-) -> Edition:
+def add_edition(body: EditionIn, actor: User = writer, session: Session = DB_SESSION) -> Edition:
     return service.create_edition(session, actor, _role(session, actor), body.model_dump())
 
 
 @router.get("/editions", response_model=list[EditionOut])
-def list_editions(actor: User = staff, session: Session = Depends(get_session)) -> list[Edition]:
+def list_editions(actor: User = staff, session: Session = DB_SESSION) -> list[Edition]:
     return list(session.execute(select(Edition).order_by(Edition.code)).scalars())
 
 
@@ -143,7 +139,7 @@ def upload_file(
     edition_id: uuid.UUID,
     file: UploadFile,
     actor: User = writer,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
     settings: Settings = Depends(get_settings),
 ) -> SourceFile:
     edition = session.get(Edition, edition_id)

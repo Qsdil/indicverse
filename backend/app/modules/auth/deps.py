@@ -6,7 +6,7 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.auth.models import TOTP_ROLES, Role, User, UserRole, UserSession
 from app.modules.auth.sessions import hash_token
@@ -23,7 +23,7 @@ def user_roles(session: Session, user: User) -> list[tuple[str, str | None]]:
     return [(role, area) for role, area in rows]
 
 
-def current_user(request: Request, session: Session = Depends(get_session)) -> User:
+def current_user(request: Request, session: Session = DB_SESSION) -> User:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise AppError(401, "not_authenticated", "You must log in.")
@@ -49,7 +49,7 @@ def require_roles(*roles: Role) -> Callable[[Request, User, Session], User]:
     def dependency(
         request: Request,
         user: User = Depends(current_user),
-        session: Session = Depends(get_session),
+        session: Session = DB_SESSION,
     ) -> User:
         held = {role for role, _ in user_roles(session, user)}
         if not held & set(roles):

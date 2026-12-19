@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.modules.auth.deps import require_roles
 from app.modules.auth.models import User
 from app.modules.review import service
@@ -24,14 +24,14 @@ def list_route(
     status: str | None = None,
     area: str | None = None,
     actor: User = staff,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> list[dict[str, Any]]:
     return service.list_items(session, status, area)
 
 
 @router.get("/{review_item_id}", response_model=None)
 def get_route(
-    review_item_id: uuid.UUID, actor: User = staff, session: Session = Depends(get_session)
+    review_item_id: uuid.UUID, actor: User = staff, session: Session = DB_SESSION
 ) -> dict[str, Any]:
     return service.get_item(session, review_item_id)
 
@@ -41,7 +41,7 @@ def decision_route(
     review_item_id: uuid.UUID,
     body: DecisionBody,
     actor: User = staff,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, Any]:
     item = service.decide(session, review_item_id, actor, body.decision, body.note)
     return service.present(session, item)

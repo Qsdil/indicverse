@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.modules.auth.deps import require_roles
 from app.modules.auth.models import User
 from app.modules.releases import service
@@ -26,22 +26,20 @@ class ReleaseBody(BaseModel):
 
 
 @router.get("", response_model=None)
-def list_route(
-    actor: User = superadmin, session: Session = Depends(get_session)
-) -> list[dict[str, Any]]:
+def list_route(actor: User = superadmin, session: Session = DB_SESSION) -> list[dict[str, Any]]:
     return service.list_releases(session)
 
 
 @router.get("/candidates", response_model=None)
 def candidates_route(
-    actor: User = superadmin, session: Session = Depends(get_session)
+    actor: User = superadmin, session: Session = DB_SESSION
 ) -> list[dict[str, Any]]:
     return service.list_candidates(session)
 
 
 @router.post("", status_code=201, response_model=None)
 def create_route(
-    body: ReleaseBody, actor: User = superadmin, session: Session = Depends(get_session)
+    body: ReleaseBody, actor: User = superadmin, session: Session = DB_SESSION
 ) -> dict[str, Any]:
     refs = [(item.type, item.item_id, item.version) for item in body.items]
     release = service.create_release(session, refs, actor, body.note)

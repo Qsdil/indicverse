@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from functools import lru_cache
 
+from fastapi import Depends
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session
@@ -26,3 +27,8 @@ def get_session() -> Iterator[Session]:
         except Exception:
             session.rollback()
             raise
+
+
+# With the scope "function", the commit is before the answer. With the default scope, it is
+# after the answer: the next request of the client can then read old data.
+DB_SESSION = Depends(get_session, scope="function")

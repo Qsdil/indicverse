@@ -5,11 +5,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import Depends, Request
+from fastapi import Request
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import AREAS, ROLES, User, UserRole, UserSession
@@ -143,7 +143,7 @@ def revoke_api_key(
     return row
 
 
-def api_key_client(request: Request, session: Session = Depends(get_session)) -> ApiKey:
+def api_key_client(request: Request, session: Session = DB_SESSION) -> ApiKey:
     """Read the X-API-Key header. Return the key row, or raise 401 for each failure."""
     error = AppError(401, "invalid_api_key", "The API key is not valid.")
     key = request.headers.get(API_KEY_HEADER, "")

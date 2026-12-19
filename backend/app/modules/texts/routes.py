@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import User
 from app.modules.texts import importer, service
@@ -56,7 +56,7 @@ def _role(session: Session, user: User, order: tuple[str, ...]) -> str:
 
 @router.post("/texts/import", response_model=None)
 def import_route(
-    data: dict[str, Any], actor: User = writer, session: Session = Depends(get_session)
+    data: dict[str, Any], actor: User = writer, session: Session = DB_SESSION
 ) -> dict[str, int]:
     role = _role(session, actor, ("superadmin", "developer"))
     result = importer.import_texts(session, data, actor, role)
@@ -68,14 +68,14 @@ def list_passages(
     edition: str | None = None,
     status: str | None = None,
     actor: User = staff,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> list[Passage]:
     return service.list_passages(session, edition, status)
 
 
 @router.get("/passages/{item_id}/versions", response_model=list[PassageVersionOut])
 def passage_versions(
-    item_id: uuid.UUID, actor: User = staff, session: Session = Depends(get_session)
+    item_id: uuid.UUID, actor: User = staff, session: Session = DB_SESSION
 ) -> list[PassageVersionOut]:
     result = []
     for row, released_at, decision in service.list_versions(session, item_id):
@@ -93,7 +93,7 @@ def edit_route(
     item_id: uuid.UUID,
     body: PassageEdit,
     actor: User = editor,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> Passage:
     role = _role(session, actor, ("superadmin", "expert", "reviewer"))
     return service.edit_passage(session, item_id, body.padas, actor, role, body.reason)

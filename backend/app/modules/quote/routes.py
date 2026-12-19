@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.quote.models import ConsentedAnswer
@@ -154,7 +154,7 @@ def _rate_check(request: Request, session: Session) -> JSONResponse | None:
 def quote_check(
     body: QuoteIn,
     request: Request,
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
     embedder: Embedder = Depends(get_embedder),
 ) -> dict[str, Any] | JSONResponse:
     text = body.text.strip()
@@ -184,7 +184,7 @@ def public_passage(
     verse: int,
     request: Request,
     ui_language: Literal["en", "hi"] = "en",
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> dict[str, Any] | JSONResponse:
     limited = _rate_check(request, session)
     if limited is not None:

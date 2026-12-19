@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_session
+from app.db import DB_SESSION
 from app.modules.audit.models import AuditEntry
 from app.modules.auth.deps import require_roles
 
@@ -39,7 +39,7 @@ def list_audit(
     target_type: str | None = None,
     target_id: str | None = None,
     limit: int = Query(50, ge=1, le=500),
-    session: Session = Depends(get_session),
+    session: Session = DB_SESSION,
 ) -> list[AuditEntry]:
     query = select(AuditEntry).order_by(AuditEntry.id.desc()).limit(limit)
     if target_type is not None:

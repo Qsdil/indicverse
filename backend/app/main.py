@@ -1,11 +1,11 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.db import get_engine, get_session
+from app.db import DB_SESSION, get_engine
 from app.errors import register_error_handlers
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
@@ -44,7 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
 
     @app.get("/api/health")
-    def health(session: Session = Depends(get_session)) -> dict[str, str]:
+    def health(session: Session = DB_SESSION) -> dict[str, str]:
         session.execute(text("SELECT 1"))
         return {"status": "ok", "database": "ok"}
 

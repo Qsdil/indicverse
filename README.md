@@ -231,3 +231,23 @@ The web tests need Node.js 22 or newer:
 ```bash
 (cd web && npm ci && npm test)
 ```
+
+The end-to-end tests need Node.js 22 or newer, and free space for the images of the application.
+They use a separate system on port 8090. They do not use your data or your `.env`.
+
+1. Install the test program. The second command downloads a browser.
+
+   ```bash
+   (cd e2e && npm ci && npx playwright install chromium)
+   ```
+
+2. Build the images from the current code. Then run the tests.
+
+   ```bash
+   docker build -t jnana-graph-backend backend
+   docker build -t jnana-graph-web web
+   (cd e2e && npm test)
+   ```
+
+Each run deletes the containers and the volumes of the project `jnana-e2e`, then makes new ones.
+The tests do not use the embedding model.
