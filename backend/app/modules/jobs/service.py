@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -13,14 +14,14 @@ MAX_ATTEMPTS = 3
 RETRY_SECONDS = 30
 ERROR_LIMIT = 2000
 
-Handler = Callable[[Session, dict], None]
+Handler = Callable[[Session, dict[str, Any]], None]
 
 
 def _touch(job: Job) -> None:
     job.updated_at = datetime.now(UTC)
 
 
-def enqueue(session: Session, type: str, payload: dict) -> Job:
+def enqueue(session: Session, type: str, payload: dict[str, Any]) -> Job:
     """Add a queued job that can run now. Flush, but do not commit."""
     job = Job(type=type, payload=payload, status="queued", attempts=0, run_after=func.now())
     session.add(job)
@@ -61,7 +62,7 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
             handler(session, payload)
     except Exception as error:
         log.exception("Job %s failed", job_id)
-        job = session.get(Job, job_id)
+        job = session.get_one(Job, job_id)
         job.attempts += 1
         message = f"{type(error).__name__}: {error}".replace("\x00", "")
         job.error = message[:ERROR_LIMIT]
@@ -71,7 +72,7 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
             job.status = "queued"
             job.run_after = func.now() + text(f"interval '{RETRY_SECONDS * job.attempts} seconds'")
     else:
-        job = session.get(Job, job_id)
+        job = session.get_one(Job, job_id)
         job.status = "done"
     _touch(job)
     session.flush()

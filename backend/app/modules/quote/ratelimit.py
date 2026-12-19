@@ -99,7 +99,7 @@ def check_rate(key: str, limit: int = 30, window_seconds: int = 60) -> bool:
     """
     start, _ = _window(window_seconds)
     with get_engine().begin() as connection:
-        count = connection.execute(
+        count: int = connection.execute(
             text(
                 "INSERT INTO rate_counters (key_hash, window_start, count) "
                 "VALUES (:key_hash, :start, 1) "

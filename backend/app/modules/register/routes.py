@@ -1,6 +1,6 @@
 import uuid
-from collections.abc import Callable
-from typing import Literal
+from collections.abc import Callable, Coroutine
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, UploadFile
 from fastapi.routing import APIRoute
@@ -14,7 +14,7 @@ from app.errors import AppError
 from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import Area, User
 from app.modules.register import service
-from app.modules.register.models import NOT_STATED, Edition, Source
+from app.modules.register.models import NOT_STATED, Edition, Source, SourceFile
 
 router = APIRouter(prefix="/api/v1", tags=["register"])
 
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/v1", tags=["register"])
 class SizeGuardRoute(APIRoute):
     """Check Content-Length before FastAPI reads and spools the multipart body."""
 
-    def get_route_handler(self) -> Callable:
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
         handler = super().get_route_handler()
 
         async def guarded(request: Request) -> Response:
@@ -115,22 +115,26 @@ def _role(session: Session, user: User) -> str:
 
 
 @router.post("/sources", status_code=201, response_model=SourceOut)
-def add_source(body: SourceIn, actor: User = writer, session: Session = Depends(get_session)):
+def add_source(
+    body: SourceIn, actor: User = writer, session: Session = Depends(get_session)
+) -> Source:
     return service.create_source(session, actor, _role(session, actor), body.model_dump())
 
 
 @router.get("/sources", response_model=list[SourceOut])
-def list_sources(actor: User = staff, session: Session = Depends(get_session)):
+def list_sources(actor: User = staff, session: Session = Depends(get_session)) -> list[Source]:
     return list(session.execute(select(Source).order_by(Source.code)).scalars())
 
 
 @router.post("/editions", status_code=201, response_model=EditionOut)
-def add_edition(body: EditionIn, actor: User = writer, session: Session = Depends(get_session)):
+def add_edition(
+    body: EditionIn, actor: User = writer, session: Session = Depends(get_session)
+) -> Edition:
     return service.create_edition(session, actor, _role(session, actor), body.model_dump())
 
 
 @router.get("/editions", response_model=list[EditionOut])
-def list_editions(actor: User = staff, session: Session = Depends(get_session)):
+def list_editions(actor: User = staff, session: Session = Depends(get_session)) -> list[Edition]:
     return list(session.execute(select(Edition).order_by(Edition.code)).scalars())
 
 
@@ -141,7 +145,7 @@ def upload_file(
     actor: User = writer,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
-):
+) -> SourceFile:
     edition = session.get(Edition, edition_id)
     if edition is None:
         raise AppError(404, "not_found", "The edition does not exist.")

@@ -22,7 +22,7 @@ def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _hash_object(obj: dict | None) -> str | None:
+def _hash_object(obj: dict[str, Any] | None) -> str | None:
     return None if obj is None else _sha256(canonical_json(obj))
 
 
@@ -62,8 +62,8 @@ def record(
     target_type: str,
     target_id: str,
     reason: str | None = None,
-    before: dict | None = None,
-    after: dict | None = None,
+    before: dict[str, Any] | None = None,
+    after: dict[str, Any] | None = None,
 ) -> AuditEntry:
     """Add one row to the audit log and link it to the previous row."""
     # FOR UPDATE locks nothing on an empty table. The advisory lock also covers the first row.

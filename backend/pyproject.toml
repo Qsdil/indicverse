@@ -22,7 +22,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
 ]
 
@@ -39,3 +41,23 @@ select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/conftest.py" = ["E402"]
+
+[tool.mypy]
+files = ["app"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# This library has no type data and no stub package.
+module = "indic_transliteration.*"
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+parallel = true
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = false

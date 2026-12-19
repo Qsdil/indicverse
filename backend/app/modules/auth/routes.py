@@ -1,3 +1,5 @@
+from typing import Any
+
 import pyotp
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -44,8 +46,8 @@ class TotpIn(BaseModel):
     code: str = Field(pattern=r"^\d{6}$")
 
 
-@router.post("/login")
-def login(body: LoginIn, request: Request, session: Session = Depends(get_session)):
+@router.post("/login", response_model=None)
+def login(body: LoginIn, request: Request, session: Session = Depends(get_session)) -> JSONResponse:
     # Limit online password guessing (Ruling R12). Return the 429. Do not raise it.
     if not check_rate("login:" + client_key(request), limit=10, window_seconds=60):
         return rate_limited_response(60)
@@ -92,12 +94,12 @@ def login(body: LoginIn, request: Request, session: Session = Depends(get_sessio
     return response
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=None)
 def logout(
     request: Request,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
-):
+) -> JSONResponse:
     roles = [role for role, _ in user_roles(session, user)]
     session.delete(request.state.auth_session)
     record(
@@ -119,7 +121,7 @@ def me(
     response: Response,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     response.headers.update(NO_STORE)
     return {
         "id": str(user.id),
@@ -157,7 +159,9 @@ def _wrong_code(request: Request, user: User, session: Session, roles: list[str]
     return response
 
 
-def _passed(request: Request, user: User, session: Session, roles: list[str], action: str) -> dict:
+def _passed(
+    request: Request, user: User, session: Session, roles: list[str], action: str
+) -> dict[str, str]:
     request.state.auth_session.totp_passed = True
     request.state.auth_session.totp_failures = 0
     record(
@@ -176,7 +180,7 @@ def totp_enroll(
     response: Response,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
-) -> dict:
+) -> dict[str, Any]:
     if user.totp_enabled:
         raise AppError(409, "already_enrolled", "TOTP is already set up.")
     secret = pyotp.random_base32()
@@ -187,13 +191,13 @@ def totp_enroll(
     return {"otpauth_uri": uri, "qr_svg": qr_svg(uri)}
 
 
-@router.post("/totp/confirm")
+@router.post("/totp/confirm", response_model=None)
 def totp_confirm(
     body: TotpIn,
     request: Request,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
-):
+) -> dict[str, str] | JSONResponse:
     if user.totp_enabled:
         raise AppError(409, "already_enrolled", "TOTP is already set up.")
     if not user.totp_secret_enc:
@@ -213,13 +217,13 @@ def totp_confirm(
     return _passed(request, user, session, roles, "auth.totp_passed")
 
 
-@router.post("/totp/verify")
+@router.post("/totp/verify", response_model=None)
 def totp_verify(
     body: TotpIn,
     request: Request,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
-):
+) -> dict[str, str] | JSONResponse:
     if not user.totp_enabled or not user.totp_secret_enc:
         raise AppError(409, "not_enrolled", "TOTP is not set up.")
     roles = [role for role, _ in user_roles(session, user)]

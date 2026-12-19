@@ -477,6 +477,7 @@ class _Division:
                 )
                 span = Span(a.start, a.end, a.at_start, False)
             else:
+                assert b is not None  # The stored text is in left.spans or in right.spans.
                 line = self._slice(left.first, left.last)
                 # At the start of the verse, only its speaker line can come before it.
                 is_line = stored.is_like_speaker if b.at_start else stored.has_line
@@ -580,6 +581,7 @@ class _Division:
                 continue
             first, last = groups[begin].first, groups[end - 1].last
             if left is None:
+                assert right is not None  # There is one text or more.
                 limits[right][0] = first
             elif right is None:
                 limits[left][1] = last
@@ -604,7 +606,8 @@ class _Division:
                 or groups[before].kind == "speaker"
                 or self.pieces[group.first].limit == CLEAR
             )
-            parts.append(self._part(*limits[index], group, is_clear))
+            first, last = limits[index]
+            parts.append(self._part(first, last, group, is_clear))
         return parts
 
     def _belongs_to_next(
@@ -624,7 +627,7 @@ class _Division:
         if self.text[: self.pieces[last].end].rstrip().endswith(":"):
             return True
 
-        def rank(index: int, breaks: int, is_usual: bool) -> tuple:
+        def rank(index: int, breaks: int, is_usual: bool) -> tuple[bool, int, bool, bool, bool]:
             """The text with the lowest rank gets the reference."""
             group = groups[index]
             agrees = self._agrees(group, first, last)

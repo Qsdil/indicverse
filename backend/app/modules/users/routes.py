@@ -86,13 +86,15 @@ def _pairs(roles: list[RoleIn]) -> list[tuple[str, str | None]]:
 
 
 @router.get("/users", response_model=list[UserOut])
-def list_users(actor: User = superadmin, session: Session = Depends(get_session)):
+def list_users(actor: User = superadmin, session: Session = Depends(get_session)) -> list[UserOut]:
     users = session.execute(select(User).order_by(User.created_at, User.email)).scalars()
     return [_out(session, user) for user in users]
 
 
 @router.post("/users", status_code=201, response_model=UserOut)
-def add_user(body: UserIn, actor: User = superadmin, session: Session = Depends(get_session)):
+def add_user(
+    body: UserIn, actor: User = superadmin, session: Session = Depends(get_session)
+) -> UserOut:
     roles = _pairs(body.roles)
     service.validate_roles(roles)
     email = normalize_email(body.email)
@@ -120,7 +122,7 @@ def change_roles(
     body: RolesIn,
     actor: User = superadmin,
     session: Session = Depends(get_session),
-):
+) -> UserOut:
     user = _get_user(session, user_id)
     service.replace_roles(
         session, actor=actor, user=user, roles=_pairs(body.roles), reason=body.reason
@@ -134,19 +136,23 @@ def deactivate(
     body: ReasonIn | None = None,
     actor: User = superadmin,
     session: Session = Depends(get_session),
-):
+) -> UserOut:
     user = _get_user(session, user_id)
     service.deactivate_user(session, actor=actor, user=user, reason=body.reason if body else None)
     return _out(session, user)
 
 
 @router.get("/api-keys", response_model=list[ApiKeyOut])
-def list_api_keys(actor: User = superadmin, session: Session = Depends(get_session)):
+def list_api_keys(
+    actor: User = superadmin, session: Session = Depends(get_session)
+) -> list[ApiKey]:
     return list(session.execute(select(ApiKey).order_by(ApiKey.created_at)).scalars())
 
 
-@router.post("/api-keys", status_code=201)
-def add_api_key(body: ApiKeyIn, actor: User = superadmin, session: Session = Depends(get_session)):
+@router.post("/api-keys", status_code=201, response_model=None)
+def add_api_key(
+    body: ApiKeyIn, actor: User = superadmin, session: Session = Depends(get_session)
+) -> dict[str, str]:
     row, key = service.create_api_key(session, actor=actor, name=body.name, reason=body.reason)
     return {"id": str(row.id), "key": key}
 
@@ -157,7 +163,7 @@ def revoke_api_key(
     body: ReasonIn | None = None,
     actor: User = superadmin,
     session: Session = Depends(get_session),
-):
+) -> ApiKey:
     return service.revoke_api_key(
         session, actor=actor, key_id=key_id, reason=body.reason if body else None
     )

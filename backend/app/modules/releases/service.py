@@ -1,6 +1,8 @@
 import hashlib
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
@@ -12,13 +14,12 @@ from app.modules.jobs import service as jobs
 from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import Passage, Translation
+from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
 
 LIST_LIMIT = 200
-TEXT_MODELS = {"passage": Passage, "translation": Translation}
 
 
-def public_passages(session: Session) -> Select:
+def public_passages(session: Session) -> Select[Passage]:
     """Select the passages that the public can see: released, in a valid release."""
     return (
         select(Passage)
@@ -27,7 +28,7 @@ def public_passages(session: Session) -> Select:
     )
 
 
-def public_translations(session: Session) -> Select:
+def public_translations(session: Session) -> Select[Translation]:
     """Select the public translations. Their passage item must also be public."""
     public_passage_items = (
         select(Passage.item_id)
@@ -54,9 +55,10 @@ def _passage_ref(session: Session, passage_item_id: uuid.UUID) -> str | None:
     ).scalar_one_or_none()
 
 
-def content_sha256(session: Session, item_type: str, row: Passage | Translation) -> str:
+def content_sha256(session: Session, row: Passage | Translation) -> str:
     """Hash the public fields of a text row (Ruling R16)."""
-    if item_type == "passage":
+    content: dict[str, Any]
+    if isinstance(row, Passage):
         content = {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
     else:
         content = {
@@ -101,14 +103,17 @@ def _lock_versions(
     model = TEXT_MODELS[item_type]
     return list(
         session.execute(
-            select(model).where(model.item_id == item_id).order_by(model.version).with_for_update()
+            select_text(model)
+            .where(model.item_id == item_id)
+            .order_by(model.version)
+            .with_for_update()
         ).scalars()
     )
 
 
 def create_release(
     session: Session,
-    item_refs: list[tuple[str, uuid.UUID, int]],
+    item_refs: Sequence[tuple[str, uuid.UUID, int]],
     releaser: User,
     note: str | None,
 ) -> Release:
@@ -142,8 +147,8 @@ def create_release(
         _check_independent(session, item_type, row, releaser)
 
     passages_here = {row.item_id for item_type, row, _ in selected if item_type == "passage"}
-    for item_type, row, _ in selected:
-        if item_type != "translation" or row.passage_item_id in passages_here:
+    for _, row, _ in selected:
+        if not isinstance(row, Translation) or row.passage_item_id in passages_here:
             continue
         public = session.execute(
             public_passages(session).where(Passage.item_id == row.passage_item_id).limit(1)
@@ -160,7 +165,7 @@ def create_release(
                 "type": item_type,
                 "item_id": str(row.item_id),
                 "version": row.version,
-                "content_sha256": content_sha256(session, item_type, row),
+                "content_sha256": content_sha256(session, row),
             }
             for item_type, row, _ in selected
         ],
@@ -220,13 +225,13 @@ def _release_ok(session: Session, release: Release) -> bool:
             if not isinstance(item["version"], int):
                 return False
             row = session.execute(
-                select(model).where(
+                select_text(model).where(
                     model.item_id == uuid.UUID(item["item_id"]),
                     model.version == item["version"],
                     model.release_id == release.id,
                 )
             ).scalar_one_or_none()
-            if row is None or content_sha256(session, item["type"], row) != item["content_sha256"]:
+            if row is None or content_sha256(session, row) != item["content_sha256"]:
                 return False
             expected.add((item["type"], row.id))
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -265,7 +270,7 @@ def verify_all_releases(session: Session) -> list[uuid.UUID]:
     return failed
 
 
-def present(release: Release) -> dict:
+def present(release: Release) -> dict[str, Any]:
     return {
         "id": release.id,
         "at": release.at,
@@ -277,25 +282,27 @@ def present(release: Release) -> dict:
     }
 
 
-def list_releases(session: Session) -> list[dict]:
+def list_releases(session: Session) -> list[dict[str, Any]]:
     rows = session.execute(
         select(Release).order_by(Release.at.desc(), Release.id).limit(LIST_LIMIT)
     ).scalars()
     return [present(release) for release in rows]
 
 
-def list_candidates(session: Session) -> list[dict]:
+def list_candidates(session: Session) -> list[dict[str, Any]]:
     """List the approved items that are not released."""
     result = []
     for item_type, model in TEXT_MODELS.items():
         rows = session.execute(
-            select(model)
+            select_text(model)
             .where(model.status == "approved")
             .order_by(model.created_at, model.id)
             .limit(LIST_LIMIT)
         ).scalars()
         for row in rows:
-            ref = row.ref if item_type == "passage" else _passage_ref(session, row.passage_item_id)
+            ref = (
+                row.ref if isinstance(row, Passage) else _passage_ref(session, row.passage_item_id)
+            )
             result.append(
                 {"type": item_type, "item_id": row.item_id, "version": row.version, "ref": ref}
             )

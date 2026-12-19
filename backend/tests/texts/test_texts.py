@@ -308,11 +308,11 @@ def test_other_passage_routes_do_not_show_the_version_fields(client, db, edition
 def test_the_change_reason_is_not_in_the_release_hash(client, db, edition, dev, data):
     _import(client, dev, data)
     row = _one(db)
-    before = content_sha256(db, "passage", row)
+    before = content_sha256(db, row)
     db.execute(text("UPDATE passages SET change_reason = 'new' WHERE id = :id"), {"id": row.id})
     db.refresh(row)
     assert row.change_reason == "new"
-    assert content_sha256(db, "passage", row) == before
+    assert content_sha256(db, row) == before
 
 
 def test_migration_0014_adds_and_removes_the_change_reason(db):

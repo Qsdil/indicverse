@@ -3,12 +3,13 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db import Base
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import User
@@ -34,11 +35,11 @@ MAGIC = {
 }
 
 
-def _row(obj) -> dict:
+def _row(obj: Base) -> dict[str, str]:
     return {c.name: str(getattr(obj, c.name)) for c in obj.__table__.columns}
 
 
-def create_source(session: Session, actor: User, role: str, data: dict) -> Source:
+def create_source(session: Session, actor: User, role: str, data: dict[str, Any]) -> Source:
     if session.execute(select(Source.id).where(Source.code == data["code"])).first():
         raise AppError(409, "code_exists", "A source with this code exists.")
     source = Source(**data)
@@ -56,7 +57,7 @@ def create_source(session: Session, actor: User, role: str, data: dict) -> Sourc
     return source
 
 
-def create_edition(session: Session, actor: User, role: str, data: dict) -> Edition:
+def create_edition(session: Session, actor: User, role: str, data: dict[str, Any]) -> Edition:
     if session.get(Source, data["source_id"]) is None:
         raise AppError(404, "not_found", "The source does not exist.")
     if session.execute(select(Edition.id).where(Edition.code == data["code"])).first():

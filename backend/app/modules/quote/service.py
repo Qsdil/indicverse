@@ -3,8 +3,8 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from sqlalchemy import func, literal, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, func, literal, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.modules.quote.compare import ComparisonRow, compare_rows
 from app.modules.quote.params import QuoteParams, get_params
@@ -167,7 +167,13 @@ def _set_trigram_limit(session: Session) -> None:
     )
 
 
-def _fuzzy_rows(session: Session, base, column, key: str, order_column) -> list:
+def _fuzzy_rows[Row](
+    session: Session,
+    base: Select[Row],
+    column: InstrumentedAttribute[str],
+    key: str,
+    order_column: InstrumentedAttribute[str] | InstrumentedAttribute[uuid.UUID],
+) -> list[Row]:
     """Return the top rows by trigram similarity. The GIN trigram index supports both tests.
 
     word_similarity (<%) finds a part of a stored text (Ruling R24).
@@ -299,7 +305,8 @@ def _semantic_candidates(
 
 
 def _source_code(session: Session, passage: Passage) -> str:
-    return session.get(Source, session.get(Edition, passage.edition_id).source_id).code
+    edition = session.get_one(Edition, passage.edition_id)
+    return session.get_one(Source, edition.source_id).code
 
 
 def _agrees(session: Session, passage: Passage, typed: TypedRef) -> bool:
@@ -423,8 +430,8 @@ class _DatabaseMatcher:
             if len(key) >= size
         ]
         if tests:
-            query = public_translations(session).where(or_(*tests)).order_by(Translation.id)
-            for row in session.execute(query.limit(CONTAINING_LIMIT)).scalars():
+            translations = public_translations(session).where(or_(*tests)).order_by(Translation.id)
+            for row in session.execute(translations.limit(CONTAINING_LIMIT)).scalars():
                 passage = _passage_of(session, row)
                 if passage is not None:
                     out.append(
@@ -450,6 +457,7 @@ class _DatabaseMatcher:
         return _stored_verse(best[0].passage) if best else None
 
     def agrees(self, stored: StoredText, typed: TypedRef) -> bool:
+        assert isinstance(stored.row, Passage)  # This class always gives the row.
         return _agrees(self.session, stored.row, typed)
 
 
@@ -487,7 +495,8 @@ def _permits_speaker(session: Session, line: str, passage: Passage) -> bool:
 def _is_next(first: Passage, second: Passage) -> bool:
     return (
         first.edition_id == second.edition_id
-        and None not in (first.chapter, first.verse)
+        and first.chapter is not None
+        and first.verse is not None
         and (second.chapter, second.verse) == (first.chapter, first.verse + 1)
     )
 
@@ -495,7 +504,8 @@ def _is_next(first: Passage, second: Passage) -> bool:
 def _continues(a: MatchResult, b: MatchResult) -> bool:
     """Tell if the words of b come immediately after the words of a in one stored text."""
     return (
-        None not in (a.span, b.span)
+        a.span is not None
+        and b.span is not None
         and a.passage.id == b.passage.id
         and (a.translation and a.translation.id) == (b.translation and b.translation.id)
         and a.span.end == b.span.start

@@ -3,6 +3,8 @@ import signal
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from types import FrameType
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -19,7 +21,7 @@ VERIFY_SECONDS = 600
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 
-def _embed_items(session: Session, payload: dict) -> None:
+def _embed_items(session: Session, payload: dict[str, Any]) -> None:
     embed_items(session, payload, get_embedder())
 
 
@@ -79,7 +81,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     stop = False
 
-    def request_stop(signum, frame):
+    def request_stop(signum: int, frame: FrameType | None) -> None:
         nonlocal stop
         stop = True
 

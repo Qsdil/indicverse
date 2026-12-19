@@ -3,6 +3,7 @@ import secrets
 import string
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import Depends, Request
 from sqlalchemy import delete, select
@@ -37,7 +38,7 @@ def validate_roles(roles: list[tuple[str, str | None]]) -> None:
         raise AppError(422, "invalid_role", "A role and area pair occurs two times.")
 
 
-def _role_list(roles: list[tuple[str, str | None]]) -> list[dict]:
+def _role_list(roles: list[tuple[str, str | None]]) -> list[dict[str, Any]]:
     return [{"role": role, "area": area} for role, area in sorted(roles, key=str)]
 
 

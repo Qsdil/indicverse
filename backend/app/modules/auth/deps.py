@@ -1,4 +1,5 @@
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from fastapi import Depends, Request
@@ -42,7 +43,7 @@ def current_user(request: Request, session: Session = Depends(get_session)) -> U
     return user
 
 
-def require_roles(*roles: Role):
+def require_roles(*roles: Role) -> Callable[[Request, User, Session], User]:
     """Make a dependency. It needs one of the roles. Staff roles also need a passed TOTP check."""
 
     def dependency(

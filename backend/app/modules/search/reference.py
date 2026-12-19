@@ -164,9 +164,9 @@ def strip_reference(session: Session, text: str) -> tuple[str, list[TypedRef]]:
             rest = rest[numbers.end() :]
             opening = _SINGLE_MARK.search(alias)
             if opening is not None:
-                closing = _AFTER_QUOTED.match(rest)
-                if closing is not None:
-                    rest = rest[closing.end() :]
+                quoted = _AFTER_QUOTED.match(rest)
+                if quoted is not None:
+                    rest = rest[quoted.end() :]
                 elif _SINGLE_MARK.fullmatch(rest.rstrip()[-1:]):
                     rest = opening[0] + rest
             break
@@ -178,6 +178,12 @@ def strip_reference(session: Session, text: str) -> tuple[str, list[TypedRef]]:
 def remove_reference(session: Session, text: str) -> str:
     """Give the quote without the reference at its start and its end."""
     return strip_reference(session, text)[0]
+
+
+def _reference_end(text: str, position: int) -> int:
+    """Give the end of the marks that come after a reference."""
+    marks = _AFTER_REFERENCE.match(text, position)
+    return marks.end() if marks else position
 
 
 def find_references(session: Session, text: str) -> list[tuple[int, int, TypedRef]]:
@@ -196,12 +202,12 @@ def find_references(session: Session, text: str) -> list[tuple[int, int, TypedRe
             code = _source_of(alias, aliases)
             if code is None:
                 continue
-            start, end = word.start(), _AFTER_REFERENCE.match(text, numbers.end()).end()
+            start, end = word.start(), _reference_end(text, numbers.end())
             while start and text[start - 1] in _BEFORE_REFERENCE:
                 start -= 1
             if _SINGLE_MARK.search(alias):
                 closing = _SINGLE_MARK.match(text, end)
-                end = _AFTER_REFERENCE.match(text, closing.end()).end() if closing else end
+                end = _reference_end(text, closing.end()) if closing else end
             found.append((start, end, _typed_ref(code, numbers[0])))
             break
     return found

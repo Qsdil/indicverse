@@ -147,8 +147,8 @@ def compare_rows(user_text: str, padas: list[str]) -> list[ComparisonRow]:
     user_row: dict[int, int] = {}
     for block in blocks:
         for offset in range(block.size):
-            word = user.word_of[block.a + offset]
-            user_row.setdefault(word, pada_of[stored.word_of[block.b + offset]])
+            number = user.word_of[block.a + offset]
+            user_row.setdefault(number, pada_of[stored.word_of[block.b + offset]])
 
     for index, word in enumerate(stored.letters.words):
         token = Token(text=word, same=index not in stored.different)

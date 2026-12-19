@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import os
 from pathlib import Path
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -40,20 +41,20 @@ def load_private_key() -> Ed25519PrivateKey:
     return key
 
 
-def _payload(manifest: dict) -> bytes:
+def _payload(manifest: dict[str, Any]) -> bytes:
     return canonical_json(manifest).encode("utf-8")
 
 
-def manifest_sha256(manifest: dict) -> str:
+def manifest_sha256(manifest: dict[str, Any]) -> str:
     return hashlib.sha256(_payload(manifest)).hexdigest()
 
 
-def sign(manifest: dict) -> str:
+def sign(manifest: dict[str, Any]) -> str:
     """Sign the canonical JSON of the manifest. Return the signature as base64."""
     return base64.b64encode(load_private_key().sign(_payload(manifest))).decode("ascii")
 
 
-def verify(manifest: dict, signature: str) -> bool:
+def verify(manifest: dict[str, Any], signature: str) -> bool:
     """Return True only if the signature matches the manifest. Never raise for a bad signature."""
     public_key = load_private_key().public_key()
     try:

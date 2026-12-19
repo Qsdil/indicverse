@@ -1,6 +1,7 @@
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from indic_transliteration import sanscript
 from pydantic import BaseModel, Field, ValidationError
@@ -54,7 +55,7 @@ def make_text(padas: list[str]) -> tuple[str, str]:
 
 
 def import_texts(
-    session: Session, data: dict, actor: User, role: str = "developer"
+    session: Session, data: dict[str, Any], actor: User, role: str = "developer"
 ) -> ImportResult:
     try:
         body = ImportBody.model_validate(data)
@@ -92,20 +93,20 @@ def import_texts(
         passages.append(row)
 
     translations = []
-    for item in body.translations:
-        passage_item_id = refs.get(item.ref) or _existing_ref(session, edition.id, item.ref)
+    for entry in body.translations:
+        passage_item_id = refs.get(entry.ref) or _existing_ref(session, edition.id, entry.ref)
         if passage_item_id is None:
             raise AppError(
-                422, "unknown_ref", "A translation has an unknown ref.", {"ref": item.ref}
+                422, "unknown_ref", "A translation has an unknown ref.", {"ref": entry.ref}
             )
         translations.append(
             Translation(
                 item_id=uuid.uuid4(),
                 passage_item_id=passage_item_id,
-                language=item.language,
-                translator=item.translator,
-                text=item.text,
-                key_norm=text_key(item.text),
+                language=entry.language,
+                translator=entry.translator,
+                text=entry.text,
+                key_norm=text_key(entry.text),
                 status="draft",
                 version=1,
                 created_by=actor.id,
@@ -114,13 +115,17 @@ def import_texts(
 
     session.add_all(passages + translations)
     session.flush()
-    for item_type, rows in (("passage", passages), ("translation", translations)):
-        for row in rows:
+    new_rows: tuple[tuple[str, Sequence[Passage | Translation]], ...] = (
+        ("passage", passages),
+        ("translation", translations),
+    )
+    for item_type, rows in new_rows:
+        for text_row in rows:
             open_item(
                 session,
                 item_type=item_type,
-                item_id=row.item_id,
-                version=row.version,
+                item_id=text_row.item_id,
+                version=text_row.version,
                 area=area,
                 author_id=actor.id,
             )

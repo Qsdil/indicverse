@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
@@ -10,6 +11,7 @@ from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import User
 from app.modules.texts import importer, service
 from app.modules.texts.importer import Padas
+from app.modules.texts.models import Passage
 
 router = APIRouter(prefix="/api/v1", tags=["texts"])
 writer = Depends(require_roles("developer", "superadmin"))
@@ -52,8 +54,10 @@ def _role(session: Session, user: User, order: tuple[str, ...]) -> str:
     return next(role for role in order if role in held)
 
 
-@router.post("/texts/import")
-def import_route(data: dict, actor: User = writer, session: Session = Depends(get_session)):
+@router.post("/texts/import", response_model=None)
+def import_route(
+    data: dict[str, Any], actor: User = writer, session: Session = Depends(get_session)
+) -> dict[str, int]:
     role = _role(session, actor, ("superadmin", "developer"))
     result = importer.import_texts(session, data, actor, role)
     return {"passages": result.passages, "translations": result.translations}
@@ -65,14 +69,14 @@ def list_passages(
     status: str | None = None,
     actor: User = staff,
     session: Session = Depends(get_session),
-):
+) -> list[Passage]:
     return service.list_passages(session, edition, status)
 
 
 @router.get("/passages/{item_id}/versions", response_model=list[PassageVersionOut])
 def passage_versions(
     item_id: uuid.UUID, actor: User = staff, session: Session = Depends(get_session)
-):
+) -> list[PassageVersionOut]:
     result = []
     for row, released_at, decision in service.list_versions(session, item_id):
         version = PassageVersionOut.model_validate(row)
@@ -90,6 +94,6 @@ def edit_route(
     body: PassageEdit,
     actor: User = editor,
     session: Session = Depends(get_session),
-):
+) -> Passage:
     role = _role(session, actor, ("superadmin", "expert", "reviewer"))
     return service.edit_passage(session, item_id, body.padas, actor, role, body.reason)

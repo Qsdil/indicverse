@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -14,10 +15,12 @@ class QuoteSetReport:
     real_quotes: int
     located_rate: float
     # Each case with a reason: false_found, not_located, or verdict_differs.
-    failures: list[dict]
+    failures: list[dict[str, Any]]
 
 
-def run_quote_set(session: Session, cases: list[dict], embedder: Embedder) -> QuoteSetReport:
+def run_quote_set(
+    session: Session, cases: list[dict[str, Any]], embedder: Embedder
+) -> QuoteSetReport:
     """Check each case and count the results. A case with an expected_ref is a real quote."""
     false_found = located = real_quotes = 0
     failures = []

@@ -1,7 +1,8 @@
 from dataclasses import asdict
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -66,7 +67,7 @@ def _approver(session: Session, passage: Passage) -> str:
     return name or NOT_STATED
 
 
-def _nameboard(source: Source, passage: Passage) -> dict:
+def _nameboard(source: Source, passage: Passage) -> dict[str, Any]:
     if passage.chapter is not None and passage.verse is not None:
         number = f"{passage.chapter}.{passage.verse}"
     else:
@@ -81,10 +82,10 @@ def _nameboard(source: Source, passage: Passage) -> dict:
     }
 
 
-def _result(session: Session, match: MatchResult, ui_language: str) -> dict:
+def _result(session: Session, match: MatchResult, ui_language: str) -> dict[str, Any]:
     passage = match.passage
-    edition = session.get(Edition, passage.edition_id)
-    source = session.get(Source, edition.source_id)
+    edition = session.get_one(Edition, passage.edition_id)
+    source = session.get_one(Source, edition.source_id)
     shown = _translation(session, passage, ui_language)
     edition_data = {"code": edition.code, "title": edition.title, "year": edition.year}
     return {
@@ -112,7 +113,7 @@ def _result(session: Session, match: MatchResult, ui_language: str) -> dict:
     }
 
 
-def build_response(session: Session, result: QuoteResult, ui_language: str) -> dict:
+def build_response(session: Session, result: QuoteResult, ui_language: str) -> dict[str, Any]:
     """Build the public response body from a quote result."""
     return {
         "verdict": result.verdict,
@@ -133,7 +134,7 @@ def build_response(session: Session, result: QuoteResult, ui_language: str) -> d
     }
 
 
-def _rate_check(request: Request, session: Session):
+def _rate_check(request: Request, session: Session) -> JSONResponse | None:
     """Count the request. Return a 429 response when over the limit, else None.
 
     An invalid X-API-Key raises 401 before the count.
@@ -149,13 +150,13 @@ def _rate_check(request: Request, session: Session):
     return rate_limited_response(WINDOW_SECONDS)
 
 
-@router.post("/quote/check")
+@router.post("/quote/check", response_model=None)
 def quote_check(
     body: QuoteIn,
     request: Request,
     session: Session = Depends(get_session),
     embedder: Embedder = Depends(get_embedder),
-):
+) -> dict[str, Any] | JSONResponse:
     text = body.text.strip()
     if not 1 <= len(text) <= MAX_TEXT:
         raise AppError(422, "invalid_text", f"Give text of 1 to {MAX_TEXT} characters.")
@@ -176,7 +177,7 @@ def quote_check(
     return response
 
 
-@router.get("/passages/public/{source_code}/{chapter}/{verse}")
+@router.get("/passages/public/{source_code}/{chapter}/{verse}", response_model=None)
 def public_passage(
     source_code: str,
     chapter: int,
@@ -184,7 +185,7 @@ def public_passage(
     request: Request,
     ui_language: Literal["en", "hi"] = "en",
     session: Session = Depends(get_session),
-):
+) -> dict[str, Any] | JSONResponse:
     limited = _rate_check(request, session)
     if limited is not None:
         return limited

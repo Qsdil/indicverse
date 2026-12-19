@@ -2,7 +2,16 @@ import uuid
 from datetime import UTC, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    Select,
+    String,
+    Text,
+    UniqueConstraint,
+    select,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -56,3 +65,14 @@ class Translation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     embedding = mapped_column(Vector(1024), nullable=True)
+
+
+TEXT_MODELS: dict[str, type[Passage] | type[Translation]] = {
+    "passage": Passage,
+    "translation": Translation,
+}
+
+
+def select_text(model: type[Passage] | type[Translation]) -> Select[Passage | Translation]:
+    """Select the rows of a model from TEXT_MODELS. The type checker then knows both models."""
+    return select(model)

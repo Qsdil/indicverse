@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -9,10 +10,9 @@ from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
 from app.modules.register.models import Edition
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import Passage, Translation
+from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
 
 LIST_LIMIT = 200
-TEXT_MODELS = {"passage": Passage, "translation": Translation}
 
 
 def open_item(
@@ -64,7 +64,7 @@ def _lock(session: Session, review_item_id: uuid.UUID) -> ReviewItem:
 def _set_text_status(session: Session, item: ReviewItem, status: str) -> None:
     model = TEXT_MODELS[item.item_type]
     row = session.execute(
-        select(model).where(model.item_id == item.item_id, model.version == item.version)
+        select_text(model).where(model.item_id == item.item_id, model.version == item.version)
     ).scalar_one()
     row.status = status
 
@@ -145,7 +145,9 @@ def _is_final(session: Session, item: ReviewItem) -> bool:
     return expert is not None
 
 
-def _verse(session: Session, passage_item_id: uuid.UUID) -> tuple[str | None, dict | None]:
+def _verse(
+    session: Session, passage_item_id: uuid.UUID
+) -> tuple[str | None, dict[str, Any] | None]:
     """Return the ref and the text of the verse of a translation.
 
     Use the released version. If there is none, use the newest version that is not rejected.
@@ -177,12 +179,17 @@ def _verse(session: Session, passage_item_id: uuid.UUID) -> tuple[str | None, di
     }
 
 
-def _text(session: Session, item: ReviewItem) -> dict:
+def _text(session: Session, item: ReviewItem) -> dict[str, Any]:
     if item.item_type == "passage":
-        row = session.execute(
+        verse = session.execute(
             select(Passage).where(Passage.item_id == item.item_id, Passage.version == item.version)
         ).scalar_one()
-        return {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev, "iast": row.iast}
+        return {
+            "ref": verse.ref,
+            "padas": verse.padas,
+            "text_dev": verse.text_dev,
+            "iast": verse.iast,
+        }
     row = session.execute(
         select(Translation).where(
             Translation.item_id == item.item_id, Translation.version == item.version
@@ -198,7 +205,7 @@ def _text(session: Session, item: ReviewItem) -> dict:
     }
 
 
-def present(session: Session, item: ReviewItem) -> dict:
+def present(session: Session, item: ReviewItem) -> dict[str, Any]:
     """Return the item as a dict. The text comes first."""
     approvals = session.execute(
         select(Approval)
@@ -246,7 +253,7 @@ def last_decisions(session: Session, item_type: str, item_id: uuid.UUID) -> dict
     return {version: approval for version, approval in rows}
 
 
-def list_items(session: Session, status: str | None, area: str | None) -> list[dict]:
+def list_items(session: Session, status: str | None, area: str | None) -> list[dict[str, Any]]:
     query = (
         select(ReviewItem).order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(LIST_LIMIT)
     )
@@ -257,7 +264,7 @@ def list_items(session: Session, status: str | None, area: str | None) -> list[d
     return [present(session, item) for item in session.execute(query).scalars()]
 
 
-def get_item(session: Session, review_item_id: uuid.UUID) -> dict:
+def get_item(session: Session, review_item_id: uuid.UUID) -> dict[str, Any]:
     item = session.get(ReviewItem, review_item_id)
     if item is None:
         raise AppError(404, "not_found", "The review item does not exist.")

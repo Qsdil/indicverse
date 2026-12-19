@@ -1,5 +1,6 @@
 import hashlib
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -60,7 +61,7 @@ def create_user(
     for extra_role, extra_area in more_roles or []:
         session.add(UserRole(user_id=user.id, role=extra_role, area=extra_area))
     session.flush()
-    after: dict = {"email": email, "role": role, "area": area}
+    after: dict[str, Any] = {"email": email, "role": role, "area": area}
     if more_roles:
         after["more_roles"] = [{"role": r, "area": a} for r, a in more_roles]
     record(

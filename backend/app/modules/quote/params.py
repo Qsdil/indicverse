@@ -1,5 +1,5 @@
 import uuid
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, select
@@ -54,8 +54,16 @@ def get_params(session: Session) -> QuoteParams:
             select(AdaptParam.name, AdaptParam.value).where(AdaptParam.name.like("quote.%"))
         ).all()
     )
-    values = {}
-    for field in fields(QuoteParams):
-        value = rows.get(f"quote.{field.name}", getattr(DEFAULTS, field.name))
-        values[field.name] = int(value) if field.type is int else value
-    return QuoteParams(**values)
+
+    def value(name: str, default: float) -> float:
+        return rows.get(f"quote.{name}", default)
+
+    return QuoteParams(
+        found_ratio=value("found_ratio", DEFAULTS.found_ratio),
+        close_ratio=value("close_ratio", DEFAULTS.close_ratio),
+        semantic_min=value("semantic_min", DEFAULTS.semantic_min),
+        min_found_key_len=int(value("min_found_key_len", DEFAULTS.min_found_key_len)),
+        translation_found_ratio=value("translation_found_ratio", DEFAULTS.translation_found_ratio),
+        translation_min_len=int(value("translation_min_len", DEFAULTS.translation_min_len)),
+        min_close_key_len=int(value("min_close_key_len", DEFAULTS.min_close_key_len)),
+    )

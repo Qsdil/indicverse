@@ -133,10 +133,24 @@ def test_an_unknown_reference_alone_is_not_a_short_text(sample):
     assert (result.verdict, result.input_too_short) == ("not_found", False)
 
 
-@pytest.mark.parametrize("value", ["a" + " " * 998 + "b", "'" * 999 + "a", "1" + " " * 998 + "b"])
-def test_a_long_run_of_marks_is_not_slow(sample, value):
-    # The route accepts 1000 characters. A slow pattern needs some seconds for these texts.
-    start = time.perf_counter()
-    remove_reference(sample, value)
-    user_readings(value)
-    assert time.perf_counter() - start < 0.5
+def _cpu_seconds(session, values: list[str]) -> list[float]:
+    """Give the smallest CPU time for each text. The load of the machine does not change it much."""
+    times = [[] for _ in values]
+    for _ in range(5):
+        for value, out in zip(values, times, strict=True):
+            start = time.process_time()
+            remove_reference(session, value)
+            user_readings(value)
+            out.append(time.process_time() - start)
+    return [min(out) for out in times]
+
+
+@pytest.mark.parametrize(
+    ("first", "mark", "last"), [("a", " ", "b"), ("'", "'", "a"), ("1", " ", "b")]
+)
+def test_a_long_run_of_marks_is_not_slow(sample, first, mark, last):
+    # The route accepts 1000 characters. For a text that is 4 times as long, a permitted pattern
+    # needs 16 times the time or less. A slow pattern needs 64 times the time or more.
+    short, long = (first + mark * (size - 2) + last for size in (250, 1000))
+    short_time, long_time = _cpu_seconds(sample, [short, long])
+    assert long_time < 32 * short_time

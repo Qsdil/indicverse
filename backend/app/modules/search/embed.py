@@ -3,15 +3,14 @@ import logging
 import math
 import struct
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.modules.search.normalize import text_key
-from app.modules.texts.models import Passage, Translation
+from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
 
 log = logging.getLogger(__name__)
 
@@ -87,8 +86,10 @@ def get_embedder() -> Embedder:
     return OllamaEmbedder(settings.ollama_url, settings.embed_model)
 
 
-def _load(session: Session, item_type: str, item_id: str, version: int):
-    model = {"passage": Passage, "translation": Translation}.get(item_type)
+def _load(
+    session: Session, item_type: str, item_id: str, version: int
+) -> Passage | Translation | None:
+    model = TEXT_MODELS.get(item_type)
     if model is None:
         return None
     try:
@@ -96,11 +97,11 @@ def _load(session: Session, item_type: str, item_id: str, version: int):
     except ValueError:
         return None
     return session.execute(
-        select(model).where(model.item_id == key, model.version == version)
+        select_text(model).where(model.item_id == key, model.version == version)
     ).scalar_one_or_none()
 
 
-def embed_items(session: Session, payload: dict, embedder: Embedder) -> None:
+def embed_items(session: Session, payload: dict[str, Any], embedder: Embedder) -> None:
     """Write the embedding of each listed item. Skip an item that is not found."""
     rows = []
     seen = set()

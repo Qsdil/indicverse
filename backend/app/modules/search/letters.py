@@ -193,7 +193,7 @@ def parse_letters(text: str) -> Letters:
     return Letters(words, "".join(base), options, word_of)
 
 
-def _visarga(match: re.Match) -> str:
+def _visarga(match: re.Match[str]) -> str:
     word, space = match.groups()
     # "उवाच:" is a speaker line. Its colon is punctuation.
     return match[0] if _SPEAKER.search(word) else f"{word}{space}ः"
