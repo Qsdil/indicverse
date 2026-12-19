@@ -81,12 +81,14 @@ export function apiUpload<T>(
       try {
         resolve(readAnswer<T>(upload.status, upload.responseText));
       } catch (error) {
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- readAnswer throws an ApiError. The caller gets it unchanged.
         reject(error);
       }
     };
     upload.onerror = () => reject(new TypeError("The upload did not connect."));
     signal.addEventListener("abort", () => {
       upload.abort();
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- The caller must get the abort reason unchanged.
       reject(signal.reason);
     });
     upload.send(body);

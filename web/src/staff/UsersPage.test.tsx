@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
-import { errorAnswer, heading, ME, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
+import { errorAnswer, heading, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");

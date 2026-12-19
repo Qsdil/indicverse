@@ -60,7 +60,7 @@ function CodeForm({ action, autoFocus, from, onStale, changed }: CodeFormProps) 
         method: "POST",
         body: JSON.stringify({ code }),
       });
-      navigate(from, { replace: true });
+      void navigate(from, { replace: true });
     } catch (cause) {
       if (isConflict(cause)) {
         onStale();
@@ -88,6 +88,7 @@ function CodeForm({ action, autoFocus, from, onStale, changed }: CodeFormProps) 
         type="text"
         inputMode="numeric"
         autoComplete="one-time-code"
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- The page chooses if the code field gets the focus.
         autoFocus={autoFocus}
         required
         value={code}
@@ -124,6 +125,7 @@ function VerifyStep(props: StepProps) {
     <>
       <PageTitle title={t("staff.totp.verifyTitle")} focus={false} />
       <p>{t("staff.totp.verifyHelp")}</p>
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- The verify page has only this field. */}
       <CodeForm action="verify" autoFocus {...props} />
     </>
   );
@@ -168,6 +170,7 @@ function EnrolStep(props: StepProps) {
     if (started.current) return;
     started.current = true;
     void enrol();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- The effect must run one time. The started flag guards it.
   }, []);
 
   if (state.status === "loading") return <Loading />;

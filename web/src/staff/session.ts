@@ -188,7 +188,7 @@ function useStaffSend() {
         if (!target || !mounted.current) throw cause;
         const path = latestFrom.current;
         const state: AuthState = reason ? { from: path, reason } : { from: path };
-        navigate(target, { replace: true, state });
+        void navigate(target, { replace: true, state });
         // The page closes now. Do not let it show an error before that.
         return new Promise<never>(() => {});
       }

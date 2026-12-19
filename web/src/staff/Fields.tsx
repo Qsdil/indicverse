@@ -66,8 +66,14 @@ export function CheckField({ label, ...input }: LabelProps & ComponentProps<"inp
   );
 }
 
+/** Give the text of a field. A field that is not text gives an empty string. */
+export function formText(data: FormData, name: string): string {
+  const value = data.get(name);
+  return typeof value === "string" ? value : "";
+}
+
 /** Give the fields that have a value. The server uses its own value for an empty field. */
 export function filledFields(data: FormData, names: string[]): Record<string, string> {
-  const filled = names.map((name) => [name, String(data.get(name) ?? "").trim()]);
+  const filled = names.map((name): [string, string] => [name, formText(data, name).trim()]);
   return Object.fromEntries(filled.filter(([, value]) => value));
 }

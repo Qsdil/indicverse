@@ -39,8 +39,8 @@ function ChangePage() {
 }
 
 function Where() {
-  const { pathname, state } = useLocation();
-  return <p>{`${pathname} ${JSON.stringify(state)}`}</p>;
+  const location = useLocation();
+  return <p>{`${location.pathname} ${JSON.stringify(location.state as unknown)}`}</p>;
 }
 
 async function sendChange() {

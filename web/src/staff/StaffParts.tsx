@@ -57,6 +57,7 @@ export function LoadError({ error, onRetry }: LoadErrorProps) {
         {t(errorKey(error))}
       </p>
       {/* If a second try fails, the new button gets the focus of the old button. */}
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- See the comment above. */}
       <button type="button" className="button-primary" autoFocus onClick={onRetry}>
         {t("staff.retry")}
       </button>
@@ -97,7 +98,7 @@ export function LogoutButton() {
       }
     }
     setCsrfToken("");
-    navigate("/staff/login");
+    void navigate("/staff/login");
   }
 
   return (

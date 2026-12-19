@@ -76,7 +76,7 @@ function stubFetch(answer: () => Promise<Response>) {
 }
 
 function sentBody(fetchMock: ReturnType<typeof stubFetch>, call = 0) {
-  return JSON.parse(String(fetchMock.mock.calls[call][1]?.body));
+  return JSON.parse(fetchMock.mock.calls[call][1]?.body as string) as { consent: boolean };
 }
 
 // The copy button of each result also has a status region.

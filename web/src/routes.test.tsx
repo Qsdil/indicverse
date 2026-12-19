@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "./i18n";
 import { routes } from "./routes";
 
-const load = vi.hoisted(() => ({ staff: new Promise<never>(() => {}) as Promise<never> }));
+const load = vi.hoisted(() => ({ staff: new Promise<never>(() => {}) }));
 vi.mock("./staff/StaffRoutes", () => load.staff);
 
 beforeEach(async () => {

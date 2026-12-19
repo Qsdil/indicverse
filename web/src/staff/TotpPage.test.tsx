@@ -46,7 +46,7 @@ describe("TotpPage", () => {
     renderAt("/staff/totp");
     await sendCode();
     expect(await heading("Register")).toBeInTheDocument();
-    expect(JSON.parse(String(api.last("totp/confirm").body))).toEqual({ code: "123456" });
+    expect(JSON.parse(api.last("totp/confirm").body as string)).toEqual({ code: "123456" });
     expect(new Headers(api.last("totp/confirm").headers).get("X-CSRF-Token")).toBe("csrf-1");
   });
 

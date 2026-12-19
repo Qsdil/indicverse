@@ -25,7 +25,7 @@ describe("LoginPage", () => {
     await logIn();
     expect(await heading("Enter your code")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/staff/totp");
-    expect(JSON.parse(String(api.last("login").body))).toEqual({
+    expect(JSON.parse(api.last("login").body as string)).toEqual({
       email: "r@example.org",
       password: "a-long-password",
     });

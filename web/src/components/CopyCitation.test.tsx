@@ -32,9 +32,13 @@ describe("CopyCitation", () => {
     await clickCopy();
     expect(writeText).toHaveBeenCalledWith(citation);
     expect(screen.getByRole("status")).toHaveTextContent("Copied");
-    act(() => vi.advanceTimersByTime(1999));
+    act(() => {
+      vi.advanceTimersByTime(1999);
+    });
     expect(screen.getByRole("status")).toHaveTextContent("Copied");
-    act(() => vi.advanceTimersByTime(1));
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
@@ -43,11 +47,17 @@ describe("CopyCitation", () => {
     stubClipboard({ writeText: async () => {} });
     render(<CopyCitation citation={citation} />);
     await clickCopy();
-    act(() => vi.advanceTimersByTime(1500));
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
     await clickCopy();
-    act(() => vi.advanceTimersByTime(1500));
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
     expect(screen.getByRole("status")).toHaveTextContent("Copied");
-    act(() => vi.advanceTimersByTime(500));
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 

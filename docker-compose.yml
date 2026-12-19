@@ -1,0 +1,101 @@
+# Only the service web publishes a port. All the values come from the file .env.
+name: jnana-graph
+
+x-app-environment: &app-environment
+  JG_DATABASE_URL: ${JG_DATABASE_URL:?Write JG_DATABASE_URL in the file .env}
+  JG_SECRET_KEY: ${JG_SECRET_KEY:?Write JG_SECRET_KEY in the file .env}
+  JG_SIGNING_KEY_PATH: ${JG_SIGNING_KEY_PATH:-/data/keys/release.pem}
+  JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
+  JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
+  JG_OLLAMA_URL: http://ollama:11434
+  # Without a value here, Compose sets this variable only if the file .env has it.
+  JG_TRUSTED_PROXIES:
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jg
+      POSTGRES_DB: jnana
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Write POSTGRES_PASSWORD in the file .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - backups:/backups
+    healthcheck:
+      # With -h, the check fails while the image makes the database for the first time.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "jg", "-d", "jnana"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: jnana-graph-backend
+    build: ./backend
+    restart: unless-stopped
+    environment: *app-environment
+    volumes:
+      - files:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen("http://127.0.0.1:8000/api/health", timeout=4)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  worker:
+    image: jnana-graph-backend
+    command: python -m app.worker
+    restart: unless-stopped
+    environment: *app-environment
+    volumes:
+      - files:/data
+    depends_on:
+      # The api makes the tables. The worker needs them.
+      api:
+        condition: service_healthy
+
+  web:
+    image: jnana-graph-web
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${JG_HTTP_PORT:-8080}:80"
+    depends_on:
+      - api
+
+  ollama:
+    # The official image has GPU libraries. README.md shows a small image for a CPU.
+    image: ${JG_OLLAMA_IMAGE:-ollama/ollama:0.40.24}
+    restart: unless-stopped
+    environment:
+      JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
+      # Without this, Ollama calls ollama.com at each start. A model download still works.
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  neo4j:
+    # Phase 1 does not use this service. It starts only with the profile graph.
+    image: neo4j:5-community
+    profiles: [graph]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  # This volume has the uploaded files and the signing key.
+  files:
+  ollama:
+  backups:

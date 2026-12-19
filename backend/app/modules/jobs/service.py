@@ -70,7 +70,10 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
             job.status = "failed"
         else:
             job.status = "queued"
-            job.run_after = func.now() + text(f"interval '{RETRY_SECONDS * job.attempts} seconds'")
+            # now() is the start of the transaction. A slow handler would use up the wait.
+            job.run_after = func.clock_timestamp() + text(
+                f"interval '{RETRY_SECONDS * job.attempts} seconds'"
+            )
     else:
         job = session.get_one(Job, job_id)
         job.status = "done"

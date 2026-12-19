@@ -111,6 +111,7 @@ function UserForm({ onCreated }: { onCreated: (user: StaffUser) => void }) {
           <SelectField
             label={t("staff.users.role")}
             value={role}
+            // eslint-disable-next-line jsx-a11y/no-autofocus -- A new role field gets the focus after the user adds it.
             autoFocus={key !== FIRST_ROLE.key}
             onChange={(event) => change(key, { role: event.target.value })}
             options={ROLES.map((value) => ({ value, text: t(`staff.roles.${value}`) }))}

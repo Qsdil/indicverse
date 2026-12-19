@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import { RefHandle } from "../components/RefHandle";
-import { CheckField, filledFields, SelectField, TextField } from "./Fields";
+import { CheckField, filledFields, formText, SelectField, TextField } from "./Fields";
 import { useAction, useLoad } from "./hooks";
 import { DataTable, DoneText, ErrorText, FormPanel, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
@@ -52,7 +52,7 @@ function SourceForm({ onCreated }: { onCreated: (source: Source) => void }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const names = String(data.get("aliases")).split(",");
+    const names = formText(data, "aliases").split(",");
     const body = {
       ...filledFields(data, [
         "code",
@@ -231,7 +231,7 @@ function UploadForm({ editions, onUploaded }: UploadFormProps) {
     event.preventDefault();
     if (action.busy) return;
     const form = event.currentTarget;
-    const edition = String(new FormData(form).get("edition"));
+    const edition = formText(new FormData(form), "edition");
     setFirstFile(null);
     setStopped(false);
     if (!file) {

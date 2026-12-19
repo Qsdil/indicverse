@@ -1,0 +1,10 @@
+# Send only the files that the image needs.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!alembic.ini
+!app
+!migrations
+!seed
+**/__pycache__

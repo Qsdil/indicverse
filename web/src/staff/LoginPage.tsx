@@ -33,8 +33,8 @@ export function LoginPage() {
       });
       setCsrfToken(csrf_token);
       const from = safeStaffPath(state?.from);
-      if (next === "done") navigate(from, { replace: true });
-      else navigate("/staff/totp", { replace: true, state: { from } satisfies AuthState });
+      if (next === "done") void navigate(from, { replace: true });
+      else void navigate("/staff/totp", { replace: true, state: { from } satisfies AuthState });
     } catch (cause) {
       setBusy(false);
       // Here, a 401 means that the email or the password is wrong.
@@ -66,6 +66,7 @@ export function LoginPage() {
           autoComplete="username"
           maxLength={320}
           required
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- The first field of the login page gets the focus.
           autoFocus
           aria-invalid={wrong}
           aria-describedby={`${id}-notice`}

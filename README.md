@@ -1,0 +1,233 @@
+# Jnana Graph
+
+Jnana Graph checks quotes from the Indian scriptures against stored, reviewed editions.
+All the services run on your computer. After the first start, the system works offline.
+
+## What you need
+
+- Docker with Compose.
+- 6 GB of memory for Docker.
+- 15 GB of free disk space. With the small Ollama image, you need 5 GB.
+- `openssl` and `bash`.
+
+Run all the commands from the directory of this file.
+
+## First start
+
+Do the steps in this sequence.
+
+1. Make the settings file. Then write the two secrets into it.
+
+   ```bash
+   [ -f .env ] || cp .env.example .env
+   chmod 600 .env
+   sed -i "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 32)/" .env
+   sed -i "s/^JG_SECRET_KEY=$/JG_SECRET_KEY=$(openssl rand -hex 32)/" .env
+   ```
+
+   Do not change `POSTGRES_PASSWORD` after the first start. The database keeps the first password.
+
+2. Build the small Ollama image. It uses only the CPU, and it works only on amd64 (x86-64).
+   On a different processor, for example arm64, skip this step.
+   To use the official image, skip this step. Its download has a size of 3.5 GB.
+
+   ```bash
+   docker build -t jnana-ollama-cpu:0.40.24 - < docker/ollama-cpu.Dockerfile
+   sed -i "s/^# JG_OLLAMA_IMAGE=/JG_OLLAMA_IMAGE=/" .env
+   ```
+
+3. Build the images of the application.
+
+   ```bash
+   docker compose build
+   ```
+
+4. Create the signing key. The api does not start without it.
+
+   ```bash
+   docker compose run --rm --no-deps api python -m app.cli gen-signing-key
+   ```
+
+5. Start the services. The api makes the database tables.
+
+   ```bash
+   docker compose up -d --wait
+   curl -fsS http://localhost:8080/api/health
+   ```
+
+   The answer is `{"status":"ok","database":"ok"}`.
+
+6. Load the embedding model. It has a size of 1.2 GB.
+
+   ```bash
+   scripts/load-models.sh
+   ```
+
+   Load the model before you release texts. See "Embedding jobs that failed".
+
+7. Create the first SuperAdmin. The command asks for a password with 12 or more characters.
+
+   ```bash
+   docker compose exec api python -m app.cli create-superadmin --email admin@example.org --name "First Admin"
+   ```
+
+8. Open <http://localhost:8080/staff/login>. Log in, and set up your authenticator app.
+
+The public page is <http://localhost:8080>. To use a different port, change `JG_HTTP_PORT` in `.env`.
+
+### Load the model without internet
+
+1. On a computer with internet, do the first start. Then write the model to a file.
+
+   ```bash
+   scripts/load-models.sh --export models.tar
+   ```
+
+2. Copy the file to the offline computer. Then read it.
+
+   ```bash
+   scripts/load-models.sh --from-file models.tar
+   ```
+
+The offline computer also needs the images. Use `docker save` and `docker load` to copy them.
+
+## Import the sample
+
+The sample has 92 verses of the Bhagavad Gita, with an English translation of each verse.
+Three different persons must import, approve, and release a text.
+
+1. On the Register page, add a source. Use the code `BG` and the area "Gita and Yoga".
+2. Add an edition of this source. Use the code `BG-SAMPLE`.
+3. Import the texts. Use the email of your SuperAdmin.
+
+   ```bash
+   docker compose exec api python -m app.cli import-texts seed/gita_sample.json --actor-email admin@example.org
+   ```
+
+4. On the Users page, add a reviewer for the area "Gita and Yoga". Add also a second SuperAdmin.
+5. The reviewer approves the items on the Review page.
+6. The second SuperAdmin releases the items on the Releases page.
+
+The public page then finds the verses. The worker makes the embeddings after the release.
+
+To measure the quality of the Quote Checker, run the sample quote set:
+
+```bash
+docker compose exec api python -m app.cli run-quote-set seed/quote_set_sample.json
+```
+
+## Upload limits
+
+- The maximum size of a file is 200 MB.
+- An upload must have a `Content-Length` header. A chunked upload gets the status 411.
+  Only a chunked upload of 8 KB or less can pass, because nginx finds its length first.
+
+## HTTPS
+
+1. Put `fullchain.pem` and `privkey.pem` in one directory outside this repository.
+2. Make the file `docker-compose.override.yml`. Write the path of your directory in it.
+
+   ```yaml
+   services:
+     web:
+       ports:
+         - "443:443"
+       volumes:
+         - /path/to/certs:/etc/nginx/certs:ro
+   ```
+
+3. Set `JG_COOKIE_SECURE=true` in `.env`. After this, the staff login works only with HTTPS.
+4. Run `docker compose up -d --wait`.
+
+After you replace the certificate, run `docker compose restart web`.
+
+## Back up and restore
+
+```bash
+scripts/backup.sh
+```
+
+The script writes one file to the `backups` volume. It keeps the last 14 files.
+The file has only the database. Keep these three items also in a safe location:
+
+- The file `.env`. The authenticator codes of the users need its `JG_SECRET_KEY`.
+- The `files` volume. It has the uploaded files and the signing key.
+- A copy of the backup on a different computer.
+
+To see the backups, and to copy one of them out of the volume:
+
+```bash
+docker compose exec db ls /backups
+docker compose cp db:/backups/jnana-20261219-101500.dump .
+```
+
+To copy the `files` volume. This file has the private signing key, so keep it secret. Do not commit it:
+
+```bash
+install -m 600 /dev/null jnana-files.tar
+docker compose exec -T api tar -cf - -C /data files keys > jnana-files.tar
+```
+
+To restore the database:
+
+```bash
+scripts/restore.sh jnana-20261219-101500.dump
+```
+
+The script asks for a confirmation. It stops the api and the worker during the restore.
+If an error occurs, the database keeps its old data.
+During the restore, the disk must have space for a second copy of the database.
+You can restore a backup of an older version of the application. The api then updates the tables.
+
+To restore on a new system:
+
+1. Put the old `.env` in this directory. Do steps 2 and 3 of the first start.
+2. Restore the `files` volume in place of step 4. Do not create a new signing key.
+
+   ```bash
+   docker compose run --rm --no-deps -T api tar -xf - -C /data < jnana-files.tar
+   ```
+
+3. Do steps 5 and 6 of the first start.
+4. Copy the backup into the volume. Then restore it.
+
+   ```bash
+   docker compose cp jnana-20261219-101500.dump db:/backups/
+   scripts/restore.sh jnana-20261219-101500.dump
+   ```
+
+## Embedding jobs that failed
+
+The worker tries each job three times. If the model is not there, the job fails.
+The Quote Checker then does not find a text by its meaning. To see the failed jobs:
+
+```bash
+docker compose exec db psql -U jg -d jnana -c "SELECT id, type, error FROM jobs WHERE status = 'failed'"
+```
+
+Load the model. Then start the failed jobs again:
+
+```bash
+docker compose exec db psql -U jg -d jnana -c "UPDATE jobs SET status = 'queued', attempts = 0, run_after = now() WHERE status = 'failed'"
+```
+
+## Run the tests
+
+The backend tests need [uv](https://docs.astral.sh/uv/) and a test database on port 5433:
+
+```bash
+docker compose -f docker-compose.test.yml up -d --wait
+scripts/test-backend.sh
+```
+
+The other backend checks:
+
+```bash
+(cd backend && uv run mypy && uv run ruff check && uv run ruff format --check)
+```
+
+The web tests need Node.js 22 or newer:
+
+```bash
+(cd web && npm ci && npm test)
+```

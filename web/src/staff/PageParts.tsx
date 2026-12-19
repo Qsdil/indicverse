@@ -110,6 +110,7 @@ interface DataTableProps {
 /** A wide table scrolls in its own container. The container takes the focus for the arrow keys. */
 export function DataTable({ title, columns, children }: DataTableProps) {
   return (
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A keyboard user must scroll this region with the arrow keys.
     <div className="staff-table" role="region" aria-label={title} tabIndex={0}>
       <table aria-label={title}>
         <thead>
@@ -178,6 +179,7 @@ export function ConfirmButton({ label, question, confirmLabel, onConfirm }: Conf
       <button
         type="button"
         className="button-danger"
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- After a cancel, the focus returns to the opening button.
         autoFocus={step === "cancelled"}
         onClick={() => setStep("open")}
       >
@@ -186,6 +188,7 @@ export function ConfirmButton({ label, question, confirmLabel, onConfirm }: Conf
     );
   }
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- The box only catches Escape from the buttons inside it.
     <div
       ref={box}
       className="staff-confirm"
@@ -209,6 +212,7 @@ export function ConfirmButton({ label, question, confirmLabel, onConfirm }: Conf
           type="button"
           className="button-secondary"
           aria-describedby={id}
+          // eslint-disable-next-line jsx-a11y/no-autofocus -- The safe choice gets the focus when the confirm box opens.
           autoFocus
           onClick={cancel}
         >

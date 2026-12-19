@@ -67,7 +67,7 @@ export function stubApi(answers: Record<string, Answer | Answer[]>) {
 
 /** The JSON that the page sent in its last request to this path. */
 export function sentJson(api: ReturnType<typeof stubApi>, path: string): unknown {
-  return JSON.parse(String(api.last(path).body));
+  return JSON.parse(api.last(path).body as string);
 }
 
 /** Give a session with these roles. A superadmin has no area. */

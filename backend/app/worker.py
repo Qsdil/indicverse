@@ -8,6 +8,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+# SQLAlchemy needs the tables that the foreign keys of the texts use.
+import app.modules.register.models  # noqa: F401
 from app.db import get_engine
 from app.modules.jobs.service import Handler, run_one
 from app.modules.releases.service import verify_all_releases

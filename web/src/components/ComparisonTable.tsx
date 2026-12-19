@@ -48,7 +48,9 @@ export function ComparisonTable({ rows, editionTitle, inputScript }: ComparisonT
   const storedTitle = t("comparison.stored", { edition: editionTitle });
   return (
     <div>
+      {/* The CSS uses display: block. Some browsers then drop the table roles. The explicit roles keep them. */}
       <table className="comparison" role="table">
+        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- See the comment above. */}
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col">
@@ -59,12 +61,15 @@ export function ComparisonTable({ rows, editionTitle, inputScript }: ComparisonT
             </th>
           </tr>
         </thead>
+        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- See the comment above. */}
         <tbody role="rowgroup">
           {rows.map((row) => (
             <tr key={row.pada_index} role="row">
+              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- See the comment above. */}
               <td role="cell" data-label={userTitle} lang={INPUT_LANG[inputScript]}>
                 <Tokens tokens={row.user} />
               </td>
+              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- See the comment above. */}
               <td role="cell" data-label={storedTitle} lang="sa">
                 <Tokens tokens={row.stored} />
               </td>

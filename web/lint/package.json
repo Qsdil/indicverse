@@ -1,0 +1,14 @@
+{
+  "name": "jnana-graph-web-lint",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Lint tools for the web application. Kept apart because typescript-eslint does not support TypeScript 7 yet.",
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

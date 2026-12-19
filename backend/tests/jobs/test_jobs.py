@@ -81,6 +81,23 @@ def test_failed_job_retries_then_fails(db):
     assert run_one(db, {"bad": _fail}) is None
 
 
+def test_the_retry_wait_starts_when_the_job_fails(db):
+    """A timeout of the embedding service takes 60 seconds. It must not use up the wait."""
+    job = enqueue(db, "slow", {})
+
+    def handler(session, payload):
+        session.execute(text("SELECT pg_sleep(3)"))
+        raise RuntimeError("timeout")
+
+    run_one(db, {"slow": handler})
+    delay = db.execute(
+        select(func.extract("epoch", Job.run_after - func.clock_timestamp())).where(
+            Job.id == job.id
+        )
+    ).scalar_one()
+    assert float(delay) == pytest.approx(30, abs=1)
+
+
 def test_error_text_is_cut_to_2000_characters(db):
     job = enqueue(db, "bad", {})
 

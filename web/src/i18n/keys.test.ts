@@ -3,8 +3,8 @@ import en from "./en.json";
 import hi from "./hi.json";
 
 function keys(value: object, prefix = ""): string[] {
-  return Object.entries(value).flatMap(([key, child]) =>
-    typeof child === "object" ? keys(child, `${prefix}${key}.`) : [`${prefix}${key}`],
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) =>
+    typeof child === "object" && child !== null ? keys(child, `${prefix}${key}.`) : [`${prefix}${key}`],
   );
 }
 
