@@ -5,7 +5,7 @@ import { ApiError } from "../api/client";
 import { RefHandle } from "../components/RefHandle";
 import { CheckField, filledFields, formText, SelectField, TextField } from "./Fields";
 import { useAction, useLoad } from "./hooks";
-import { DataTable, DoneText, ErrorText, FormPanel, Part, Stated } from "./PageParts";
+import { DataTable, DateTime, DoneText, ErrorText, FormPanel, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import { hasCode, hasRole, useStaffRequest, useStaffUpload, useStaffUser } from "./session";
 import { AREAS, PERIODS, RIGHTS, TAGS } from "./values";
@@ -115,6 +115,103 @@ function SourceForm({ onCreated }: { onCreated: (source: Source) => void }) {
         {t("staff.register.saveSource")}
       </button>
     </form>
+  );
+}
+
+interface SourceFile {
+  id: string;
+  file_name: string;
+  sha256: string;
+  mime: string;
+  size: number;
+  created_at: string;
+}
+
+const SIZE_UNITS = [
+  { unit: "byte", from: 1 },
+  { unit: "kilobyte", from: 1024 },
+  { unit: "megabyte", from: 1024 ** 2 },
+];
+
+/** Give a size in the biggest unit that keeps the number at 1 or more. */
+function FileSize({ bytes }: { bytes: number }) {
+  const { i18n } = useTranslation();
+  const { unit, from } = SIZE_UNITS.filter((item) => bytes >= item.from).at(-1) ?? SIZE_UNITS[0];
+  const text = new Intl.NumberFormat(i18n.language, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+    maximumFractionDigits: unit === "byte" ? 0 : 1,
+  }).format(bytes / from);
+  return <span title={String(bytes)}>{text}</span>;
+}
+
+interface FilesPartProps {
+  editions: Edition[];
+  /** This number grows after each upload. */
+  uploads: number;
+}
+
+/** The files of one edition. The user selects the edition. */
+function FilesPart({ editions, uploads }: FilesPartProps) {
+  const { t } = useTranslation();
+  const [edition, setEdition] = useState("");
+  const files = useLoad<SourceFile[]>(edition ? `/api/v1/editions/${edition}/files` : null);
+  const { reload } = files;
+
+  useEffect(() => {
+    if (uploads > 0) reload();
+  }, [uploads, reload]);
+
+  return (
+    <section className="staff-part" aria-label={t("staff.register.files")}>
+      <h2>{t("staff.register.files")}</h2>
+      <SelectField
+        label={t("staff.register.filesEdition")}
+        choose
+        value={edition}
+        onChange={(event) => setEdition(event.target.value)}
+        options={editions.map((item) => option(item, item.title))}
+      />
+      {edition ? (
+        <Part title={t("staff.register.files")} load={files}>
+          {(list) =>
+            list.length === 0 ? (
+              <p>{t("staff.register.noFiles")}</p>
+            ) : (
+              <DataTable
+                title={t("staff.register.files")}
+                columns={[
+                  t("staff.register.fileName"),
+                  t("staff.register.fileType"),
+                  t("staff.register.fileSize"),
+                  t("staff.register.fileHash"),
+                  t("staff.register.fileAdded"),
+                ]}
+              >
+                {list.map((file) => (
+                  <tr key={file.id}>
+                    <th scope="row" translate="no">
+                      {file.file_name}
+                    </th>
+                    <td translate="no">{file.mime}</td>
+                    <td className="staff-number staff-nowrap">
+                      <FileSize bytes={file.size} />
+                    </td>
+                    <td>
+                      <span className="staff-id">{file.sha256}</span>
+                    </td>
+                    <td className="staff-nowrap">
+                      <DateTime value={file.created_at} />
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
+            )
+          }
+        </Part>
+      ) : null}
+    </section>
   );
 }
 
@@ -331,6 +428,7 @@ export function RegisterPage() {
   const [savedSource, setSavedSource] = useState<string | null>(null);
   const [savedEdition, setSavedEdition] = useState<string | null>(null);
   const [savedFile, setSavedFile] = useState<string | null>(null);
+  const [uploads, setUploads] = useState(0);
 
   const saved = (name: string | null) =>
     canWrite ? (
@@ -447,6 +545,7 @@ export function RegisterPage() {
           )
         }
       </Part>
+      {editions.data?.length ? <FilesPart editions={editions.data} uploads={uploads} /> : null}
       {canWrite && sources.data?.length ? (
         <FormPanel title={t("staff.register.addEdition")}>
           <EditionForm
@@ -461,7 +560,13 @@ export function RegisterPage() {
       {saved(savedEdition)}
       {canWrite && editions.data?.length ? (
         <FormPanel title={t("staff.upload.title")}>
-          <UploadForm editions={editions.data} onUploaded={setSavedFile} />
+          <UploadForm
+            editions={editions.data}
+            onUploaded={(name) => {
+              setSavedFile(name);
+              setUploads((count) => count + 1);
+            }}
+          />
         </FormPanel>
       ) : null}
       {saved(savedFile)}

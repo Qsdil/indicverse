@@ -543,3 +543,15 @@ def test_the_key_file_is_read_one_time(key_path, monkeypatch):
     first = signing.load_private_key()
     monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("The file is read again."))
     assert signing.load_private_key() is first
+
+
+def test_the_releases_show_the_name_of_the_releaser(client, db, imported, reviewer, releaser):
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    releaser.display_name = "Asha Rao"
+    headers = login_as(client, releaser)
+    item = {"type": "passage", "item_id": str(passage.item_id), "version": 1}
+    created = client.post("/api/v1/releases", json={"items": [item]}, headers=headers).json()
+    listed = client.get("/api/v1/releases").json()[0]
+    for release in (created, listed):
+        assert (release["releaser_id"], release["releaser_name"]) == (str(releaser.id), "Asha Rao")

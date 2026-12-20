@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import logging
+import re
 import secrets
 import time
 from io import BytesIO
@@ -45,6 +46,8 @@ def decrypt_secret(token: str) -> str:
 
 def matching_step(secret: str, code: str) -> int | None:
     """Return the time step of the code, or None. Accept also one step before and one after."""
+    if not re.fullmatch("[0-9]{6}", code):
+        return None
     totp = pyotp.TOTP(secret)
     now = int(time.time()) // totp.interval
     for step in (now + 1, now, now - 1):

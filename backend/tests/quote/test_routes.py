@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -14,6 +15,8 @@ from app.config import get_settings
 from app.modules.quote import ratelimit
 from app.modules.quote.ratelimit import check_rate, client_key
 from app.modules.search.embed import FakeEmbedder, get_embedder
+from app.modules.search.normalize import text_key
+from app.modules.texts.models import Translation
 from app.modules.users.service import create_api_key
 from tests.conftest import TEST_PASSWORD, login_as, make_user, publish_fixture
 
@@ -70,8 +73,9 @@ def test_check_found_shape(client, db, published):
         "results",
         "input_too_short",
         "parts",
+        "compared_text",
     }
-    assert body["parts"] == []
+    assert (body["parts"], body["compared_text"]) == ([], None)
     assert body["verdict"] == "found"
     assert body["input_script"] == "devanagari"
     assert body["input_too_short"] is False
@@ -92,7 +96,9 @@ def test_check_found_shape(client, db, published):
         "page_image_url",
         "is_part",
         "typed_ref",
+        "matched_language",
     }
+    assert result["matched_language"] is None
     assert (result["is_part"], result["typed_ref"]) == (False, None)
     assert result["ref"] == "BG 2.47"
     assert result["match_kind"] == "exact"
@@ -118,6 +124,24 @@ def test_check_found_shape(client, db, published):
 def test_translation_falls_back_to_english(client, db, published):
     body = post(client, {"text": BG_2_47, "ui_language": "hi"}).json()
     assert body["results"][0]["translation"]["language"] == "en"
+
+
+def test_the_language_of_the_matched_translation(client, db, published):
+    """m117: the page can show a translation in a different language."""
+    row = db.execute(
+        select(Translation).where(Translation.text.contains("sentence one"))
+    ).scalar_one()
+    hindi = "तेरा अधिकार केवल कर्म करने में है, उसके फल में कभी नहीं"
+    row.language, row.text, row.key_norm = "hi", hindi, text_key(hindi)
+    db.flush()
+    result = post(client, {"text": hindi, "ui_language": "en"}).json()["results"][0]
+    assert (result["match_kind"], result["matched_language"]) == ("translation", "hi")
+    assert result["translation"] is None
+
+
+def test_the_compared_text_is_in_the_response(client, db, published):
+    body = post(client, {"text": "abcकर्मण्येवाधिकारस्ते मा फलेषु कदाचन"}).json()
+    assert body["compared_text"] == "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन"
 
 
 def test_input_too_short_flag(client, db, published):
@@ -179,7 +203,7 @@ def test_a_mixed_paste_has_one_item_for_each_part(client, db, published):
     body = post(client, {"text": f"{BG_2_47}\nBe the change (BG 2.48)"}).json()
     assert (body["verdict"], body["results"], body["input_too_short"]) == ("close_match", [], False)
     assert [set(part) for part in body["parts"]] == [
-        {"text", "verdict", "input_script", "input_too_short", "results"}
+        {"text", "verdict", "input_script", "input_too_short", "results", "compared_text"}
     ] * 2
     first, second = body["parts"]
     assert (first["text"], first["verdict"], first["input_script"]) == (
@@ -331,6 +355,18 @@ def test_login_is_rate_limited(client, db):
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "rate_limited"
     assert "Retry-After" in response.headers
+
+
+def test_the_login_limit_uses_the_ipv6_network(client, db):
+    """One client can use each address of its /64 network."""
+
+    def status(address):
+        one = TestClient(client.app, client=(address, 1234))
+        body = {"email": f"{address}@example.org", "password": "wrong-password"}
+        return one.post("/api/v1/auth/login", json=body).status_code
+
+    assert [status(f"2001:db8:0:1::{number}") for number in range(1, 12)] == [401] * 10 + [429]
+    assert status("2001:db8:0:2::1") == 401
 
 
 def test_login_works_under_limit(client, db):

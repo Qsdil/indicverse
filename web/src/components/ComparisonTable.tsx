@@ -35,6 +35,10 @@ function Tokens({ tokens }: { tokens: Token[] }) {
   ));
 }
 
+/** True if a row has a word. A comparison with no word is empty. */
+export const hasWords = (rows: ComparisonRow[]) =>
+  rows.some((row) => row.user.length > 0 || row.stored.length > 0);
+
 const isDifferent = (token: Token) => !token.same;
 
 function hasDifference(rows: ComparisonRow[]): boolean {

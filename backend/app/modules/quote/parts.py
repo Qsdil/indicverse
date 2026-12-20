@@ -9,18 +9,26 @@ import unicodedata
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import cached_property, lru_cache
+from functools import cached_property
 from typing import Literal, Protocol
 
 from rapidfuzz import fuzz
 
+from app.modules.quote.speakers import (
+    SPEECH,
+    has_speaker,
+    is_speaker_line,
+    person_of,
+    same_speaker,
+    stored_letters,
+)
 from app.modules.search.letters import (
     QUOTE_PAIR,
     Letters,
     Span,
     find_part,
+    has_letter,
     is_letter,
-    parse_letters,
     part_span,
     user_readings,
     word_span,
@@ -38,46 +46,18 @@ MIN_LINE_LETTERS = 12
 LINE_RATIO = 60
 
 # The limit before a piece. Only a clear limit shows that the user starts a different text.
-SAME_LINE, NEW_LINE, CLEAR = 0, 1, 2
+# No text continues after a heading.
+SAME_LINE, NEW_LINE, CLEAR, HEADING = 0, 1, 2, 3
 
 _VERSE_END = r"(?:॥|[।|]{2,})"
 _VERSE_LIMIT = re.compile(rf"{_VERSE_END}(?:[\s\d.:,–-]*{_VERSE_END})?")
 _DANDA = re.compile(r"[।|]")
 _LATIN_COLON = re.compile(r"(?<=[^\W\d_\u0900-\u097f]):(?=\s)")
 _LINE_BREAK = re.compile(r"\r\n|[\n\r\x0b\x0c\x85\u2028\u2029]")
-
-_SPEECH = re.compile(
-    "(?:[उु]वाच|uv(?:\u0101|a\u0304?)ca|said|says|कहा)(?![\\w\u0900-\u0963])[\\s:,;।|–—-]*",
-    re.IGNORECASE,
+# A line that has only one of these words and a colon does not count for the verdict (m114).
+_HEADING = re.compile(
+    r"^[ \t*_~]*(?:translation|meaning|अर्थ|अनुवाद|भावार्थ)[ \t*_~]*[:：][ \t*_~]*$", re.IGNORECASE
 )
-_UVACA = re.compile("uvAca$")
-MAX_SPEAKER_LETTERS = 30
-# The persons who speak in the Gita. The edition decides who speaks each verse.
-_SANSKRIT_LINES = {
-    "krishna": ("श्रीभगवानुवाच", "भगवानुवाच", "श्रीकृष्ण उवाच", "कृष्ण उवाच"),
-    "arjuna": ("अर्जुन उवाच",),
-    "sanjaya": ("सञ्जय उवाच",),
-    "dhritarashtra": ("धृतराष्ट्र उवाच",),
-}
-_LATIN_NAMES = {
-    "krishna": "krishna|krsna|bhagavan|sribhagavan|(?:blessed|supreme) lord",
-    "arjuna": "arjuna|arjun",
-    "sanjaya": "sanjaya|sanjay",
-    "dhritarashtra": "dhritarashtra|dhrtarastra",
-}
-_HINDI_NAMES = {
-    "krishna": "(?:श्री ?)?कृष्ण|(?:श्री ?)?भगवान",
-    "arjuna": "अर्जुन",
-    "sanjaya": "संजय|सञ्जय",
-    "dhritarashtra": "धृतराष्ट्र",
-}
-_SPEAKERS = {
-    person: re.compile(
-        rf"(?:(?:the|lord|king|sri|shri|bhagavan) )*(?:{_LATIN_NAMES[person]}) (?:said|says|uvaca)"
-        rf"|(?:भगवान )?(?:{_HINDI_NAMES[person]}) ने कहा"
-    )
-    for person in _LATIN_NAMES
-}
 
 # A closing mark, a space, and an opening mark: there is more than one quotation.
 _MORE_QUOTES = re.compile(r"['’][^\w'‘’]*\s[^\w'‘’]*['‘]")
@@ -151,7 +131,7 @@ class StoredText:
 
     def is_like_speaker(self, user: UserText) -> bool:
         """Tell if the text is the speaker line of this verse with a wrong letter."""
-        return _has_speaker(self.padas) and fuzz.ratio(user.key, to_key(self.padas[0])) >= 75
+        return has_speaker(self.padas) and fuzz.ratio(user.key, to_key(self.padas[0])) >= 75
 
 
 class Matcher(Protocol):
@@ -179,58 +159,10 @@ def similarity(needle: str, stored: str) -> float:
     return fuzz.ratio(needle, stored)
 
 
-# Stored texts repeat for each part. Do not parse them again.
-_stored_letters = lru_cache(maxsize=1024)(parse_letters)
-
-
 def verse_span(user: UserText, padas: Sequence[str]) -> Span | None:
     """Find the user text in a verse. The speaker line is not a part of the verse itself."""
-    body = len(_stored_letters(padas[0]).base) if _has_speaker(padas) else 0
-    return part_span(user.readings, _stored_letters(" ".join(padas)), body)
-
-
-def _has_speaker(padas: Sequence[str]) -> bool:
-    return len(padas) > 1 and is_speaker_line(padas[0])
-
-
-# Speaker lines
-
-
-def _same_letters(first: str, second: str) -> bool:
-    stored = _stored_letters(second)
-    return any(
-        len(reading.base) == len(stored.base) and find_part(reading, stored) == 0
-        for reading in user_readings(first)
-    )
-
-
-@lru_cache(maxsize=1024)
-def _person(text: str) -> str | None:
-    key = text_key(text)
-    for person, pattern in _SPEAKERS.items():
-        if pattern.fullmatch(key):
-            return person
-    for person, forms in _SANSKRIT_LINES.items():
-        if any(_same_letters(text, form) for form in forms):
-            return person
-    return None
-
-
-def is_speaker_line(text: str) -> bool:
-    """Tell if a text has only a speaker and "said", for example "अर्जुन उवाच"."""
-    if len(text) > 100 or not _SPEECH.search(text):
-        return False
-    if _person(text) is not None:
-        return True
-    base = parse_letters(text).base
-    return len(base) <= MAX_SPEAKER_LETTERS and _UVACA.search(base) is not None
-
-
-def same_speaker(line: str, stored_line: str) -> bool:
-    person = _person(line)
-    if person is not None and person == _person(stored_line):
-        return True
-    return _same_letters(line, stored_line)
+    body = len(stored_letters(padas[0]).base) if has_speaker(padas) else 0
+    return part_span(user.readings, stored_letters(" ".join(padas)), body)
 
 
 # Limits
@@ -247,6 +179,24 @@ def open_quote(text: str) -> str:
     return QUOTE_PAIR.sub(r'\1"\2"\3', text)
 
 
+def find_headings(text: str) -> list[tuple[int, int]]:
+    """Find the lines that have only a known heading, for example "Translation:"."""
+    starts = [0, *(match.end() for match in _LINE_BREAK.finditer(text))]
+    ends = [*(match.start() for match in _LINE_BREAK.finditer(text)), len(text)]
+    return [
+        (start, end)
+        for start, end in zip(starts, ends, strict=True)
+        if _HEADING.match(text[start:end])
+    ]
+
+
+def hide(text: str, places: Sequence[tuple[int, int]]) -> str:
+    """Replace these places with spaces. Keep the length."""
+    for start, end in places:
+        text = text[:start] + " " * (end - start) + text[end:]
+    return text
+
+
 def _script(word: str) -> str | None:
     """Give the Unicode script of a word. Devanagari wins, as in detect_script."""
     names = [unicodedata.name(char, "?").split()[0] for char in word if is_letter(char)]
@@ -256,7 +206,12 @@ def _script(word: str) -> str | None:
     return names[0] if names else None
 
 
-def _cuts(text: str, references: Sequence[tuple[int, int]], more: Sequence[int]) -> dict[int, int]:
+def _cuts(
+    text: str,
+    references: Sequence[tuple[int, int]],
+    more: Sequence[int],
+    headings: Sequence[tuple[int, int]],
+) -> dict[int, int]:
     cuts = {0: SAME_LINE}
 
     def add(position: int, limit: int) -> None:
@@ -277,29 +232,35 @@ def _cuts(text: str, references: Sequence[tuple[int, int]], more: Sequence[int])
     for start, end in references:
         add(start, SAME_LINE)
         add(end, SAME_LINE)
+    for start, _ in headings:
+        add(start, HEADING)
     script = None
     for word in re.finditer(r"\S+", text):
         found = _script(word[0])
         if script and found and found != script:
             add(word.start(), SAME_LINE)
         script = found or script
-    for match in _SPEECH.finditer(text):
+    for match in SPEECH.finditer(text):
         ordered = sorted(cuts)
         start = ordered[bisect_right(ordered, match.start()) - 1]
         # In a line, other words can also end with "उवाच": "तमुवाच हृषीकेशः".
-        if len(text[start : match.end()]) <= 100 and _person(text[start : match.end()]):
+        if len(text[start : match.end()]) <= 100 and person_of(text[start : match.end()]):
             add(match.end(), SAME_LINE)
     return cuts
 
 
 def split(
-    text: str, references: Sequence[tuple[int, int]] = (), more: Sequence[int] = ()
+    text: str,
+    references: Sequence[tuple[int, int]] = (),
+    more: Sequence[int] = (),
+    headings: Sequence[tuple[int, int]] = (),
 ) -> list[Piece]:
     """Cut the text at each possible limit. The pieces together are the full text.
 
-    A slice with no letters, for example "॥ ४७ ॥", goes to the piece before it.
+    A slice with no letters, for example "॥ ४७ ॥", goes to the piece before it. A heading is
+    hidden, so it has no letters. It goes to the piece after it.
     """
-    cuts = _cuts(text, references, more)
+    cuts = _cuts(text, references, more, headings)
     starts = sorted(cuts)
     reference_starts = {start for start, _ in references}
     pieces: list[Piece] = []
@@ -307,8 +268,8 @@ def split(
     for start, end in zip(starts, [*starts[1:], len(text)], strict=True):
         limit = max(limit, cuts[start])
         one = text[start:end]
-        if not any(map(is_letter, one)):
-            if pieces:
+        if not has_letter(one):
+            if pieces and (limit < HEADING or end == len(text)):
                 last = pieces[-1]
                 pieces[-1] = Piece(last.start, end, last.limit, last.kind, last.script)
                 first = end
@@ -341,11 +302,13 @@ class _Division:
         text: str,
         references: Sequence[tuple[int, int, TypedRef]],
         matcher: Matcher,
+        headings: Sequence[tuple[int, int]],
     ) -> None:
         self.text = text
         self.references = references
         self.matcher = matcher
-        self.pieces = split(text, self._places())
+        self.headings = headings
+        self.pieces = split(text, self._places(), (), headings)
         self.stored: list[StoredText] = []
 
     def _places(self) -> list[tuple[int, int]]:
@@ -386,7 +349,7 @@ class _Division:
                     known.add(verse.passage_id)
                     self.stored.append(verse)
         if more:
-            self.pieces = split(self.text, self._places(), more)
+            self.pieces = split(self.text, self._places(), more, self.headings)
 
     def _spans(self, text: UserText, stored: Sequence[StoredText]) -> dict[StoredText, Span]:
         found = ((one, one.span(text)) for one in stored)
@@ -406,7 +369,8 @@ class _Division:
             text = self._slice(index, last)
             spans = self._spans(text, self.stored)
             while spans and last + 1 < len(self.pieces):
-                if self.pieces[last + 1].kind == "reference":
+                following = self.pieces[last + 1]
+                if following.kind == "reference" or following.limit == HEADING:
                     break
                 longer = self._slice(index, last + 1)
                 more = self._spans(longer, list(spans))
@@ -450,7 +414,7 @@ class _Division:
     def _is_known_speaker(self, group: _Group) -> bool:
         return (
             group.kind == "speaker"
-            and _person(self._slice(group.first, group.last).text) is not None
+            and person_of(self._slice(group.first, group.last).text) is not None
         )
 
     def _mended(self, window: list[_Group]) -> _Group | None:
@@ -458,6 +422,8 @@ class _Division:
         if any(group.kind == "reference" or self._is_known_speaker(group) for group in window):
             return None
         if len({self.pieces[g.first].script for g in (left, right)}) > 1:
+            return None
+        if any(self.pieces[group.first].limit == HEADING for group in window[1:]):
             return None
         if len(window) == 3 and window[1].spans:
             return None
@@ -467,7 +433,7 @@ class _Division:
             if a and b:
                 possible = a.end <= b.start
                 span = Span(a.start, b.end, a.at_start, b.at_end)
-            elif len(window) == 3 or self.pieces[right.first].limit == CLEAR:
+            elif len(window) == 3 or self.pieces[right.first].limit >= CLEAR:
                 possible = False
             elif a:
                 possible = (
@@ -496,7 +462,7 @@ class _Division:
             if run:
                 piece = self.pieces[group.first]
                 same = piece.script == self.pieces[run[-1].first].script
-                if not (is_free and same and piece.limit != CLEAR):
+                if not (is_free and same and piece.limit < CLEAR):
                     out += self._divide_run(run)
                     run = []
             if is_free:
@@ -529,7 +495,7 @@ class _Division:
         verse = self.matcher.best_verse(text.text)
         return (
             verse is not None
-            and _has_speaker(verse.padas)
+            and has_speaker(verse.padas)
             and same_speaker(self._slice(speaker.first, speaker.last).text, verse.padas[0])
             and self._best(speaker.first, group.last) == verse.passage_id
         )
@@ -604,7 +570,7 @@ class _Division:
             is_clear = before is not None and (
                 before + 1 != index
                 or groups[before].kind == "speaker"
-                or self.pieces[group.first].limit == CLEAR
+                or self.pieces[group.first].limit >= CLEAR
             )
             first, last = limits[index]
             parts.append(self._part(first, last, group, is_clear))
@@ -646,11 +612,11 @@ class _Division:
 def _verse_cuts(text: UserText, verse: StoredText) -> list[int]:
     """Give the positions where a full verse, or a full line of it, is in a longer text."""
     letters = text.readings[0]
-    padas = verse.padas[1:] if _has_speaker(verse.padas) else verse.padas
+    padas = verse.padas[1:] if has_speaker(verse.padas) else verse.padas
     words = list(re.finditer(r"\S+", text.text))
     cuts = []
     for line in dict.fromkeys([" ".join(padas), *padas]):
-        stored = _stored_letters(line)
+        stored = stored_letters(line)
         start = find_part(stored, letters) if len(stored.base) >= MIN_LINE_LETTERS else None
         if start is not None:
             last = letters.word_of[start + len(stored.base) - 1]
@@ -659,8 +625,14 @@ def _verse_cuts(text: UserText, verse: StoredText) -> list[int]:
 
 
 def divide(
-    text: str, references: Sequence[tuple[int, int, TypedRef]], matcher: Matcher
+    text: str,
+    references: Sequence[tuple[int, int, TypedRef]],
+    matcher: Matcher,
+    headings: Sequence[tuple[int, int]] = (),
 ) -> list[Part]:
-    """Give the parts of a paste. The list is empty if the paste is one text."""
-    parts = _Division(text, references, matcher).run()
+    """Give the parts of a paste. The list is empty if the paste is one text.
+
+    The text must have spaces in the places of the headings.
+    """
+    parts = _Division(text, references, matcher, headings).run()
     return parts if 1 < len(parts) <= MAX_PARTS else []

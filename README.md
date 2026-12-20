@@ -116,6 +116,15 @@ To measure the quality of the Quote Checker, run the sample quote set:
 docker compose exec api python -m app.cli run-quote-set seed/quote_set_sample.json
 ```
 
+To select the limit of the meaning search (`quote.semantic_min`), measure the paraphrases and the
+misattributed quotes:
+
+```bash
+docker compose exec api python -m app.cli measure-semantic seed/semantic_set_sample.json
+```
+
+The two commands need the embedding model. They stop with a message if it is not available.
+
 ## Upload limits
 
 - The maximum size of a file is 200 MB.
@@ -243,7 +252,8 @@ To restore on a new system:
 
 ## Embedding jobs that failed
 
-The worker tries each job three times. If the model is not there, the job fails.
+The worker tries each job ten times in about three hours. Each wait is longer than the last one.
+If the model is not there in this time, the job fails.
 The Quote Checker then does not find a text by its meaning. To see the failed jobs:
 
 ```bash

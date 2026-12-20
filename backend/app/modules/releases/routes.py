@@ -43,4 +43,4 @@ def create_route(
 ) -> dict[str, Any]:
     refs = [(item.type, item.item_id, item.version) for item in body.items]
     release = service.create_release(session, refs, actor, body.note)
-    return service.present(release)
+    return service.present(release, actor.display_name)

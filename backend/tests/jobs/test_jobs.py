@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.modules.jobs.models import Job
-from app.modules.jobs.service import enqueue, run_one
+from app.modules.jobs.service import MAX_ATTEMPTS, enqueue, run_one
 from app.worker import run_iteration, tick, verify_due
 from tests.conftest import TEST_DATABASE_URL
 
@@ -59,26 +59,80 @@ def test_run_one_skips_job_that_is_not_due(db):
     assert run_one(db, {"ok": _ok}) is None
 
 
+WAITS = [30, 60, 120, 240, 480, 960, 1920, 3600, 3600]
+
+
 def test_failed_job_retries_then_fails(db):
     job = enqueue(db, "bad", {})
-    for attempt in (1, 2):
+    for attempt, wait in enumerate(WAITS, start=1):
         result = run_one(db, {"bad": _fail})
         assert result.id == job.id
         assert job.status == "queued"
         assert job.attempts == attempt
         assert job.error == "RuntimeError: boom"
-        # The next run is later than now by 30 seconds for each attempt.
+        # A slow computer needs more time. So each wait is longer, with a maximum of one hour.
         delay = db.execute(
-            select(func.extract("epoch", Job.run_after - func.now())).where(Job.id == job.id)
+            select(func.extract("epoch", Job.run_after - func.clock_timestamp())).where(
+                Job.id == job.id
+            )
         ).scalar_one()
-        assert float(delay) == pytest.approx(30 * attempt, abs=1)
+        assert float(delay) == pytest.approx(wait, abs=2)
         assert run_one(db, {"bad": _fail}) is None
         _make_due(db, job)
     run_one(db, {"bad": _fail})
     assert job.status == "failed"
-    assert job.attempts == 3
+    assert job.attempts == 10
     _make_due(db, job)
     assert run_one(db, {"bad": _fail}) is None
+
+
+def test_a_job_that_waits_does_not_stop_the_other_jobs(db):
+    bad = enqueue(db, "bad", {})
+    run_one(db, {"bad": _fail, "ok": _ok})
+    other = enqueue(db, "ok", {})
+    assert run_one(db, {"bad": _fail, "ok": _ok}).id == other.id
+    assert (bad.status, other.status) == ("queued", "done")
+
+
+class _Stop(BaseException):
+    """The process stops in the handler, for example because the memory is full."""
+
+
+def test_a_stop_of_the_process_counts_as_an_attempt():
+    own = create_engine(TEST_DATABASE_URL)
+    kind = f"stop-test-{uuid.uuid4().hex}"
+    calls = []
+
+    def stop(session, payload):
+        calls.append(payload)
+        raise _Stop
+
+    def row(session):
+        return session.execute(select(Job).where(Job.type == kind)).scalar_one()
+
+    try:
+        with Session(own) as setup:
+            enqueue(setup, kind, {})
+            setup.commit()
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            with Session(own) as session, pytest.raises(_Stop):
+                run_one(session, {kind: stop})
+            with Session(own) as session:
+                assert (row(session).status, row(session).attempts) == ("queued", attempt)
+                # The job does not start again immediately.
+                assert run_one(session, {kind: stop}) is None
+                _make_due(session, row(session))
+                session.commit()
+        with Session(own) as session:
+            job = run_one(session, {kind: stop})
+            session.commit()
+            assert (job.status, job.attempts, len(calls)) == ("failed", MAX_ATTEMPTS, MAX_ATTEMPTS)
+            assert job.error == "The worker stopped during the job."
+    finally:
+        with Session(own) as cleanup:
+            cleanup.execute(delete(Job).where(Job.type == kind))
+            cleanup.commit()
+        own.dispose()
 
 
 def test_the_retry_wait_starts_when_the_job_fails(db):

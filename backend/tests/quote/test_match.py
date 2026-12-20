@@ -189,7 +189,7 @@ def test_get_params_reads_table_and_falls_back(db):
     assert get_params(db) == QuoteParams(
         found_ratio=100,
         close_ratio=75,
-        semantic_min=0.80,
+        semantic_min=0.72,
         min_found_key_len=12,
         translation_found_ratio=100,
         translation_min_len=30,
@@ -206,6 +206,8 @@ def test_get_params_reads_table_and_falls_back(db):
     assert tuple(stored) == (8, "initial value")
     db.execute(text("DELETE FROM adapt_params WHERE name = 'quote.min_close_key_len'"))
     assert get_params(db).min_close_key_len == 8
+    db.execute(text("DELETE FROM adapt_params WHERE name = 'quote.semantic_min'"))
+    assert get_params(db).semantic_min == 0.72
 
 
 def test_one_pada_with_two_wrong_letters_is_close(db, embedder):
@@ -370,3 +372,42 @@ def test_a_part_quote_that_ends_with_a_nasal_is_found(db, embedder):
                 assert (result.verdict, passage["ref"] in refs) == ("found", True), part
                 count += 1
     assert count >= 3
+
+
+def test_a_semantic_result_does_not_replace_a_character_result(db, published):
+    """m72: only the character result has a comparison."""
+
+    class Near(FakeEmbedder):
+        def embed(self, texts):
+            return [self._vector(BG_2_47) for _ in texts]
+
+    result = _check(db, Near(), BG_2_47.replace("फलेषु", "पलेषु"))
+    assert result.verdict == "close_match"
+    best = next(r for r in result.results if r.passage.ref == "BG 2.47")
+    assert best.match_kind == "chars"
+    assert [t.text for row in best.comparison for t in row.user if not t.same] == ["पलेषु"]
+
+
+def test_a_vector_that_is_not_a_number_gives_no_result(db, published):
+    class Zero:
+        def embed(self, texts):
+            return [[0.0] * 1024 for _ in texts]
+
+    result = _check(db, Zero(), "zzzz qqqq wwww")
+    assert (result.verdict, result.results) == ("not_found", [])
+
+
+def test_the_compared_text_of_a_mixed_input(db, published, embedder):
+    """m71: the search key of a mixed text has only its Devanagari words."""
+    mixed = _check(db, embedder, f"abc{PADAS_2_47[0]} {PADAS_2_47[1]}")
+    assert mixed.verdict == "close_match"
+    assert mixed.results[0].passage.ref == "BG 2.47"
+    assert mixed.compared_text == "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन"
+    for value in (
+        BG_2_47,
+        BG_2_47.replace("फलेषु", "पलेषु"),
+        f"{PADAS_2_47[0]} {PADAS_2_47[1]} (BG 2.47)",
+        "BG 2.47",
+        "abc कखग zzzz",  # nothing is located
+    ):
+        assert _check(db, embedder, value).compared_text is None, value

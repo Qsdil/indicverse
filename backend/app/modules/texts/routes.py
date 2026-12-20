@@ -11,7 +11,7 @@ from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import User
 from app.modules.texts import importer, service
 from app.modules.texts.importer import Padas
-from app.modules.texts.models import Passage
+from app.modules.texts.models import Passage, TextStatus
 
 router = APIRouter(prefix="/api/v1", tags=["texts"])
 writer = Depends(require_roles("developer", "superadmin"))
@@ -66,7 +66,7 @@ def import_route(
 @router.get("/passages", response_model=list[PassageOut])
 def list_passages(
     edition: str | None = None,
-    status: str | None = None,
+    status: TextStatus | None = None,
     actor: User = staff,
     session: Session = DB_SESSION,
 ) -> list[Passage]:

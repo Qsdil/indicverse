@@ -32,6 +32,7 @@ const result: QuoteResult = {
   page_image_url: null,
   is_part: false,
   typed_ref: null,
+  matched_language: null,
 };
 
 const found: QuoteCheckResponse = {
@@ -41,6 +42,7 @@ const found: QuoteCheckResponse = {
   results: [result],
   input_too_short: false,
   parts: [],
+  compared_text: null,
 };
 
 const notFound: QuoteCheckResponse = { ...found, verdict: "not_found", results: [] };
@@ -56,6 +58,7 @@ const partOf = (text: string, part: Partial<QuotePart> = {}): QuotePart => ({
   input_script: "devanagari",
   input_too_short: false,
   results: [result],
+  compared_text: null,
   ...part,
 });
 const inParts = (verdict: QuoteCheckResponse["verdict"], parts: QuotePart[]) => ({
@@ -354,11 +357,23 @@ describe("QuoteChecker", () => {
     const parts = [
       partOf("a"),
       partOf("b", { input_script: "iast", results: [{ ...result, match_kind: "chars" }] }),
-      partOf("c", { results: [{ ...result, match_kind: "translation", translation: hindi }] }),
-      // The language of these texts is not known. The first one is English with a Hindi translation.
+      partOf("c", {
+        results: [{ ...result, match_kind: "translation", translation: hindi, matched_language: "hi" }],
+      }),
+      // The API tells the language of the matched translation. The UI translation can differ.
       partOf("g", {
         input_script: "latin",
-        results: [{ ...result, match_kind: "translation", translation: hindi }],
+        results: [
+          {
+            ...result,
+            match_kind: "translation",
+            translation: hindi,
+            matched_language: "en",
+          },
+        ],
+      }),
+      partOf("h", {
+        results: [{ ...result, match_kind: "translation", translation: hindi, matched_language: null }],
       }),
       partOf("d", { results: [{ ...result, match_kind: "semantic" }] }),
       partOf("e", { results: [{ ...result, match_kind: "reference" }] }),
@@ -369,7 +384,7 @@ describe("QuoteChecker", () => {
     await submit();
     await screen.findAllByRole("region");
     const langs = parts.map((part) => screen.getByText(part.text).getAttribute("lang"));
-    expect(langs).toEqual(["sa", "sa-Latn", "hi", null, null, null, null]);
+    expect(langs).toEqual(["sa", "sa-Latn", "hi", "en", null, null, null, null]);
   });
 
   it("keeps the headings in a correct sequence", async () => {
@@ -486,5 +501,58 @@ describe("QuoteChecker", () => {
     expect(pageStatus()).toHaveTextContent(
       "परिणाम तैयार है: मिलता-जुलता पाठ। भाग: 2।",
     );
+  });
+});
+
+describe("QuoteChecker compared text and empty comparison", () => {
+  it("tells which part of a mixed text was compared", async () => {
+    stubFetch(async () => json({ ...found, compared_text: "कर्मण्येवाधिकारस्ते" }));
+    render(<QuoteChecker />);
+    await submit("Verse: कर्मण्येवाधिकारस्ते");
+    const note = await screen.findByText(/The check used only this part of your text/);
+    expect(note).toHaveTextContent("कर्मण्येवाधिकारस्ते");
+    expect(within(note).getByText("कर्मण्येवाधिकारस्ते")).toHaveAttribute("lang", "sa");
+  });
+
+  it("shows no sentence when the whole text was compared", async () => {
+    stubFetch(async () => json(found));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findByRole("heading", { name: "Found in Gita Press" });
+    expect(screen.queryByText(/The check used only this part/)).not.toBeInTheDocument();
+  });
+
+  it("marks the compared part as Sanskrit, also when the first result is a translation", async () => {
+    const hindi = { text: "कर्म", translator: "A", language: "hi" };
+    const first = { ...result, match_kind: "translation" as const, translation: hindi, matched_language: "hi" };
+    stubFetch(async () =>
+      json({ ...found, results: [first, result], compared_text: "कर्मण्येवाधिकारस्ते" }),
+    );
+    render(<QuoteChecker />);
+    await submit("Verse: कर्मण्येवाधिकारस्ते");
+    const note = await screen.findByText(/The check used only this part of your text/);
+    expect(within(note).getByText("कर्मण्येवाधिकारस्ते")).toHaveAttribute("lang", "sa");
+  });
+
+  it("tells the compared part of one part of a paste", async () => {
+    stubFetch(async () => json(inParts("found", [partOf("a b", { compared_text: "a" })])));
+    render(<QuoteChecker />);
+    await submit();
+    expect(await screen.findByText(/The check used only this part/)).toHaveTextContent("a");
+  });
+
+  const empty: QuoteResult = { ...result, match_kind: "semantic", comparison: [] };
+  const hollow = [{ pada_index: 0, stored: [], user: [] }];
+
+  it.each([
+    ["no rows", []],
+    ["rows without text", hollow],
+  ])("shows the stored verse and no comparison for a semantic result with %s", async (_, comparison) => {
+    stubFetch(async () => json({ ...found, verdict: "close_match", results: [{ ...empty, comparison }] }));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findByText("Bhagavad Gītā 2.47");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByText("मा फलेषु कदाचन")).toBeInTheDocument();
   });
 });

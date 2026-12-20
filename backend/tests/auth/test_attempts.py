@@ -1,10 +1,13 @@
 """The failures make a delay that grows. The delay has an upper limit."""
 
+import re
+
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
+from app.modules.audit.models import AuditEntry
 from app.modules.auth import attempts
 from app.modules.auth.models import UserSession
 from app.modules.auth.totp import encrypt_secret
@@ -230,3 +233,61 @@ def test_an_unreadable_secret_gives_a_clear_error(client, db):
     assert answer.status_code == 500
     assert answer.json()["error"]["code"] == "totp_unreadable"
     assert db.execute(select(UserSession.totp_failures)).scalar_one() == 0
+
+
+def _delay_rows(db, action):
+    query = select(AuditEntry).where(AuditEntry.action == action).order_by(AuditEntry.id)
+    return [(row.target_id, row.reason) for row in db.execute(query).scalars()]
+
+
+def _assert_delay_row(row, user, start, delay):
+    """Examine one audit row. It gives the time that stays, so a slow check makes it smaller."""
+    target_id, reason = row
+    assert target_id == str(user.id)
+    seconds = re.fullmatch(rf"{start} must wait (\d+) seconds\.", reason)
+    assert seconds, reason
+    assert 1 <= int(seconds[1]) <= delay
+
+
+def _stored_delay(engine):
+    """Give the full delay. One transaction writes the two times, so the result is exact."""
+    with engine.connect() as connection:
+        return connection.execute(
+            text("SELECT extract(epoch FROM blocked_until - last_at)::integer FROM login_attempts")
+        ).scalar_one()
+
+
+def test_the_start_of_a_login_delay_is_in_the_audit_log(client, db, engine):
+    user = make_user(db, "reader")
+    for _ in range(4):
+        _login(client, user.email, "wrong")
+    assert _delay_rows(db, "auth.login_delayed") == []
+    # The requests in the delay add no more rows.
+    for _ in range(3):
+        _login(client, user.email, "wrong")
+    [first] = _delay_rows(db, "auth.login_delayed")
+    _assert_delay_row(first, user, "The next login", 30)
+    assert _stored_delay(engine) == 30
+    _end_delay(engine)
+    _login(client, user.email, "wrong")
+    again, second = _delay_rows(db, "auth.login_delayed")
+    assert again == first
+    _assert_delay_row(second, user, "The next login", 60)
+    assert _stored_delay(engine) == 60
+
+
+def test_a_correct_password_at_the_limit_gives_no_delay_row(client, db):
+    user = make_user(db, "reader")
+    for _ in range(4):
+        _login(client, user.email, "wrong")
+    assert _login(client, user.email).status_code == 200
+    assert _delay_rows(db, "auth.login_delayed") == []
+
+
+def test_the_start_of_a_code_delay_is_in_the_audit_log(client, db, engine):
+    user, _ = _totp_user(db)
+    for _ in range(6):
+        _verify(client, user, "000000")
+    [row] = _delay_rows(db, "auth.totp_delayed")
+    _assert_delay_row(row, user, "The next code", 30)
+    assert _stored_delay(engine) == 30

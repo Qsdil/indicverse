@@ -1,10 +1,17 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
 from indic_transliteration import sanscript
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,33 +20,77 @@ from app.modules.audit.service import record
 from app.modules.auth.models import Area, User
 from app.modules.register.models import Edition
 from app.modules.review.service import open_item
+from app.modules.search.letters import has_letter
 from app.modules.search.normalize import text_key, to_key
 from app.modules.texts.models import Passage, Translation
 
-Pada = Annotated[str, Field(min_length=1, max_length=500)]
+
+def _has_text(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("The text has a NUL character.")
+    if not value.strip():
+        raise ValueError("The text is empty.")
+    return value
+
+
+def _has_letter(value: str) -> str:
+    if not has_letter(value):
+        raise ValueError("The line has no letter.")
+    return value
+
+
+Text = Annotated[str, Field(min_length=1), AfterValidator(_has_text)]
+Ref = Annotated[Text, Field(max_length=100)]
+Pada = Annotated[Text, Field(max_length=500), AfterValidator(_has_letter)]
 Padas = Annotated[list[Pada], Field(min_length=1, max_length=8)]
 
 
-class ImportPassage(BaseModel):
-    ref: str = Field(min_length=1)
+class ImportModel(BaseModel):
+    """Refuse an unknown key, for example a key with a typing error.
+
+    A key that starts with "_" is a note. The import ignores it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def remove_notes(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {key: value for key, value in data.items() if not str(key).startswith("_")}
+        return data
+
+
+class ImportPassage(ImportModel):
+    ref: Ref
     chapter: int | None = None
     verse: int | None = None
     padas: Padas
 
 
-class ImportTranslation(BaseModel):
-    ref: str = Field(min_length=1)
-    language: str = Field(min_length=1, max_length=10)
-    translator: str = Field(min_length=1)
-    text: str = Field(min_length=1)
+class ImportTranslation(ImportModel):
+    ref: Ref
+    language: Annotated[Text, Field(max_length=10)]
+    translator: Text
+    text: Text
 
 
-class ImportBody(BaseModel):
-    # Unknown top-level keys, for example "_note", are ignored.
+class ImportBody(ImportModel):
+    # These keys tell the origin of a file. The import does not store them.
+    label: str = ""
+    source_url: str | list[str] = ""
+    retrieved_at: str = ""
+    licence_note: str = ""
     edition_code: str
     area: Area
     passages: list[ImportPassage] = []
     translations: list[ImportTranslation] = []
+
+    @model_validator(mode="after")
+    def has_texts(self) -> Self:
+        if not self.passages and not self.translations:
+            raise ValueError("The import has no passages and no translations.")
+        return self
 
 
 @dataclass
@@ -60,7 +111,10 @@ def import_texts(
     try:
         body = ImportBody.model_validate(data)
     except ValidationError as error:
-        raise AppError(422, "invalid_import", "The import data is not valid.") from error
+        detail = error.errors(include_url=False, include_context=False, include_input=False)
+        raise AppError(
+            422, "invalid_import", "The import data is not valid.", {"detail": detail}
+        ) from error
     edition = session.execute(
         select(Edition).where(Edition.code == body.edition_code)
     ).scalar_one_or_none()

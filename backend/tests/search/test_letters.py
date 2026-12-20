@@ -48,6 +48,9 @@ SAMPLE = Path(__file__).resolve().parents[2] / "seed" / "gita_sample.json"
         ("Karmaṇy Evādhikāras", "कर्मण्येवाधिकारस्"),
         ("Karmaphala", "कर्मफल"),  # a capital at the start of a sentence
         ("सङ्‌गो", "सङ्गो"),  # a joiner
+        ("RĀMAṂ TAṆḌULAḤ", "रामं तण्डुलः"),  # the case of IAST has no meaning
+        ("agnimīḻe", "अग्निमीळे"),  # the Vedic l
+        ("mILhuSe", "मीळ्हुषे"),
     ],
 )
 def test_the_same_words_are_a_part(user, stored):
@@ -66,6 +69,7 @@ def test_the_same_words_are_a_part(user, stored):
         ("तान् तु", "तां तु"),  # final n and final m before a dental
         ("तान् गच्छ", "तां गच्छ"),
         ("तान्गच्छ", "तां गच्छ"),
+        ("इळा", "इला"),
         ("इळा", "इआ"),  # a letter that the search key removes
         ("Kalu nAma", "खलु नाम"),  # K is not a letter of Harvard-Kyoto
         ("kawu", "कटु"),  # w is not a letter of Harvard-Kyoto

@@ -2,7 +2,7 @@ import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, or_, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.auth.models import User, UserSession
@@ -13,6 +13,17 @@ SESSION_LIFETIME = timedelta(hours=12)
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def lock_user(session: Session, user: User) -> bool:
+    """Let one login of a user wait for the other one. Then it can end the session of it.
+
+    Return False if a parallel request deactivated the user.
+    """
+    # With key_share, a different transaction can still add a row that refers to the user.
+    return session.execute(
+        select(User.is_active).where(User.id == user.id).with_for_update(key_share=True)
+    ).scalar_one()
 
 
 def create_session(
@@ -41,16 +52,36 @@ def create_session(
     return token, row
 
 
-def add_totp_failure(session: Session, row: UserSession) -> int:
-    """Add one wrong code in the database. Return the new count. No parallel count is lost."""
+def add_totp_failure(session: Session, row: UserSession) -> int | None:
+    """Add one wrong code in the database. Return the new count. No parallel count is lost.
+
+    Return None if a parallel login ended this session.
+    """
     count = session.execute(
         update(UserSession)
         .where(UserSession.id == row.id)
         .values(totp_failures=UserSession.totp_failures + 1)
         .returning(UserSession.totp_failures)
-    ).scalar_one()
-    row.totp_failures = count
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+    if count is not None:
+        session.refresh(row)
     return count
+
+
+def pass_totp(session: Session, row: UserSession) -> bool:
+    """Mark the session as complete. Return False if a parallel login ended this session."""
+    passed = session.execute(
+        update(UserSession)
+        .where(UserSession.id == row.id)
+        .values(totp_passed=True, totp_failures=0)
+        .returning(UserSession.id)
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+    if passed is None:
+        return False
+    session.refresh(row)
+    return True
 
 
 def end_other_sessions(session: Session, row: UserSession) -> None:

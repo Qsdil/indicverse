@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-STATUSES = ("draft", "approved", "rejected", "released", "replaced")
+TextStatus = Literal["draft", "approved", "rejected", "released", "replaced"]
 
 
 def _now() -> datetime:

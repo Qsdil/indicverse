@@ -26,6 +26,11 @@ class Embedder(Protocol):
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
 
+def _is_vector(values: list[Any]) -> bool:
+    """Tell if the values are finite numbers, and not all zero. Zeros have no direction."""
+    return all(type(v) in (int, float) and math.isfinite(v) for v in values) and any(values)
+
+
 class OllamaEmbedder:
     def __init__(
         self, url: str, model: str, client: httpx.Client | None = None, timeout: float = 60
@@ -45,7 +50,7 @@ class OllamaEmbedder:
             else:
                 with httpx.Client(timeout=self.timeout) as client:
                     response = client.post(f"{self.url}/api/embed", json=body)
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, httpx.InvalidURL) as error:
             raise EmbedError(f"The embedding service cannot be reached: {error}") from error
         if response.status_code != 200:
             raise EmbedError(f"The embedding service gave status {response.status_code}.")
@@ -57,6 +62,8 @@ class OllamaEmbedder:
             raise EmbedError("The embedding answer has a wrong number of vectors.")
         if any(not isinstance(v, list) or len(v) != DIMENSIONS for v in vectors):
             raise EmbedError(f"Each vector must have {DIMENSIONS} values.")
+        if not all(map(_is_vector, vectors)):
+            raise EmbedError("A vector has a value that is not a number, or only zeros.")
         return vectors
 
 

@@ -8,11 +8,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select, text
+from sqlalchemy.orm import Session
 
+from app.errors import AppError
 from app.modules.audit.models import AuditEntry
 from app.modules.register.models import Edition, Source
 from app.modules.releases.service import content_sha256, create_release
 from app.modules.review.models import ReviewItem
+from app.modules.texts import service
 from app.modules.texts.models import Passage, Translation
 from tests.conftest import login_as, make_user
 
@@ -215,9 +218,54 @@ def _break_chapter(d):
     d["passages"][0]["chapter"] = "two"
 
 
+def _break_top_key(d):
+    d["translation"] = d.pop("translations")
+
+
+def _break_passage_key(d):
+    d["passages"][0]["vers"] = 47
+
+
+def _break_translation_key(d):
+    d["translations"][0]["Translator"] = "A"
+
+
+def _break_blank_pada(d):
+    d["passages"][0]["padas"] = ["अ", " \t"]
+
+
+def _break_pada_without_a_letter(d):
+    d["passages"][0]["padas"] = ["॥ ४७ ॥"]
+
+
+def _break_blank_ref(d):
+    d["passages"][0]["ref"] = " "
+
+
+def _break_long_ref(d):
+    d["passages"][0]["ref"] = "B" * 101
+
+
+def _break_blank_translation(d):
+    d["translations"][0]["text"] = "\n"
+
+
+def _break_nul(d):
+    d["translations"][0]["text"] = "a\x00b"
+
+
+def _break_no_texts(d):
+    d["passages"] = d["translations"] = []
+
+
 @pytest.mark.parametrize(
     "breaker",
-    [_break_missing_ref, _break_padas_text, _break_nine_padas, _break_long_pada, _break_chapter],
+    [
+        *[_break_missing_ref, _break_padas_text, _break_nine_padas, _break_long_pada],
+        *[_break_chapter, _break_top_key, _break_passage_key, _break_translation_key],
+        *[_break_blank_pada, _break_pada_without_a_letter, _break_blank_ref, _break_long_ref],
+        *[_break_blank_translation, _break_nul, _break_no_texts],
+    ],
 )
 def test_malformed_import_gives_422(client, db, edition, dev, data, breaker):
     breaker(data)
@@ -331,3 +379,55 @@ def test_migration_0014_adds_and_removes_the_change_reason(db):
         assert db.execute(query).all() == []
         migration.upgrade()
         assert [tuple(row) for row in db.execute(query)] == [("text", "YES")]
+
+
+def test_an_invalid_import_names_the_field(client, edition, dev, data):
+    data["passages"][1]["padas"] = [" "]
+    data["translations"][0]["Translator"] = "A"
+    body = _import(client, dev, data).json()
+    assert body["error"]["code"] == "invalid_import"
+    assert [tuple(item["loc"]) for item in body["detail"]] == [
+        ("passages", 1, "padas", 0),
+        ("translations", 0, "Translator"),
+    ]
+    assert all(item["msg"] for item in body["detail"])
+
+
+def test_a_key_with_an_underscore_is_a_note(client, edition, dev, data):
+    data["passages"][0]["_page"] = 12
+    data["translations"][0]["_note"] = "checked"
+    assert _import(client, dev, data).status_code == 200
+
+
+def test_an_invalid_edit_has_an_error_code_and_the_field(client, db, edition, dev, data):
+    _import(client, dev, data)
+    url = f"/api/v1/passages/{_one(db).item_id}"
+    for padas in ([" "], ["।"], ["अ\x00"]):
+        response = client.put(url, json={"padas": padas}, headers=_reviewer(db, client))
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "invalid_request"
+        assert response.json()["detail"][0]["loc"] == ["body", "padas", 0]
+
+
+def test_a_parallel_edit_gives_draft_exists(client, db, edition, dev, data, monkeypatch):
+    """The second request read the old version before the first request made the new one."""
+    _import(client, dev, data)
+    first = _one(db)
+    editor = make_user(db, "reviewer", area="gita_yoga", totp=True)
+    service.edit_passage(db, first.item_id, ["अ"], editor, "reviewer")
+    execute = Session.execute
+
+    def old_read(self, statement, *args, **kwargs):
+        if "ORDER BY passages.version DESC" in str(statement):
+            statement = statement.where(Passage.version == 1)
+        return execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "execute", old_read)
+    with pytest.raises(AppError) as error:
+        service.edit_passage(db, first.item_id, ["आ"], editor, "reviewer")
+    assert (error.value.status, error.value.code) == (409, "draft_exists")
+
+
+def test_an_unknown_status_gives_422(client, db, edition, dev):
+    assert client.get("/api/v1/passages?status=open", headers=dev).status_code == 422
+    assert client.get("/api/v1/passages?status=replaced", headers=dev).status_code == 200

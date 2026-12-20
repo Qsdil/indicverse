@@ -5,11 +5,13 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.db import get_session
-from app.errors import register_error_handlers
+from app.errors import AppError, register_error_handlers
 from app.modules.audit.models import AuditEntry
 from app.modules.auth.models import User, UserRole, UserSession
+from app.modules.auth.service import create_user
 from app.modules.users.models import ApiKey
 from app.modules.users.service import api_key_client
 from tests.conftest import login_as, make_user
@@ -259,3 +261,77 @@ def test_the_audit_functions_get_no_secret(db, client, monkeypatch):
     stored += db.execute(select(User.password_hash)).scalars()
     for value in (NEW_USER["password"], secret, *stored):
         assert value not in recorded
+
+
+def _entries(db, action):
+    query = select(AuditEntry).where(AuditEntry.action == action).order_by(AuditEntry.id)
+    return db.execute(query).scalars().all()
+
+
+def test_deactivate_again_changes_nothing(db, client):
+    _, headers = _admin(db, client)
+    target = make_user(db, "reader")
+    for _ in range(2):
+        response = client.post(f"/api/v1/users/{target.id}/deactivate", json={}, headers=headers)
+        assert (response.status_code, response.json()["is_active"]) == (200, False)
+    assert len(_entries(db, "user.deactivate")) == 1
+
+
+def test_activate_a_user_again(db, client):
+    admin, headers = _admin(db, client)
+    target = make_user(db, "reader")
+    url = f"/api/v1/users/{target.id}"
+    client.post(f"{url}/deactivate", json={}, headers=headers)
+    for _ in range(2):
+        response = client.post(f"{url}/activate", json={"reason": "came back"}, headers=headers)
+        assert (response.status_code, response.json()["is_active"]) == (200, True)
+    (entry,) = _entries(db, "user.activate")
+    assert (entry.actor_id, entry.actor_role) == (admin.id, "superadmin")
+    assert (entry.target_id, entry.reason) == (str(target.id), "came back")
+    assert entry.before_hash != entry.after_hash
+    login_as(TestClient(client.app), target)
+
+
+def test_only_a_superadmin_can_activate(db, client):
+    _, headers = _admin(db, client)
+    missing = client.post(
+        "/api/v1/users/00000000-0000-0000-0000-000000000000/activate", headers=headers
+    )
+    assert missing.status_code == 404
+    target = make_user(db, "reader")
+    client.cookies.clear()
+    headers = login_as(client, make_user(db, "developer", totp=True))
+    response = client.post(f"/api/v1/users/{target.id}/activate", headers=headers)
+    assert response.status_code == 403
+
+
+def test_the_database_finds_a_duplicate_email(db):
+    """Two parallel requests can pass the first check. The second insert then fails."""
+    values = {"display_name": "A", "password": "a-long-password-123", "role": "reader"}
+    create_user(db, email="same@example.org", **values)
+    with pytest.raises(AppError) as error:
+        create_user(db, email="SAME@example.org", **values)
+    assert (error.value.status, error.value.code) == (409, "email_exists")
+    create_user(db, email="other@example.org", **values)
+
+
+def test_a_different_integrity_error_is_not_a_duplicate_email(db):
+    """A reader role two times breaks a different constraint."""
+    with pytest.raises(IntegrityError):
+        create_user(
+            db,
+            email="roles@example.org",
+            display_name="A",
+            password="a-long-password-123",
+            role="reader",
+            more_roles=[("reader", None)],
+        )
+
+
+def test_an_api_key_prefix_that_exists_gives_a_new_prefix(db, client, monkeypatch):
+    _, headers = _admin(db, client)
+    prefixes = iter("a" * 16 + "b" * 8)
+    monkeypatch.setattr("app.modules.users.service.secrets.choice", lambda _: next(prefixes))
+    first, second = _make_key(client, headers, "one"), _make_key(client, headers, "two")
+    assert first["key"].startswith("jg_aaaaaaaa_")
+    assert second["key"].startswith("jg_bbbbbbbb_")

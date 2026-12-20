@@ -97,3 +97,16 @@ describe("AuditPage", () => {
     expect(api.count(ALL)).toBe(0);
   });
 });
+
+describe("AuditPage names", () => {
+  it("shows the name of the user with the role and the id", async () => {
+    open({ [ALL]: { body: [entry(9, { actor_name: "Asha Rao" }), entry(8, { actor_name: null })] } });
+    const table = await screen.findByRole("table", { name: "Audit entries" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(first).toHaveTextContent("Asha Rao");
+    expect(first).toHaveTextContent("SuperAdmin");
+    expect(first).toHaveTextContent("u1");
+    expect(second).not.toHaveTextContent("Asha Rao");
+    expect(second).toHaveTextContent("SuperAdmin");
+  });
+});

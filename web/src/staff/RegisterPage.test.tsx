@@ -328,3 +328,66 @@ describe("RegisterPage upload", () => {
     expect(uploads[1].headers.get("X-CSRF-Token")).toBe("csrf-2");
   });
 });
+
+describe("RegisterPage files of an edition", () => {
+  const file = (id: string, changes: object = {}) => ({
+    id,
+    edition_id: "e1",
+    file_name: "gita.pdf",
+    sha256: "ab".repeat(32),
+    mime: "application/pdf",
+    size: 2_500_000,
+    created_at: "2026-12-05T10:00:00Z",
+    ...changes,
+  });
+  const FILES = "/api/v1/editions/e1/files";
+  const choose = () =>
+    userEvent.selectOptions(screen.getByLabelText("Edition to show"), "BG-GP: Gita Press edition");
+
+  it("shows the files of the edition that the user selects", async () => {
+    const { api } = open({ [FILES]: { body: [file("f1"), file("f2", { file_name: "gita.txt", mime: "text/plain", size: 800 })] } });
+    await table("Editions");
+    expect(api.count(FILES)).toBe(0);
+    await choose();
+    const files = await table("Files of the edition");
+    const [, first, second] = within(files).getAllByRole("row");
+    expect(first).toHaveTextContent("gita.pdf");
+    expect(first).toHaveTextContent("application/pdf");
+    expect(first).toHaveTextContent("2.4 MB");
+    expect(first).toHaveTextContent("ab".repeat(32));
+    expect(first).toHaveTextContent("Dec 5, 2026");
+    expect(second).toHaveTextContent("800 byte");
+  });
+
+  it("says when the edition has no files", async () => {
+    open({ [FILES]: { body: [] } });
+    await table("Editions");
+    await choose();
+    expect(await screen.findByText("This edition has no files yet.")).toBeInTheDocument();
+  });
+
+  it("shows the files to a reviewer", async () => {
+    open({ me: { body: ME }, [FILES]: { body: [file("f1")] } });
+    await table("Editions");
+    await choose();
+    expect(await table("Files of the edition")).toBeInTheDocument();
+  });
+
+  it("reads the files again after an upload to the same edition", async () => {
+    const uploads = stubUpload();
+    const { api } = open({ [FILES]: [{ body: [] }, { body: [file("f1")] }] });
+    await table("Editions");
+    await choose();
+    await screen.findByText("This edition has no files yet.");
+    await userEvent.click(screen.getByText("Upload a file"));
+    const form = screen.getByRole("form", { name: "Upload a file" });
+    await userEvent.selectOptions(within(form).getByLabelText("Edition"), "BG-GP: Gita Press edition");
+    fireEvent.change(within(form).getByLabelText(/^File/), {
+      target: { files: [new File(["%PDF-1"], "gita.pdf", { type: "application/pdf" })] },
+    });
+    await click("Upload");
+    await uploads[0].answer(201, file("f1"));
+    expect(await table("Files of the edition")).toHaveTextContent("gita.pdf");
+    expect(api.count(FILES)).toBe(2);
+  });
+});

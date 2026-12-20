@@ -14,8 +14,19 @@ ZERO_HASH = "0" * 64
 AUDIT_LOCK_KEY = 7_406_201_001
 
 
+def _json_value(value: object) -> str:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    # A time without a time zone does not have one clear meaning.
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(UTC).isoformat()
+    raise TypeError(f"This type has no canonical JSON: {type(value).__name__}")
+
+
 def canonical_json(obj: Any) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=_json_value
+    )
 
 
 def _sha256(value: str) -> str:

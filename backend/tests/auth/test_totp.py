@@ -1,12 +1,13 @@
 from urllib.parse import parse_qs, urlparse
 
 import pyotp
+import pytest
 from sqlalchemy import select
 
 from app.modules.audit.models import AuditEntry
 from app.modules.auth.models import User, UserSession
-from app.modules.auth.totp import decrypt_secret, encrypt_secret
-from tests.conftest import TEST_PASSWORD, make_user
+from app.modules.auth.totp import decrypt_secret, encrypt_secret, matching_step
+from tests.conftest import TEST_PASSWORD, login_as, make_user
 
 BASE = "/api/v1/auth"
 
@@ -192,3 +193,17 @@ def test_failure_count_survives_overlapping_transactions(engine):
         with Session(engine) as cleanup:
             cleanup.delete(cleanup.get(User, user_id))
             cleanup.commit()
+
+
+@pytest.mark.parametrize("code", ["१२३४५६", "１２３４５６", "12345٦", "123456\n"])
+def test_a_code_has_only_the_digits_0_to_9(client, db, code):
+    user = make_user(db, "reviewer", "mathematics", totp=True)
+    user.totp_secret_enc = encrypt_secret(pyotp.random_base32())
+    headers = login_as(client, user)
+    answer = client.post("/api/v1/auth/totp/verify", json={"code": code}, headers=headers)
+    assert answer.status_code == 422
+
+
+@pytest.mark.parametrize("code", ["१२३४५६", "12345é", ""])
+def test_matching_step_refuses_other_characters(code):
+    assert matching_step(pyotp.random_base32(), code) is None

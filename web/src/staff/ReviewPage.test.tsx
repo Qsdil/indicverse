@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
+import { textKey, type ReviewItem } from "./review";
 import {
   errorAnswer,
   heading,
@@ -629,5 +630,31 @@ describe("ReviewPage permissions and errors", () => {
     open({ [LIST]: [errorAnswer(500, "x"), errorAnswer(500, "x"), { body: [item(1)] }] });
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
     await detail(1);
+  });
+});
+
+describe("ReviewPage keys of a text", () => {
+  it("gives a key that has no undefined part for a translation without a verse", () => {
+    const translation = (passage: object | null) =>
+      item(1, { item_type: "translation", text: { ref: null, language: "en", translator: "A", text: "x", passage } });
+    expect(textKey(item(1, { version: 2 }) as ReviewItem)).toBe("r1:2");
+    expect(textKey(translation(null) as ReviewItem)).toBe("r1:none");
+    expect(textKey(translation({ version: 3 }) as ReviewItem)).toBe("r1:3");
+  });
+
+  it("removes the scrolled message when a link opens a different item", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    vi.stubGlobal("innerHeight", 768);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() =>
+      DOMRect.fromRect({ x: 0, y: 900, width: 300, height: 200 }),
+    );
+    const { router } = open();
+    await detail(1);
+    await userEvent.keyboard("a");
+    await screen.findByText("The text is now in view. Press the key again to decide.");
+    await router.navigate("/staff/review?item=r2");
+    await detail(2);
+    expect(screen.queryByText("The text is now in view. Press the key again to decide.")).toBeNull();
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   });
 });

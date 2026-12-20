@@ -1,7 +1,6 @@
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -39,4 +38,14 @@ def register_error_handlers(app: FastAPI) -> None:
             return await handle_app_error(
                 request, AppError(422, "invalid_text", "Give text of 1 to 1000 characters.")
             )
-        return await request_validation_exception_handler(request, error)
+        # The field "detail" names each incorrect field. It does not have the input, because the
+        # input can be a password, or a value that JSON cannot write.
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {"code": "invalid_request", "message": "The request is not valid."},
+                "detail": [
+                    {key: item[key] for key in ("type", "loc", "msg")} for item in error.errors()
+                ],
+            },
+        )

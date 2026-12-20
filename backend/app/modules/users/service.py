@@ -7,9 +7,10 @@ from typing import Any
 
 from fastapi import Request
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db import DB_SESSION
+from app.db import DB_SESSION, breaks_constraint
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import AREAS, ROLES, User, UserRole, UserSession
@@ -77,19 +78,34 @@ def replace_roles(
 def deactivate_user(session: Session, *, actor: User, user: User, reason: str | None) -> None:
     if user.id == actor.id:
         raise AppError(409, "self_change", "You cannot deactivate your own account.")
-    user.is_active = False
-    session.execute(delete(UserSession).where(UserSession.user_id == user.id))
+    _set_active(session, actor, user, False, "user.deactivate", reason)
+
+
+def activate_user(session: Session, *, actor: User, user: User, reason: str | None) -> None:
+    _set_active(session, actor, user, True, "user.activate", reason)
+
+
+def _set_active(
+    session: Session, actor: User, user: User, value: bool, action: str, reason: str | None
+) -> None:
+    """Change the status and write it to the audit log. The same status changes nothing."""
+    session.refresh(user, with_for_update=True)
+    if user.is_active == value:
+        return
+    user.is_active = value
+    if not value:
+        session.execute(delete(UserSession).where(UserSession.user_id == user.id))
     session.flush()
     record(
         session,
         actor_id=actor.id,
         actor_role="superadmin",
-        action="user.deactivate",
+        action=action,
         target_type="user",
         target_id=str(user.id),
         reason=reason,
-        before={"is_active": True},
-        after={"is_active": False},
+        before={"is_active": not value},
+        after={"is_active": value},
     )
 
 
@@ -98,15 +114,27 @@ def hash_key(key: str) -> str:
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
+def _new_key(session: Session, actor: User, name: str) -> tuple[ApiKey, str]:
+    """Add a key with a new prefix. If the prefix exists, use a different one."""
+    while True:
+        prefix = "".join(secrets.choice(KEY_ALPHABET) for _ in range(8))
+        key = f"jg_{prefix}_{secrets.token_urlsafe(32)}"
+        row = ApiKey(name=name, prefix=prefix, key_hash=hash_key(key), created_by=actor.id)
+        try:
+            with session.begin_nested():
+                session.add(row)
+        except IntegrityError as error:
+            if not breaks_constraint(error, "api_keys_prefix_key"):
+                raise
+        else:
+            return row, key
+
+
 def create_api_key(
     session: Session, *, actor: User, name: str, reason: str | None
 ) -> tuple[ApiKey, str]:
     """Make a key. Return the row and the full key. The caller shows the key one time."""
-    prefix = "".join(secrets.choice(KEY_ALPHABET) for _ in range(8))
-    key = f"jg_{prefix}_{secrets.token_urlsafe(32)}"
-    row = ApiKey(name=name, prefix=prefix, key_hash=hash_key(key), created_by=actor.id)
-    session.add(row)
-    session.flush()
+    row, key = _new_key(session, actor, name)
     record(
         session,
         actor_id=actor.id,
@@ -115,7 +143,7 @@ def create_api_key(
         target_type="api_key",
         target_id=str(row.id),
         reason=reason,
-        after={"name": name, "prefix": prefix},
+        after={"name": name, "prefix": row.prefix},
     )
     return row, key
 

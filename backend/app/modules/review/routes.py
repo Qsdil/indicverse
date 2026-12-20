@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.db import DB_SESSION
 from app.modules.auth.deps import require_roles
-from app.modules.auth.models import User
+from app.modules.auth.models import Area, User
 from app.modules.review import service
+from app.modules.review.models import ReviewStatus
 
 router = APIRouter(prefix="/api/v1/review", tags=["review"])
 staff = Depends(require_roles("reviewer", "expert", "developer", "superadmin"))
@@ -21,8 +22,8 @@ class DecisionBody(BaseModel):
 
 @router.get("", response_model=None)
 def list_route(
-    status: str | None = None,
-    area: str | None = None,
+    status: ReviewStatus | None = None,
+    area: Area | None = None,
     actor: User = staff,
     session: Session = DB_SESSION,
 ) -> list[dict[str, Any]]:

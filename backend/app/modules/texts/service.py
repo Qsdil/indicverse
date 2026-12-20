@@ -2,8 +2,10 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db import breaks_constraint
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import User
@@ -16,6 +18,10 @@ from app.modules.texts import importer
 from app.modules.texts.models import Passage
 
 LIST_LIMIT = 200
+
+
+def _draft_exists() -> AppError:
+    return AppError(409, "draft_exists", "A newer draft of this passage exists.")
 
 
 def edit_passage(
@@ -33,7 +39,7 @@ def edit_passage(
     if latest is None:
         raise AppError(404, "not_found", "The passage does not exist.")
     if latest.status == "draft" and latest.version > 1:
-        raise AppError(409, "draft_exists", "A newer draft of this passage exists.")
+        raise _draft_exists()
     text_dev, iast = importer.make_text(padas)
     row = Passage(
         item_id=item_id,
@@ -50,8 +56,14 @@ def edit_passage(
         change_reason=reason,
         created_by=actor.id,
     )
-    session.add(row)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(row)
+    except IntegrityError as error:
+        # A parallel request made the same version.
+        if breaks_constraint(error, "passages_item_id_version_key"):
+            raise _draft_exists() from None
+        raise
     area = session.execute(
         select(Source.area)
         .join(Edition, Edition.source_id == Source.id)

@@ -130,7 +130,8 @@ describe("UsersPage users", () => {
     expect(within(ravi).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await userEvent.click(within(ravi).getByRole("button", { name: "Deactivate Ravi Sen" }));
     await waitFor(() => expect(ravi).toHaveTextContent("Not active"));
-    expect(within(ravi).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(ravi).queryByRole("button", { name: /Deactivate/ })).not.toBeInTheDocument();
+    expect(within(ravi).getByRole("button", { name: "Activate Ravi Sen" })).toBeInTheDocument();
     expect(api.count("/api/v1/users/u2/deactivate")).toBe(1);
     expect(screen.getByRole("heading", { level: 2, name: "Users" })).toHaveFocus();
   });
@@ -280,5 +281,96 @@ describe("UsersPage API keys", () => {
   it("says that there are no keys", async () => {
     open({ [KEYS]: { body: [] } });
     expect(await screen.findByText("There are no API keys yet.")).toBeInTheDocument();
+  });
+});
+
+describe("UsersPage roles and activation", () => {
+  const ROLES = "/api/v1/users/u2/roles";
+
+  it("changes the roles of a user", async () => {
+    const { api } = open({
+      [`PUT ${ROLES}`]: {
+        body: user("u2", "Ravi Sen", { roles: [{ role: "reviewer", area: "mathematics" }] }),
+      },
+    });
+    const ravi = await row(/Ravi Sen/);
+    await userEvent.click(within(ravi).getByRole("button", { name: "Change roles of Ravi Sen" }));
+    const form = screen.getByRole("form", { name: "Roles of Ravi Sen" });
+    const first = within(form).getByRole("group", { name: "Role 1" });
+    // The form starts with the roles that the user has now.
+    expect(within(first).getByLabelText("Role")).toHaveValue("expert");
+    expect(within(first).getByLabelText("Area")).toHaveValue("gita_yoga");
+    await userEvent.selectOptions(within(first).getByLabelText("Role"), "Reviewer");
+    await userEvent.selectOptions(within(first).getByLabelText("Area"), "Mathematics");
+    await userEvent.click(within(form).getByRole("button", { name: "Save roles" }));
+    expect(await screen.findByText("The roles of Ravi Sen are saved.")).toBeInTheDocument();
+    expect(sentJson(api, `PUT ${ROLES}`)).toEqual({ roles: [{ role: "reviewer", area: "mathematics" }] });
+    expect(await row(/Ravi Sen/)).toHaveTextContent("Reviewer: Mathematics");
+    expect(screen.queryByRole("form", { name: "Roles of Ravi Sen" })).not.toBeInTheDocument();
+  });
+
+  it("shows the error and keeps the form when the server refuses a role", async () => {
+    open({ [`PUT ${ROLES}`]: errorAnswer(422, "invalid_role") });
+    const ravi = await row(/Ravi Sen/);
+    await userEvent.click(within(ravi).getByRole("button", { name: "Change roles of Ravi Sen" }));
+    const form = screen.getByRole("form", { name: "Roles of Ravi Sen" });
+    await userEvent.click(within(form).getByRole("button", { name: "Save roles" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("A role is not correct.");
+  });
+
+  it("closes the form with Cancel and does not send a request", async () => {
+    const { api } = open();
+    const ravi = await row(/Ravi Sen/);
+    await userEvent.click(within(ravi).getByRole("button", { name: "Change roles of Ravi Sen" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "Roles of Ravi Sen" })).not.toBeInTheDocument();
+    expect(api.count(`PUT ${ROLES}`)).toBe(0);
+  });
+
+  it("does not offer a role change for the own user", async () => {
+    open();
+    expect(
+      within(await row(/Asha Rao/)).queryByRole("button", { name: /Change roles/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("activates a user again", async () => {
+    const { api } = open({
+      [USERS]: { body: [user("u1", "Asha Rao", { roles: [{ role: "superadmin", area: null }] }), user("u2", "Ravi Sen", { is_active: false })] },
+      "POST /api/v1/users/u2/activate": { body: user("u2", "Ravi Sen") },
+    });
+    const ravi = await row(/Ravi Sen/);
+    expect(ravi).toHaveTextContent("Not active");
+    expect(within(ravi).queryByRole("button", { name: /Deactivate/ })).not.toBeInTheDocument();
+    await userEvent.click(within(ravi).getByRole("button", { name: "Activate Ravi Sen" }));
+    await waitFor(() => expect(ravi).toHaveTextContent("Active"));
+    expect(ravi).not.toHaveTextContent("Not active");
+    expect(api.count("POST /api/v1/users/u2/activate")).toBe(1);
+    expect(within(ravi).getByRole("button", { name: "Deactivate" })).toBeInTheDocument();
+  });
+
+  it("shows the error when the activation fails", async () => {
+    open({
+      [USERS]: { body: [user("u1", "Asha Rao", { roles: [{ role: "superadmin", area: null }] }), user("u2", "Ravi Sen", { is_active: false })] },
+      "POST /api/v1/users/u2/activate": errorAnswer(500, "x"),
+    });
+    const ravi = await row(/Ravi Sen/);
+    await userEvent.click(within(ravi).getByRole("button", { name: "Activate Ravi Sen" }));
+    expect(await within(ravi).findByRole("alert")).toHaveTextContent("The request did not finish.");
+  });
+});
+
+describe("UsersPage hidden key", () => {
+  it("tells the user when the key came while the page was hidden", async () => {
+    const slow = held({ status: 201, body: { id: "k2", key: SECRET } });
+    open({ [`POST ${KEYS}`]: slow.answer });
+    await userEvent.type(await screen.findByLabelText("Key name"), "New app");
+    await userEvent.click(button("Create API key"));
+    fireEvent(window, new Event("pagehide"));
+    await slow.release();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The page was hidden when the key came. The page cannot show it. Revoke the key. Then create a new key.",
+    );
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
   });
 });

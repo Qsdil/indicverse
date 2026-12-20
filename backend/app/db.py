@@ -1,9 +1,12 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import lru_cache
+from typing import Any
 
+import psycopg
 from fastapi import Depends
-from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine, ExceptionContext
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session
 
 from app.config import get_settings
@@ -13,10 +16,34 @@ class Base(DeclarativeBase):
     """Base class for all ORM models."""
 
 
+def _hide_detail(context: ExceptionContext) -> None:
+    """Keep only the first line of a Postgres error. The detail line can have a full row."""
+    error = context.original_exception
+    if not isinstance(error, psycopg.Error) or error.diag.message_primary is None:
+        return
+    error.args = (error.diag.message_primary,)
+    if context.sqlalchemy_exception is not None:
+        name = f"{type(error).__module__}.{type(error).__name__}"
+        context.sqlalchemy_exception.args = (f"({name}) {error}",)
+
+
+def _make_engine(**options: Any) -> Engine:
+    # An error text must not show the values of a query. They can be a password hash or a secret.
+    engine = create_engine(
+        get_settings().database_url, pool_pre_ping=True, hide_parameters=True, **options
+    )
+    event.listen(engine, "handle_error", _hide_detail)
+    return engine
+
+
+def breaks_constraint(error: IntegrityError, name: str) -> bool:
+    """Tell if the error comes from this constraint of the database."""
+    return isinstance(error.orig, psycopg.Error) and error.orig.diag.constraint_name == name
+
+
 @lru_cache
 def get_engine() -> Engine:
-    # An error text must not show the values of a query. They can be a password hash or a secret.
-    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True)
+    return _make_engine()
 
 
 @lru_cache
@@ -27,13 +54,12 @@ def get_counter_engine() -> Engine:
     could hold all the connections and wait for each other. Use this engine only for a transaction
     that needs no other connection.
     """
-    return create_engine(
-        get_settings().database_url,
-        pool_pre_ping=True,
-        hide_parameters=True,
-        pool_size=5,
-        max_overflow=0,
-    )
+    return _make_engine(pool_size=5, max_overflow=0)
+
+
+def if_request_fails(session: Session, undo: Callable[[], None]) -> None:
+    """Call undo after the rollback of a request, for a change that is not in the database."""
+    session.info.setdefault("undo", []).append(undo)
 
 
 def get_session() -> Iterator[Session]:
@@ -41,10 +67,15 @@ def get_session() -> Iterator[Session]:
     with Session(get_engine()) as session:
         try:
             yield session
-            session.commit()
         except Exception:
-            session.rollback()
+            try:
+                session.rollback()
+            finally:
+                for undo in session.info.pop("undo", []):
+                    undo()
             raise
+        # Do not call undo if the commit fails. The database possibly has the change.
+        session.commit()
 
 
 # With the scope "function", the commit is before the answer. With the default scope, it is

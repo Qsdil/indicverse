@@ -1,5 +1,7 @@
+import re
 import uuid
 from collections.abc import Callable, Coroutine
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, UploadFile
@@ -27,9 +29,10 @@ class SizeGuardRoute(APIRoute):
 
         async def guarded(request: Request) -> Response:
             length = request.headers.get("content-length")
-            if length is None or not length.isdigit():
+            if length is None or not re.fullmatch("[0-9]+", length):
                 raise AppError(411, "length_required", "The Content-Length header is necessary.")
-            if int(length) > service.MAX_FILE_BYTES + BODY_MARGIN:
+            # Python cannot read a number with thousands of digits.
+            if len(length) > 18 or int(length) > service.MAX_FILE_BYTES + BODY_MARGIN:
                 raise AppError(413, "file_too_large", "The file is too large.")
             return await handler(request)
 
@@ -107,6 +110,7 @@ class FileOut(BaseModel):
     sha256: str
     mime: str
     size: int
+    created_at: datetime
 
 
 def _role(session: Session, user: User) -> str:
@@ -134,6 +138,22 @@ def list_editions(actor: User = staff, session: Session = DB_SESSION) -> list[Ed
     return list(session.execute(select(Edition).order_by(Edition.code)).scalars())
 
 
+def _get_edition(session: Session, edition_id: uuid.UUID) -> Edition:
+    edition = session.get(Edition, edition_id)
+    if edition is None:
+        raise AppError(404, "not_found", "The edition does not exist.")
+    return edition
+
+
+@router.get("/editions/{edition_id}/files", response_model=list[FileOut])
+def list_files(
+    edition_id: uuid.UUID, actor: User = staff, session: Session = DB_SESSION
+) -> list[SourceFile]:
+    edition = _get_edition(session, edition_id)
+    query = select(SourceFile).where(SourceFile.edition_id == edition.id)
+    return list(session.execute(query.order_by(SourceFile.created_at, SourceFile.id)).scalars())
+
+
 @upload_router.post("/editions/{edition_id}/files", status_code=201, response_model=FileOut)
 def upload_file(
     edition_id: uuid.UUID,
@@ -142,9 +162,7 @@ def upload_file(
     session: Session = DB_SESSION,
     settings: Settings = Depends(get_settings),
 ) -> SourceFile:
-    edition = session.get(Edition, edition_id)
-    if edition is None:
-        raise AppError(404, "not_found", "The edition does not exist.")
+    edition = _get_edition(session, edition_id)
     return service.add_file(
         session,
         actor,

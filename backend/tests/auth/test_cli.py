@@ -1,14 +1,15 @@
 import getpass
 import io
+import traceback
 
 import pyotp
 import pytest
 from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app import cli
 from app.config import get_settings
-from app.db import get_engine
+from app.db import get_counter_engine, get_engine
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
 from tests.conftest import TEST_PASSWORD
@@ -138,3 +139,28 @@ def test_a_database_error_does_not_show_the_values():
         with get_engine().connect() as connection:
             connection.execute(text("SELECT CAST(:value AS integer)"), {"value": "argon2-hash"})
     assert "[SQL parameters hidden" in str(error.value)
+
+
+def test_a_different_database_error_does_not_give_the_duplicate_message(db, monkeypatch, capsys):
+    def broken(*args, **kwargs):
+        raise IntegrityError("INSERT", {}, Exception("a different constraint"))
+
+    monkeypatch.setattr(cli, "create_user", broken)
+    with pytest.raises(IntegrityError):
+        cli.main(CREATE_REVIEWER)
+    assert "exists" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("get", [get_engine, get_counter_engine])
+def test_a_database_error_does_not_show_the_detail(engine, get):
+    """The detail line of Postgres can have a full row, for example a password hash."""
+    insert = text(
+        "INSERT INTO users (email, display_name, password_hash) VALUES ('a@b', NULL, 'argon2-hash')"
+    )
+    with pytest.raises(IntegrityError) as error:
+        with get().connect() as connection:
+            connection.execute(insert)
+    shown = "".join(traceback.format_exception(error.value))
+    assert 'null value in column "display_name"' in shown
+    assert "Failing row" not in shown
+    assert "argon2-hash" not in str(error.value.orig)

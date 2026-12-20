@@ -21,6 +21,8 @@ from tests.conftest import make_user
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "bg_sample.json"
 
+LIST = ",".join(["1"] * 1024)
+
 
 @pytest.fixture
 def imported(db):
@@ -70,6 +72,12 @@ def test_ollama_embedder_request_shape():
         httpx.Response(200, json={"embeddings": [[0.5] * 1024]}),
         httpx.Response(200, json={"embeddings": [[0.5] * 10, [0.5] * 10]}),
         httpx.Response(200, json={"other": 1}),
+        httpx.Response(200, json={"embeddings": [[0.5] * 1024, ["0.5"] * 1024]}),
+        httpx.Response(200, json={"embeddings": [[0.5] * 1024, [None] * 1024]}),
+        httpx.Response(200, json={"embeddings": [[0.5] * 1024, [True] * 1024]}),
+        httpx.Response(200, text='{"embeddings": [[%s], [%s]]}' % (LIST, LIST.replace("1", "NaN"))),
+        # The cosine distance to a zero vector is not a number.
+        httpx.Response(200, json={"embeddings": [[0.5] * 1024, [0] * 1024]}),
     ],
 )
 def test_ollama_embedder_raises_embed_error(response):
@@ -85,6 +93,12 @@ def test_ollama_embedder_wraps_network_error():
     client = httpx.Client(transport=httpx.MockTransport(handler))
     with pytest.raises(EmbedError):
         OllamaEmbedder("http://ollama:11434", "bge-m3", client=client).embed(["a"])
+
+
+@pytest.mark.parametrize("url", ["http://ollama:port", "http://[", "ollama:11434"])
+def test_ollama_embedder_wraps_an_invalid_url(url):
+    with pytest.raises(EmbedError):
+        OllamaEmbedder(url, "bge-m3").embed(["a"])
 
 
 def test_get_embedder_uses_settings():

@@ -75,3 +75,9 @@ export function permission(me: Me, item: ReviewItem): Permission {
     ? { allowed: ["add_detail", "ask_expert"], why: "staff.review.decided" }
     : { allowed: DECISIONS, why: null };
 }
+
+/** The key of the text that the user sees. A new version of the verse is a new text. */
+export function textKey(item: ReviewItem): string {
+  const verse = item.item_type === "passage" ? item.version : item.text.passage?.version;
+  return `${item.id}:${verse ?? "none"}`;
+}

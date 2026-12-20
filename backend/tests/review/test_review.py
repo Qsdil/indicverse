@@ -425,3 +425,11 @@ def test_list_reads_the_verse_with_one_query_for_each_item(client, db, imported)
         event.remove(connection, "before_cursor_execute", count)
     assert len(items) == 6
     assert len(statements) == 6
+
+
+def test_an_unknown_filter_gives_422(client, db, imported):
+    headers = _login(client, db, "reviewer")
+    for query in ("status=released", "status=", "area=cooking"):
+        assert client.get(f"/api/v1/review?{query}", headers=headers).status_code == 422, query
+    for status in ("open", "approved", "rejected"):
+        assert client.get(f"/api/v1/review?status={status}", headers=headers).status_code == 200

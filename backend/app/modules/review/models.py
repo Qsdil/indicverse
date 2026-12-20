@@ -1,11 +1,14 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+
+ReviewStatus = Literal["open", "approved", "rejected"]
 
 ITEM_TYPES = ("passage", "translation")
 DECISIONS = ("approve", "reject", "add_detail", "ask_expert")

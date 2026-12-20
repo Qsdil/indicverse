@@ -1,8 +1,11 @@
+import uuid
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.modules.audit.service import record, verify_chain
+from app.modules.audit.service import canonical_json, record, verify_chain
 from tests.conftest import login_as, make_user
 
 
@@ -65,3 +68,31 @@ def test_audit_route_lists_entries(client, db):
     assert response.status_code == 200
     items = response.json()
     assert [item["action"] for item in items] == ["one"]
+
+
+def test_canonical_json_writes_ids_and_times():
+    number = uuid.UUID(int=1)
+    time = datetime(2026, 12, 20, 5, 30, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    text = '{"at":"2026-12-20T00:00:00+00:00","id":"00000000-0000-0000-0000-000000000001"}'
+    assert canonical_json({"id": number, "at": time}) == text
+    assert canonical_json({"at": time.astimezone(UTC), "id": number}) == text
+    # The result for plain values does not change. The old hashes depend on it.
+    assert canonical_json({"b": [1, None, True], "a": "é"}) == '{"a":"é","b":[1,null,true]}'
+    for value in (datetime(2026, 12, 20), {1, 2}):
+        with pytest.raises(TypeError):
+            canonical_json({"x": value})
+
+
+def test_the_audit_shows_the_name_of_the_user(client, db):
+    user = make_user(db, "superadmin", totp=True)
+    login_as(client, user)
+    _record(db, "by-the-system", target_id="name-1")
+    values = {"actor_role": "developer", "target_type": "passage", "target_id": "name-1"}
+    record(db, actor_id=user.id, action="by-a-user", **values)
+    record(db, actor_id=uuid.uuid4(), action="by-an-unknown-user", **values)
+    items = client.get("/api/v1/audit", params={"target_id": "name-1"}).json()
+    assert [(item["action"], item["actor_name"]) for item in items] == [
+        ("by-an-unknown-user", None),
+        ("by-a-user", "Test superadmin"),
+        ("by-the-system", None),
+    ]

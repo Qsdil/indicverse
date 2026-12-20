@@ -91,6 +91,7 @@ def _result(session: Session, match: MatchResult, ui_language: str) -> dict[str,
     return {
         "ref": passage.ref,
         "match_kind": match.match_kind,
+        "matched_language": match.matched_language,
         "score": match.score,
         "nameboard": _nameboard(source, passage),
         "edition": edition_data,
@@ -121,12 +122,14 @@ def build_response(session: Session, result: QuoteResult, ui_language: str) -> d
         "editions_searched": [asdict(edition) for edition in result.editions_searched],
         "results": [_result(session, match, ui_language) for match in result.results],
         "input_too_short": result.input_too_short,
+        "compared_text": result.compared_text,
         "parts": [
             {
                 "text": part.text,
                 "verdict": part.verdict,
                 "input_script": part.input_script,
                 "input_too_short": part.input_too_short,
+                "compared_text": part.compared_text,
                 "results": [_result(session, match, ui_language) for match in part.results],
             }
             for part in result.parts

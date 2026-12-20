@@ -34,12 +34,12 @@ class QuoteParams:
     min_close_key_len: int
 
 
-# The values from the Global Constraints, Ruling R26, and Ruling R38. They apply when a row
+# The values from the Global Constraints and Rulings R26, R38, and R72. They apply when a row
 # is missing.
 DEFAULTS = QuoteParams(
     found_ratio=100,
     close_ratio=75,
-    semantic_min=0.80,
+    semantic_min=0.72,
     min_found_key_len=12,
     translation_found_ratio=100,
     translation_min_len=30,

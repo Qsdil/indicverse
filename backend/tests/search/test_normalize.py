@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.modules.register.models import Edition, Source
-from app.modules.search.normalize import detect_script, text_key, to_key
+from app.modules.search.normalize import compared_part, detect_script, text_key, to_key
 from app.modules.texts.models import Passage
 from tests.conftest import login_as, make_user
 
@@ -99,3 +99,27 @@ def test_verse_word_splits_give_one_key():
     one = to_key("कर्मण्येवाधिकारस्ते मा फलेषु कदाचन")
     assert one == to_key("कर्मण्येवाधि कारस्ते माफलेषु कदाचन")
     assert one == to_key("karmaṇyevā dhikāraste mā phaleṣu kadācana")
+
+
+def test_the_vedic_l_is_a_letter():
+    key = to_key("अग्निमीळे")
+    assert key == to_key("agnimīḻe") == to_key("agnimILe")
+    assert len({key, to_key("अग्निमीले"), to_key("अग्निमीए")}) == 3
+    assert to_key("मीळ्हुषे") == to_key("mīḻhuṣe") != to_key("मीउषे")
+
+
+def test_the_case_of_iast_does_not_count():
+    assert to_key("Ṁ") == to_key("Ṃ") == to_key("ṃ") != ""
+    assert to_key("RĀMAṂ TAṆḌULAM") == to_key("rāmaṃ taṇḍulam")
+
+
+def test_compared_part():
+    assert compared_part("कर्म, योग। २.४७ 🙏") is None
+    assert compared_part("karmaṇy eva 'dhikāras") is None
+    assert compared_part(unicodedata.normalize("NFD", "karmaṇy é")) is None
+    # One letter in Devanagari is sufficient: the search key has only this part.
+    assert compared_part("Krishna says, मा फलेषु कदाचन! (good)") == "मा फलेषु कदाचन!"
+    assert compared_part("abcकर्म सङ्‌गो") == "कर्म सङ्‌गो"
+    assert compared_part("ma phalesu இல்லை нет") == "ma phalesu"
+    # A danda is not a letter.
+    assert compared_part("ma phalesu ।") is None

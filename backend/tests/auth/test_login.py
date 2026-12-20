@@ -6,7 +6,8 @@ from sqlalchemy import func, select
 
 from app.config import get_settings
 from app.modules.audit.models import AuditEntry
-from app.modules.auth.models import UserSession
+from app.modules.auth.models import UserRole, UserSession
+from app.modules.auth.service import audit_role
 from tests.conftest import TEST_PASSWORD, login_as, make_user
 
 
@@ -179,3 +180,15 @@ def test_a_closed_session_deletes_the_cookie_with_the_same_flags(client, db, sec
     ]
     assert answers[-1].status_code == 401
     _assert_secure_delete(answers[-1])
+
+
+def test_the_audit_shows_the_role_with_the_most_rights(client, db):
+    user = make_user(db, "reader")
+    for role, area in (("reviewer", "mathematics"), ("superadmin", None), ("expert", "jyotisha")):
+        db.add(UserRole(user_id=user.id, role=role, area=area))
+    db.flush()
+    _login(client, user)
+    query = select(AuditEntry.actor_role).where(AuditEntry.action == "auth.login")
+    assert db.execute(query).scalars().all()[-1] == "superadmin"
+    assert audit_role(["reader", "expert", "reviewer"]) == "expert"
+    assert audit_role([]) is None

@@ -23,6 +23,7 @@ interface AuditEntry {
   id: number;
   at: string;
   actor_id: string | null;
+  actor_name?: string | null;
   actor_role: string | null;
   action: string;
   target_type: string;
@@ -106,9 +107,14 @@ export function AuditPage() {
                       <span className="staff-id">{row.target_id}</span>
                     </td>
                     <td>
-                      {row.actor_role
-                        ? t(`staff.roles.${row.actor_role}`, { defaultValue: row.actor_role })
-                        : t(row.actor_id ? "staff.audit.user" : "staff.audit.system")}
+                      {row.actor_name ? <span>{row.actor_name} </span> : null}
+                      {row.actor_role ? (
+                        <span className={row.actor_name ? "staff-muted" : undefined}>
+                          {t(`staff.roles.${row.actor_role}`, { defaultValue: row.actor_role })}
+                        </span>
+                      ) : row.actor_name ? null : (
+                        t(row.actor_id ? "staff.audit.user" : "staff.audit.system")
+                      )}
                       {row.actor_id ? <span className="staff-id">{row.actor_id}</span> : null}
                     </td>
                     <td>

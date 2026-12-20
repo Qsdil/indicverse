@@ -1,0 +1,369 @@
+{
+  "label": "sample",
+  "cases": [
+    {
+      "id": "semantic-paraphrase-01",
+      "input": "Childhood, youth, and old age come to the same body, and in the same way the soul moves on to a new body.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.13",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-02",
+      "input": "Heat and cold, joy and sorrow come and go. They do not last, so learn to tolerate them.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.14",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-03",
+      "input": "What is not real can never exist, and what is real can never stop existing.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.16",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-04",
+      "input": "The soul was never born and will never die. It is eternal, and it does not die when the body dies.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.20",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-05",
+      "input": "All creatures are invisible before birth, visible in the middle, and invisible again after death. Why be sad about this?",
+      "expected": "close_match",
+      "expected_ref": "BG 2.28",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-06",
+      "input": "Think about your own duty as a warrior. Nothing is better for a warrior than a just war.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.31",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-07",
+      "input": "If you die in the battle you will go to heaven, and if you win you will rule the earth. So get up and fight.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.37",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-08",
+      "input": "Treat happiness and sorrow, profit and loss, winning and losing as the same, and then fight. You will not commit a sin.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.38",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-09",
+      "input": "On this path no effort is ever wasted, and even a small amount of practice saves you from great fear.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.40",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-10",
+      "input": "For a person who knows the truth, the scriptures are as necessary as a small well when there is a flood everywhere.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.46",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-11",
+      "input": "Do your work without attachment and stay the same in success and failure. This balance of mind is yoga.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.48",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-12",
+      "input": "A person who is not disturbed by sorrow, does not long for pleasure, and has no desire, fear, or anger is a wise person with a steady mind.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.56",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-13",
+      "input": "A wise person pulls back the senses from their objects, like a turtle that pulls its legs into its shell.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.58",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-14",
+      "input": "When you think about the things of the senses all the time you become attached to them. Attachment becomes desire, and desire becomes anger.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.62",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-15",
+      "input": "Anger leads to confusion, confusion destroys the memory, then the intelligence is lost, and the person is ruined.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.63",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-16",
+      "input": "One wandering sense can carry away the mind, as a strong wind pushes a boat away on the water.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.67",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-17",
+      "input": "Rivers enter the sea, but the sea does not change. A person who lets desires enter in the same way finds peace.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.70",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-18",
+      "input": "The person who gives up all desires and lives without ego and without the feeling of possession finds peace.",
+      "expected": "close_match",
+      "expected_ref": "BG 2.71",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-19",
+      "input": "Keep your mind only on me and give me your intelligence, and you will certainly live in me.",
+      "expected": "close_match",
+      "expected_ref": "BG 12.8",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-20",
+      "input": "Knowledge is better than practice, meditation is better than knowledge, and to give up the results of work is better than meditation, because peace comes from it.",
+      "expected": "close_match",
+      "expected_ref": "BG 12.12",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-21",
+      "input": "The one who hates no creature, who is kind to all, has no ego, forgives, and is the same in joy and sorrow.",
+      "expected": "close_match",
+      "expected_ref": "BG 12.13",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-22",
+      "input": "A person who is the same to friends and enemies, in honor and dishonor, in heat and cold.",
+      "expected": "close_match",
+      "expected_ref": "BG 12.18",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-23",
+      "input": "तुम्हें केवल काम करने का अधिकार है, उसके परिणाम पर तुम्हारा कोई अधिकार नहीं है।",
+      "expected": "close_match",
+      "expected_ref": "BG 2.47",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-24",
+      "input": "जैसे मनुष्य पुराने कपड़े उतारकर नए कपड़े पहनता है, वैसे ही आत्मा पुराने शरीर को छोड़कर नए शरीर में जाती है।",
+      "expected": "close_match",
+      "expected_ref": "BG 2.22",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-25",
+      "input": "आत्मा को न हथियार काट सकते हैं, न आग जला सकती है, न पानी गीला कर सकता है, न हवा सुखा सकती है।",
+      "expected": "close_match",
+      "expected_ref": "BG 2.23",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-paraphrase-26",
+      "input": "जिसका जन्म हुआ है उसकी मृत्यु निश्चित है, और जो मर गया है उसका जन्म निश्चित है।",
+      "expected": "close_match",
+      "expected_ref": "BG 2.27",
+      "kind": "paraphrase"
+    },
+    {
+      "id": "semantic-misattributed-01",
+      "input": "What did you lose that makes you cry? What did you bring with you that you have lost?",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-02",
+      "input": "Whatever you took, you took from here. Whatever you gave, you gave here.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-03",
+      "input": "What is yours today belonged to someone else yesterday, and will belong to someone else tomorrow.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-04",
+      "input": "Do not regret the past and do not worry about the future. The present is happening now.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-05",
+      "input": "Be the change that you wish to see in the world.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-06",
+      "input": "An eye for an eye will make the whole world blind.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-07",
+      "input": "The weak can never forgive. Forgiveness is the attribute of the strong.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-08",
+      "input": "Holding on to anger is like drinking poison and expecting the other person to die.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-09",
+      "input": "The mind is everything. What you think, you become.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-10",
+      "input": "Happiness is when what you think, what you say, and what you do are in harmony.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-11",
+      "input": "Arise, awake, and stop not till the goal is reached.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-12",
+      "input": "You cannot believe in God until you believe in yourself.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-13",
+      "input": "God helps those who help themselves.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-14",
+      "input": "Three things cannot stay hidden for long: the sun, the moon, and the truth.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-15",
+      "input": "The best way to find yourself is to lose yourself in the service of others.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-16",
+      "input": "Work is worship, and a lazy person can never please God.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-17",
+      "input": "Time is the most powerful thing in the world. It changes kings into beggars.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-18",
+      "input": "If you want to be loved, first learn to love yourself.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-19",
+      "input": "A true friend stands with you in war even when you are wrong.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-20",
+      "input": "Silence is the best answer to a fool, and patience is the best weapon of a warrior.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-21",
+      "input": "Our greatest glory is not in never falling, but in rising every time we fall.",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-22",
+      "input": "परिवर्तन ही संसार का नियम है।",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-23",
+      "input": "खाली हाथ आए थे, खाली हाथ चले जाओगे।",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-24",
+      "input": "जो आज तुम्हारा है, कल किसी और का था, परसों किसी और का होगा।",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-25",
+      "input": "तुम क्या लाए थे, जो तुमने खो दिया? तुमने क्या पैदा किया था, जो नष्ट हो गया?",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    },
+    {
+      "id": "semantic-misattributed-26",
+      "input": "अहिंसा परमो धर्मः धर्म हिंसा तथैव च",
+      "expected": "not_found",
+      "expected_ref": null,
+      "kind": "misattributed"
+    }
+  ]
+}

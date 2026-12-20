@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.audit.service import record
-from app.modules.auth.attempts import clear_attempts, start_attempt
+from app.modules.auth.attempts import active_delay, clear_attempts, start_attempt
 from app.modules.auth.deps import COOKIE_NAME, current_user, user_roles
 from app.modules.auth.models import User
 from app.modules.auth.service import (
@@ -26,6 +26,8 @@ from app.modules.auth.sessions import (
     add_totp_failure,
     create_session,
     end_other_sessions,
+    lock_user,
+    pass_totp,
     use_code,
 )
 from app.modules.auth.totp import (
@@ -37,7 +39,6 @@ from app.modules.auth.totp import (
 )
 from app.modules.quote.ratelimit import (
     check_rate,
-    client_key,
     client_network_key,
     rate_limited_response,
 )
@@ -54,7 +55,7 @@ class LoginIn(BaseModel):
 
 
 class TotpIn(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
 
 
 def _delete_cookie(response: Response) -> None:
@@ -71,7 +72,7 @@ def _delete_cookie(response: Response) -> None:
 @router.post("/login", response_model=None)
 def login(body: LoginIn, request: Request, session: Session = DB_SESSION) -> JSONResponse:
     # Limit online password guessing (Ruling R12). Return the 429. Do not raise it.
-    if not check_rate("login:" + client_key(request), limit=10, window_seconds=60):
+    if not check_rate("login:" + client_network_key(request), limit=10, window_seconds=60):
         return rate_limited_response(60)
     # Count an unknown email also. So the answers do not show if an email exists.
     # Count each client alone. So a different client cannot keep the user out (Ruling R63).
@@ -80,10 +81,12 @@ def login(body: LoginIn, request: Request, session: Session = DB_SESSION) -> JSO
     if wait:
         return rate_limited_response(wait=wait)
     user = authenticate(session, body.email, body.password)
-    if user is None:
+    # A deactivation can end between the password check and the lock. Then the login fails also.
+    if user is None or not lock_user(session, user):
         known = session.execute(
             select(User).where(User.email == normalize_email(body.email))
         ).scalar_one_or_none()
+        target_id = str(known.id) if known else email_digest(body.email)
         # Return the error. Do not raise it. A raised error rolls back the audit row.
         record(
             session,
@@ -91,8 +94,19 @@ def login(body: LoginIn, request: Request, session: Session = DB_SESSION) -> JSO
             actor_role=None,
             action="auth.login_failed",
             target_type="user",
-            target_id=str(known.id) if known else email_digest(body.email),
+            target_id=target_id,
         )
+        delay = active_delay(attempt_key)
+        if delay:
+            record(
+                session,
+                actor_id=None,
+                actor_role=None,
+                action="auth.login_delayed",
+                target_type="user",
+                target_id=target_id,
+                reason=f"The next login must wait {delay} seconds.",
+            )
         return JSONResponse(
             status_code=401,
             content={"error": {"code": "invalid_credentials", "message": "Login failed."}},
@@ -133,6 +147,7 @@ def logout(
 ) -> JSONResponse:
     roles = [role for role, _ in user_roles(session, user)]
     session.delete(request.state.auth_session)
+    session.flush()
     record(
         session,
         actor_id=user.id,
@@ -170,10 +185,19 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
 
+def _session_closed() -> JSONResponse:
+    response = _error(401, "session_closed", "The session is closed.")
+    _delete_cookie(response)
+    return response
+
+
 def _wrong_code(request: Request, user: User, session: Session, roles: list[str]) -> JSONResponse:
     """Count one wrong code. Return the error. A raised error would roll back the count."""
     row = request.state.auth_session
-    if add_totp_failure(session, row) < MAX_FAILURES:
+    failures = add_totp_failure(session, row)
+    if failures is None:
+        return _session_closed()
+    if failures < MAX_FAILURES:
         return _error(400, "invalid_code", "The code is not correct.")
     session.delete(row)
     record(
@@ -185,9 +209,7 @@ def _wrong_code(request: Request, user: User, session: Session, roles: list[str]
         target_id=str(user.id),
         reason="Too many wrong codes. The session is closed.",
     )
-    response = _error(401, "session_closed", "The session is closed.")
-    _delete_cookie(response)
-    return response
+    return _session_closed()
 
 
 def _check_code(
@@ -202,25 +224,42 @@ def _check_code(
     if wait:
         return rate_limited_response(wait=wait)
     if not use_code(session, user, secret, code):
-        return _wrong_code(request, user, session, roles)
+        # Change the session before the audit log. The audit lock must be the last lock.
+        response = _wrong_code(request, user, session, roles)
+        delay = active_delay(attempt_key)
+        if delay:
+            record(
+                session,
+                actor_id=user.id,
+                actor_role=audit_role(roles),
+                action="auth.totp_delayed",
+                target_type="user",
+                target_id=str(user.id),
+                reason=f"The next code must wait {delay} seconds.",
+            )
+        return response
     clear_attempts(attempt_key)
     return None
 
 
 def _passed(
-    request: Request, user: User, session: Session, roles: list[str], action: str
-) -> dict[str, str]:
-    request.state.auth_session.totp_passed = True
-    request.state.auth_session.totp_failures = 0
+    request: Request, user: User, session: Session, roles: list[str], *actions: str
+) -> dict[str, str] | JSONResponse:
+    # Change the sessions before the audit log. The audit lock must be the last lock.
+    if not pass_totp(session, request.state.auth_session):
+        return _session_closed()
+    # Only a session that is open can complete the set-up. A verification changes nothing here.
+    user.totp_enabled = True
     end_other_sessions(session, request.state.auth_session)
-    record(
-        session,
-        actor_id=user.id,
-        actor_role=audit_role(roles),
-        action=action,
-        target_type="user",
-        target_id=str(user.id),
-    )
+    for action in actions:
+        record(
+            session,
+            actor_id=user.id,
+            actor_role=audit_role(roles),
+            action=action,
+            target_type="user",
+            target_id=str(user.id),
+        )
     return {"status": "ok"}
 
 
@@ -256,16 +295,7 @@ def totp_confirm(
     error = _check_code(request, user, session, roles, secret, body.code)
     if error is not None:
         return error
-    user.totp_enabled = True
-    record(
-        session,
-        actor_id=user.id,
-        actor_role=audit_role(roles),
-        action="auth.totp_enrolled",
-        target_type="user",
-        target_id=str(user.id),
-    )
-    return _passed(request, user, session, roles, "auth.totp_passed")
+    return _passed(request, user, session, roles, "auth.totp_enrolled", "auth.totp_passed")
 
 
 @router.post("/totp/verify", response_model=None)

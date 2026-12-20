@@ -2,10 +2,11 @@ import argparse
 import getpass
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
+from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -15,12 +16,19 @@ from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
 from app.modules.auth.totp import encrypt_secret
 from app.modules.releases.signing import generate_key
-from app.modules.search.embed import get_embedder
-from app.modules.testing.quote_set import run_quote_set
+from app.modules.search.embed import Embedder, EmbedError, get_embedder
+from app.modules.testing.quote_set import QuoteSetReport, run_quote_set
+from app.modules.testing.semantic import NoVectorsError, SemanticReport, measure_semantic
 from app.modules.texts.importer import import_texts
 from app.modules.users.service import validate_roles
 
 MIN_PASSWORD_LENGTH = 12
+
+Measure = Callable[[Session, list[dict[str, Any]], Embedder], QuoteSetReport | SemanticReport]
+MEASUREMENTS: dict[str, Measure] = {
+    "run-quote-set": run_quote_set,
+    "measure-semantic": measure_semantic,
+}
 
 
 def read_password() -> str | None:
@@ -56,7 +64,7 @@ def create_user_command(
             user = create_user(
                 session, email=email, display_name=name, password=password, role=role, area=area
             )
-        except IntegrityError:
+        except AppError:
             print(f"A user with the email {normalize_email(email)} exists.", file=sys.stderr)
             return 1
         if totp_secret is not None:
@@ -83,11 +91,22 @@ def import_texts_command(path: str, actor_email: str) -> int:
     return 0
 
 
-def run_quote_set_command(path: str) -> int:
+def measure_command(path: str, measure: Measure) -> int:
+    """Run a measurement with the cases of a file. Print the report as JSON."""
     with open(path, encoding="utf-8") as handle:
         cases = json.load(handle)["cases"]
-    with Session(get_engine()) as session:
-        report = run_quote_set(session, cases, get_embedder())
+    embedder = get_embedder()
+    try:
+        # The quote check ignores an error of the embedder. A measurement must not.
+        embedder.embed(["test"])
+        with Session(get_engine()) as session:
+            report = measure(session, cases, embedder)
+    except EmbedError as error:
+        print(f"The embedder is not available, so the command stops. {error}", file=sys.stderr)
+        return 1
+    except NoVectorsError:
+        print("The public texts have no embeddings. Wait for the worker.", file=sys.stderr)
+        return 1
     print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
     return 0
 
@@ -119,15 +138,15 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("file")
     imp.add_argument("--actor-email", required=True)
     sub.add_parser("gen-signing-key")
-    quote_set = sub.add_parser("run-quote-set")
-    quote_set.add_argument("file")
+    for name in MEASUREMENTS:
+        sub.add_parser(name).add_argument("file")
     args = parser.parse_args(argv)
     if args.command == "gen-signing-key":
         return gen_signing_key()
     if args.command == "import-texts":
         return import_texts_command(args.file, args.actor_email)
-    if args.command == "run-quote-set":
-        return run_quote_set_command(args.file)
+    if args.command in MEASUREMENTS:
+        return measure_command(args.file, MEASUREMENTS[args.command])
     return create_user_command(args.email, args.name, args.role, args.area, args.totp_secret)
 
 

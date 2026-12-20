@@ -97,6 +97,10 @@ def is_letter(char: str) -> bool:
     return category[0] == "L" or category == "Mc"
 
 
+def has_letter(text: str) -> bool:
+    return any(map(is_letter, text))
+
+
 def plain_letters(text: str) -> str:
     """Replace each letter in a circle or in a square with the plain letter. Keep the length.
 
@@ -121,7 +125,7 @@ def _slp1(run: str, script: str, keep_case: bool) -> list[str]:
         text = sanscript.transliterate(run, sanscript.DEVANAGARI, sanscript.SLP1)
         foreign = set()
     else:
-        run = run if script == "iast" else _latin_case(run, keep_case)
+        run = run.lower() if script == "iast" else _latin_case(run, keep_case)
         foreign = _NOT_IN_LATIN[script]
         source = sanscript.IAST if script == "iast" else sanscript.HK
         if foreign & set(run.lower()):

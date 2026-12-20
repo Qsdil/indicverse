@@ -11,7 +11,7 @@ import {
   type UiLanguage,
   type Verdict,
 } from "../api/types";
-import { ComparisonTable, INPUT_LANG } from "../components/ComparisonTable";
+import { ComparisonTable, hasWords, INPUT_LANG } from "../components/ComparisonTable";
 import { CopyCitation } from "../components/CopyCitation";
 import { CreditsRow } from "../components/CreditsRow";
 import { Nameboard } from "../components/Nameboard";
@@ -159,7 +159,7 @@ function ResultBlock({
           />
         </Name>
       </div>
-      {comparison.length > 0 ? (
+      {hasWords(comparison) ? (
         <ComparisonTable
           rows={comparison}
           editionTitle={edition.title}
@@ -219,13 +219,23 @@ function PartVerdict({ part, lang, headingId }: PartVerdictProps) {
 }
 
 /** Give the language of the user text, or undefined if it is not known. */
-function partLang({ results, input_script: script }: QuotePart): string | undefined {
+function partLang({ results, input_script: script }: Pick<QuotePart, "results" | "input_script">): string | undefined {
   const best = results[0];
-  if (best?.match_kind === "exact" || best?.match_kind === "chars") return INPUT_LANG[script];
-  if (best?.match_kind !== "translation") return undefined;
-  // The API gives the translation for the UI language. It is possibly not the matched one.
-  const language = best.translation?.language;
-  return (language === "hi") === (script === "devanagari") ? language : undefined;
+  if (!best) return undefined;
+  if (best.matched_language !== null) return best.matched_language;
+  // The Sanskrit text matched. A semantic match is by meaning, and a Devanagari text can be Hindi.
+  return best.match_kind === "exact" || best.match_kind === "chars" ? INPUT_LANG[script] : undefined;
+}
+
+/** One short sentence when the check used only a part of the text. The backend compares Sanskrit then. */
+function ComparedText({ text, lang }: { text: string | null | undefined; lang: string | undefined }) {
+  const { t } = useTranslation();
+  if (!text) return null;
+  return (
+    <p className="result-note">
+      {t("note.compared")} <q lang={lang}>{text}</q>
+    </p>
+  );
 }
 
 interface PartBlockProps {
@@ -251,6 +261,7 @@ function PartBlock({ part, number, lang }: PartBlockProps) {
           {part.text}
         </blockquote>
       </div>
+      <ComparedText text={part.compared_text} lang={INPUT_LANG[part.input_script]} />
       {part.results.map((result) => (
         <ResultBlock
           key={`${result.edition.code} ${result.ref}`}
@@ -316,7 +327,7 @@ function Results({ response, lang }: ResultsProps) {
     );
   }
   const edition = editionNames(results, lang);
-  return results.map((result, index) => (
+  const blocks = results.map((result, index) => (
     <ResultBlock
       key={`${result.edition.code} ${result.ref}`}
       result={result}
@@ -329,6 +340,12 @@ function Results({ response, lang }: ResultsProps) {
       ) : null}
     </ResultBlock>
   ));
+  return (
+    <>
+      <ComparedText text={response.compared_text} lang={INPUT_LANG[response.input_script]} />
+      {blocks}
+    </>
+  );
 }
 
 export function QuoteChecker() {

@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from collections import Counter
 from pathlib import Path
@@ -9,13 +10,15 @@ from sqlalchemy import select
 from app import cli
 from app.config import get_settings
 from app.modules.jobs.models import Job
-from app.modules.search.embed import FakeEmbedder, OllamaEmbedder, embed_items
+from app.modules.search.embed import EmbedError, FakeEmbedder, OllamaEmbedder, embed_items
 from app.modules.testing.quote_set import run_quote_set
+from app.modules.testing.semantic import measure_semantic
 from tests.conftest import publish_fixture
 
 SEED = Path(__file__).resolve().parent.parent.parent / "seed"
 SAMPLE = SEED / "gita_sample.json"
 QUOTE_SET = SEED / "quote_set_sample.json"
+SEMANTIC_SET = SEED / "semantic_set_sample.json"
 BG_2_47 = "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन"
 
 
@@ -150,3 +153,122 @@ def test_sample_quote_set_with_ollama(db, published):
     print("Report:", report)
     assert report.false_found == 0, report.failures
     assert report.located_rate >= 0.90, report.failures
+
+
+def test_the_semantic_set_has_the_necessary_cases():
+    """m123: the limit needs 20 or more cases of each kind."""
+    cases = load(SEMANTIC_SET)["cases"]
+    old = {c["input"] for c in load(QUOTE_SET)["cases"]}
+    refs = {p["ref"] for p in load(SAMPLE)["passages"]}
+    assert len({c["id"] for c in cases}) == len({c["input"] for c in cases}) == len(cases)
+    assert not old & {c["input"] for c in cases}
+    kinds = Counter(c["kind"] for c in cases)
+    assert set(kinds) == {"paraphrase", "misattributed"} and min(kinds.values()) >= 20
+    for one in cases:
+        is_paraphrase = one["kind"] == "paraphrase"
+        assert one["expected"] == ("close_match" if is_paraphrase else "not_found")
+        assert (one["expected_ref"] in refs) if is_paraphrase else (one["expected_ref"] is None)
+
+
+def test_the_character_steps_do_not_locate_a_misattributed_quote(db, published):
+    cases = load(SEMANTIC_SET)["cases"]
+    report = run_quote_set(db, cases, FakeEmbedder())
+    assert report.false_found == 0
+    wrong = [f["id"] for f in report.failures if f["expected_ref"] is None]
+    assert wrong == []
+
+
+class Near(FakeEmbedder):
+    """Give a vector with a known similarity to the vector of a stored text."""
+
+    def __init__(self, near: dict[str, tuple[str, float]]):
+        self.near = near
+        self.sizes: list[int] = []
+
+    def embed(self, texts):
+        self.sizes.append(len(texts))
+        out = []
+        for value in texts:
+            text, nearness = self.near[value]
+            one, other = self._vector(text), self._vector("a different direction")
+            dot = sum(a * b for a, b in zip(one, other, strict=True))
+            rest = [b - dot * a for a, b in zip(one, other, strict=True)]
+            length = math.sqrt(sum(v * v for v in rest))
+            height = math.sqrt(1 - nearness**2)
+            out.append([nearness * a + height * b / length for a, b in zip(one, rest, strict=True)])
+        return out
+
+
+def test_measure_semantic(db, published):
+    data = load(SAMPLE)
+    verse = {p["ref"]: " ".join(p["padas"]) for p in data["passages"]}
+    cases = [
+        case("near", "a", "close_match", "BG 2.47"),
+        case("far", "b", "close_match", "BG 2.48"),
+        case("wrong-verse", "c", "close_match", "BG 2.49"),
+        case("bad", "d", "not_found", None),
+        case("worse", "e", "not_found", None),
+    ]
+    embedder = Near(
+        {
+            "a": (verse["BG 2.47"], 0.9),
+            "b": (verse["BG 2.48"], 0.7),
+            "c": (verse["BG 2.50"], 0.95),
+            "d": (verse["BG 2.1"], 0.4),
+            "e": (verse["BG 2.2"], 0.613),
+        }
+    )
+    report = measure_semantic(db, cases, embedder)
+    assert (report.paraphrases, report.misattributed, report.nearest_is_correct) == (3, 2, 2)
+    assert report.highest_misattributed == pytest.approx(0.613, abs=1e-3)
+    # This limit locates no misattributed quote.
+    assert report.lowest_safe_limit == 0.62
+    assert (report.limit_now, report.located_now, report.misattributed_now) == (0.72, 1, 0)
+    assert report.located_at_safe_limit == 2
+    assert [(c["id"], c["best_ref"]) for c in report.cases] == [
+        ("near", "BG 2.47"),
+        ("far", "BG 2.48"),
+        ("wrong-verse", "BG 2.50"),
+        ("bad", "BG 2.1"),
+        ("worse", "BG 2.2"),
+    ]
+    assert report.cases[0]["similarity"] == pytest.approx(0.9, abs=1e-3)
+    assert report.cases[2]["similarity"] is None
+
+
+def test_measure_semantic_uses_batches(db, published):
+    cases = [case(str(n), str(n), "not_found", None) for n in range(40)]
+    embedder = Near({str(n): ("x", 0.5) for n in range(40)})
+    measure_semantic(db, cases, embedder)
+    assert embedder.sizes == [16, 16, 8]
+
+
+def _set_file(tmp_path):
+    path = tmp_path / "set.json"
+    cases = [case("a", "zzzz qqqq", "not_found", None)]
+    path.write_text(json.dumps({"label": "sample", "cases": cases}), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("command", ["run-quote-set", "measure-semantic"])
+def test_the_measurements_stop_without_the_embedder(tmp_path, monkeypatch, capsys, command):
+    """m89: without the embedder, the result would look like a low quality."""
+
+    class Down:
+        def embed(self, texts):
+            raise EmbedError("The embedding service cannot be reached: down")
+
+    monkeypatch.setattr(cli, "get_embedder", Down)
+    assert cli.main([command, _set_file(tmp_path)]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == (
+        "The embedder is not available, so the command stops. "
+        "The embedding service cannot be reached: down\n"
+    )
+
+
+def test_measure_semantic_needs_the_vectors_of_the_texts(engine, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_embedder", FakeEmbedder)
+    assert cli.main(["measure-semantic", _set_file(tmp_path)]) == 1
+    assert capsys.readouterr().err == "The public texts have no embeddings. Wait for the worker.\n"

@@ -29,6 +29,7 @@ interface Release {
   id: string;
   at: string;
   releaser_id: string;
+  releaser_name: string;
   note: string | null;
   valid: boolean;
   manifest: { items: ItemRef[] };
@@ -211,7 +212,9 @@ export function ReleasesPage() {
                     {release.releaser_id === me.id ? (
                       t("staff.you")
                     ) : (
-                      <span className="staff-id">{release.releaser_id}</span>
+                      <>
+                        {release.releaser_name} <span className="staff-id">{release.releaser_id}</span>
+                      </>
                     )}
                   </td>
                 </tr>

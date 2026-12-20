@@ -99,8 +99,8 @@ def test_the_first_halves_of_two_verses(sample, separator):
     result = check(sample, f"{HALF_47}{separator}{HALF_48}")
     assert shape(result) == TWO
     assert all(m.is_part for m in result.all_results)
-    # A line end alone can join two halves to one false verse. A clear limit can not.
-    assert result.verdict == ("close_match" if separator == "\n" else "found")
+    # Two halves can look like one verse, also with a clear limit between them.
+    assert result.verdict == "close_match"
 
 
 @pytest.mark.parametrize("separator", ["\n\n", " ॥ ", "\n"])
@@ -613,7 +613,111 @@ def test_a_speaker_line_with_a_reference(sample):
     assert result.parts[-1].results[0].typed_ref == "BG 3.5"
 
 
-def test_two_halves_of_consecutive_verses(sample):
-    second_half = " ".join(V47.split()[5:])
-    result = check(sample, f"{second_half}\n{HALF_48}")
-    assert (result.verdict, shape(result)) == ("found", TWO)
+SECOND_47 = bare(PADAS["BG 2.47"][1])
+
+
+@pytest.mark.parametrize("separator", ["\n", "\n\n", " ॥ ", f"\n\n{V49}\n\n", f"\n{V49}\n{V49}\n"])
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (SECOND_47, HALF_48),  # the verses are consecutive
+        (bare(SECOND_48), HALF_47),
+        (HALF_47, HALF_48),
+        (HALF_47, SECOND_48),
+        (iast(SECOND_47), HALF_48),
+        (SECOND_47, ENGLISH["BG 2.48"].split(", renouncing")[0]),
+        (AFTER_NEVER, ENGLISH["BG 2.48"].split(", renouncing")[0]),
+    ],
+)
+def test_halves_of_two_verses_are_never_found(sample, first, second, separator):
+    """Ruling R51 and m118."""
+    result = check(sample, f"{first}{separator}{second}")
+    assert (result.verdict, {p.verdict for p in result.parts}) == ("close_match", {"found"})
+
+
+def test_the_halves_of_one_verse_stay_found(sample):
+    for text in (
+        f"{HALF_47}\n\n{SECOND_47}\n\n{V48}",
+        f"{V48}\n{HALF_47}\n{iast(HALF_47)}",
+        f"{HALF_47}\n\n{V48}",
+        f"{HALF_47}\n\n{ENGLISH['BG 2.48']}",
+    ):
+        assert check(sample, text).verdict == "found", text
+
+
+LABELS = ["Translation:", "Meaning:", "अर्थ:", "अनुवाद:", "भावार्थ:"]
+
+
+@pytest.mark.parametrize("label", [*LABELS, "translation :", "*MEANING:*", "_Meaning_ ："])
+@pytest.mark.parametrize("limit", ["\n", "\n\n", "\r\n"])
+def test_a_heading_does_not_count(sample, label, limit):
+    """m114: the line has only a known label and a colon."""
+    for text, expected in (
+        ([V47, label, ENGLISH["BG 2.47"]], ["BG 2.47"] * 2),
+        ([V47, label, V48], ["BG 2.47", "BG 2.48"]),
+        ([label, V47, V48, label], ["BG 2.47", "BG 2.48"]),
+        ([V47, "(BG 2.47)", label, ENGLISH["BG 2.47"]], ["BG 2.47"] * 2),
+    ):
+        result = check(sample, limit.join(text))
+        assert (result.verdict, shape(result)) == ("found", [("found", ref) for ref in expected])
+    # The heading is at the start of the part after it.
+    result = check(sample, limit.join([V47, label, ENGLISH["BG 2.47"]]))
+    assert result.parts[0].text == V47
+    assert result.parts[1].text.startswith(label)
+    for text in ([label, V47], [V47, label], [label, label, V47]):
+        result = check(sample, limit.join(text))
+        assert (result.verdict, result.parts) == ("found", [])
+        assert result.results[0].passage.ref == "BG 2.47"
+
+
+@pytest.mark.parametrize("label", LABELS)
+def test_a_heading_does_not_join_two_texts(sample, label):
+    for text in (
+        f"{HALF_47}\n{label}\n{SECOND_48}",
+        f"{HALF_47}\n{label}\n{HALF_48}",
+        # A reader can read the label as a word of the verse.
+        f"{HALF_47}\n{label}\n{SECOND_47}",
+        f"{FIVE[0]}\n{label}\n{FIVE[1]}\n{FIVE[2]}\n{FIVE[3]}",
+        f"{BEFORE_NEVER}\n{label}\nnever {AFTER_NEVER}",
+        f"Krishna said:\n{label}\nन\n{V47}",
+    ):
+        assert check(sample, text).verdict == "close_match", text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Translation",
+        "No translation:",
+        "Not the meaning:",
+        "Translation: not",
+        "Translation: Meaning:",
+        "Wrong:",
+        "Translations:",
+        "अर्थ",
+        "अर्थः",
+        "अनर्थ:",
+        "न अर्थ:",
+        "अर्थ: न",
+        "अनुवाद नहीं:",
+        "Trans\nlation:",
+        "ⓝⓞⓣ Translation:",
+    ],
+)
+def test_other_words_on_the_line_of_a_heading_count(sample, line):
+    assert check(sample, f"{V47}\n{line}\n{ENGLISH['BG 2.47']}").verdict == "close_match"
+    assert check(sample, f"{V47}\n{line}\n{V48}").verdict == "close_match"
+
+
+def test_a_heading_alone_locates_nothing(sample):
+    result = check(sample, "Translation:")
+    assert (result.verdict, result.results, result.parts) == ("not_found", [], [])
+    result = check(sample, "अर्थ:\nMeaning:")
+    assert (result.verdict, result.input_too_short) == ("not_found", True)
+
+
+def test_each_part_has_its_compared_text(sample):
+    """m71: the search key has only one script."""
+    result = check(sample, f"{V47}\nhello{HALF_48.replace('कुरु', 'कृरु')}")
+    assert result.compared_text is None
+    assert [p.compared_text for p in result.parts] == [None, HALF_48.replace("कुरु", "कृरु")]

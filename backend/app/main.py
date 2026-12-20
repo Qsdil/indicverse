@@ -3,10 +3,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.db import DB_SESSION, get_engine
-from app.errors import register_error_handlers
+from app.errors import AppError, register_error_handlers
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.quote.routes import router as quote_router
@@ -45,7 +46,10 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health(session: Session = DB_SESSION) -> dict[str, str]:
-        session.execute(text("SELECT 1"))
+        try:
+            session.execute(text("SELECT 1"))
+        except SQLAlchemyError as error:
+            raise AppError(503, "database_unavailable", "The database does not answer.") from error
         return {"status": "ok", "database": "ok"}
 
     return app

@@ -283,11 +283,12 @@ def verify_all_releases(session: Session) -> list[uuid.UUID]:
     return failed
 
 
-def present(release: Release) -> dict[str, Any]:
+def present(release: Release, releaser_name: str) -> dict[str, Any]:
     return {
         "id": release.id,
         "at": release.at,
         "releaser_id": release.releaser_id,
+        "releaser_name": releaser_name,
         "note": release.note,
         "valid": release.valid,
         "manifest_sha256": release.manifest_sha256,
@@ -297,9 +298,12 @@ def present(release: Release) -> dict[str, Any]:
 
 def list_releases(session: Session) -> list[dict[str, Any]]:
     rows = session.execute(
-        select(Release).order_by(Release.at.desc(), Release.id).limit(LIST_LIMIT)
-    ).scalars()
-    return [present(release) for release in rows]
+        select(Release, User.display_name)
+        .join(User, User.id == Release.releaser_id)
+        .order_by(Release.at.desc(), Release.id)
+        .limit(LIST_LIMIT)
+    )
+    return [present(release, name) for release, name in rows]
 
 
 def list_candidates(session: Session) -> list[dict[str, Any]]:

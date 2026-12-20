@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useCopy } from "../components/CopyCitation";
@@ -47,25 +47,74 @@ interface RoleRow {
 // The first role has the fewest permissions.
 const FIRST_ROLE: RoleRow = { key: 0, role: "reader", area: "" };
 
+/** The rows of role and area. A user needs at least one row. */
+function useRoleRows(start: RoleRow[]) {
+  const [rows, setRows] = useState(start);
+  const nextKey = useRef(start.length);
+  const addId = useId();
+
+  return {
+    rows,
+    addId,
+    /** A row that the user added has a key that the first rows do not have. */
+    isNew: (key: number) => key >= start.length,
+    reset: () => setRows(start),
+    add: () => setRows([...rows, { ...FIRST_ROLE, key: nextKey.current++ }]),
+    change: (key: number, values: Partial<RoleRow>) =>
+      setRows(rows.map((row) => (row.key === key ? { ...row, ...values } : row))),
+    remove: (key: number) => {
+      setRows(rows.filter((row) => row.key !== key));
+      document.getElementById(addId)?.focus();
+    },
+    /** The roles in the form that the API takes. */
+    roles: () => rows.map(({ role, area }) => ({ role, area: AREA_ROLES.includes(role) ? area : null })),
+  };
+}
+
+type RoleRows = ReturnType<typeof useRoleRows>;
+
+function RoleFields({ state, autoFocusFirst }: { state: RoleRows; autoFocusFirst?: boolean }) {
+  const { t } = useTranslation();
+  const { rows, change, remove, isNew } = state;
+  return rows.map(({ key, role, area }, index) => (
+    <fieldset key={key} className="staff-role">
+      <legend>{t("staff.users.roleNumber", { number: index + 1 })}</legend>
+      <SelectField
+        label={t("staff.users.role")}
+        value={role}
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- A new role field gets the focus after the user adds it.
+        autoFocus={isNew(key) || (index === 0 && autoFocusFirst)}
+        onChange={(event) => change(key, { role: event.target.value })}
+        options={ROLES.map((value) => ({ value, text: t(`staff.roles.${value}`) }))}
+      />
+      {AREA_ROLES.includes(role) ? (
+        <SelectField
+          label={t("staff.area")}
+          choose
+          value={area}
+          onChange={(event) => change(key, { area: event.target.value })}
+          options={AREAS.map((value) => ({ value, text: t(`staff.areas.${value}`) }))}
+        />
+      ) : null}
+      {rows.length > 1 ? (
+        <button type="button" className="button-secondary" onClick={() => remove(key)}>
+          {t("staff.users.removeRole", { number: index + 1 })}
+        </button>
+      ) : null}
+    </fieldset>
+  ));
+}
+
+const ROLE_ERRORS = {
+  email_exists: "staff.users.emailExists",
+  invalid_role: "staff.users.invalidRole",
+};
+
 function UserForm({ onCreated }: { onCreated: (user: StaffUser) => void }) {
   const { t } = useTranslation();
   const request = useStaffRequest();
-  const action = useAction({
-    email_exists: "staff.users.emailExists",
-    invalid_role: "staff.users.invalidRole",
-  });
-  const [rows, setRows] = useState([FIRST_ROLE]);
-  const nextKey = useRef(1);
-  const addButton = useRef<HTMLButtonElement>(null);
-
-  function change(key: number, values: Partial<RoleRow>) {
-    setRows(rows.map((row) => (row.key === key ? { ...row, ...values } : row)));
-  }
-
-  function remove(key: number) {
-    setRows(rows.filter((row) => row.key !== key));
-    addButton.current?.focus();
-  }
+  const action = useAction(ROLE_ERRORS);
+  const state = useRoleRows([FIRST_ROLE]);
 
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,14 +127,11 @@ function UserForm({ onCreated }: { onCreated: (user: StaffUser) => void }) {
           ...filledFields(data, ["display_name", "email"]),
           // A space can be a part of the password.
           password: data.get("password"),
-          roles: rows.map(({ role, area }) => ({
-            role,
-            area: AREA_ROLES.includes(role) ? area : null,
-          })),
+          roles: state.roles(),
         }),
       });
       form.reset();
-      setRows([FIRST_ROLE]);
+      state.reset();
       onCreated(user);
     });
   }
@@ -105,48 +151,81 @@ function UserForm({ onCreated }: { onCreated: (user: StaffUser) => void }) {
           autoComplete="new-password"
         />
       </div>
-      {rows.map(({ key, role, area }, index) => (
-        <fieldset key={key} className="staff-role">
-          <legend>{t("staff.users.roleNumber", { number: index + 1 })}</legend>
-          <SelectField
-            label={t("staff.users.role")}
-            value={role}
-            // eslint-disable-next-line jsx-a11y/no-autofocus -- A new role field gets the focus after the user adds it.
-            autoFocus={key !== FIRST_ROLE.key}
-            onChange={(event) => change(key, { role: event.target.value })}
-            options={ROLES.map((value) => ({ value, text: t(`staff.roles.${value}`) }))}
-          />
-          {AREA_ROLES.includes(role) ? (
-            <SelectField
-              label={t("staff.area")}
-              choose
-              value={area}
-              onChange={(event) => change(key, { area: event.target.value })}
-              options={AREAS.map((value) => ({ value, text: t(`staff.areas.${value}`) }))}
-            />
-          ) : null}
-          {rows.length > 1 ? (
-            <button type="button" className="button-secondary" onClick={() => remove(key)}>
-              {t("staff.users.removeRole", { number: index + 1 })}
-            </button>
-          ) : null}
-        </fieldset>
-      ))}
+      <RoleFields state={state} />
       <ErrorText>{action.error ? t(action.error) : null}</ErrorText>
       <div className="staff-actions">
         <button type="submit" className="button-primary" aria-busy={action.busy}>
           {t("staff.users.create")}
         </button>
-        <button
-          ref={addButton}
-          type="button"
-          className="button-secondary"
-          onClick={() => setRows([...rows, { ...FIRST_ROLE, key: nextKey.current++ }])}
-        >
+        <button id={state.addId} type="button" className="button-secondary" onClick={state.add}>
           {t("staff.users.addRole")}
         </button>
       </div>
     </form>
+  );
+}
+
+interface RolesFormProps {
+  user: StaffUser;
+  onSaved: (user: StaffUser) => void;
+  onCancel: () => void;
+}
+
+/** Replace all roles of a user. The form starts with the roles that the user has now. */
+function RolesForm({ user, onSaved, onCancel }: RolesFormProps) {
+  const { t } = useTranslation();
+  const request = useStaffRequest();
+  const action = useAction(ROLE_ERRORS);
+  const state = useRoleRows(
+    user.roles.map(({ role, area }, key) => ({ key, role, area: area ?? "" })),
+  );
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void action.run(async () => {
+      const changed = await request<StaffUser>(`/api/v1/users/${user.id}/roles`, {
+        method: "PUT",
+        body: JSON.stringify({ roles: state.roles() }),
+      });
+      onSaved(changed);
+    });
+  }
+
+  return (
+    <form className="staff-entry" aria-label={t("staff.users.rolesOf", { name: user.display_name })} onSubmit={save}>
+      <RoleFields state={state} autoFocusFirst />
+      <ErrorText>{action.error ? t(action.error) : null}</ErrorText>
+      <div className="staff-actions">
+        <button type="submit" className="button-primary" aria-busy={action.busy}>
+          {t("staff.users.saveRoles")}
+        </button>
+        <button id={state.addId} type="button" className="button-secondary" onClick={state.add}>
+          {t("staff.users.addRole")}
+        </button>
+        <button type="button" className="button-secondary" onClick={onCancel}>
+          {t("staff.cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A button that activates a user again. It has its own error, because the action is easy to undo. */
+function ActivateButton({ user, onActivate }: { user: StaffUser; onActivate: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const action = useAction();
+  return (
+    <>
+      <button
+        type="button"
+        className="button-secondary"
+        aria-busy={action.busy}
+        onClick={() => void action.run(onActivate)}
+      >
+        {t("staff.users.activate", { name: user.display_name })}
+      </button>
+      <ErrorText>{action.error ? t(action.error) : null}</ErrorText>
+    </>
   );
 }
 
@@ -155,11 +234,23 @@ function UsersPart() {
   const me = useStaffUser();
   const request = useStaffRequest();
   const users = useLoad<StaffUser[]>("/api/v1/users");
-  const [created, setCreated] = useState<string | null>(null);
+  const [done, setDone] = useState<{ text: string; name: string } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const titleId = useId();
+  const editUser = users.data?.find((user) => user.id === editing);
 
-  async function deactivate(id: string) {
-    const changed = await request<StaffUser>(`/api/v1/users/${id}/deactivate`, { method: "POST" });
-    users.update((list) => list.map((user) => (user.id === id ? changed : user)));
+  function replace(changed: StaffUser) {
+    users.update((list) => list.map((user) => (user.id === changed.id ? changed : user)));
+  }
+
+  async function change(id: string, action: "deactivate" | "activate") {
+    replace(await request<StaffUser>(`/api/v1/users/${id}/${action}`, { method: "POST" }));
+  }
+
+  function closeEditor() {
+    // The form goes away. The button that opened it gets the focus.
+    document.getElementById(`change-roles-${editing}`)?.focus();
+    setEditing(null);
   }
 
   return (
@@ -205,14 +296,28 @@ function UsersPart() {
                   <td>
                     {user.id === me.id ? (
                       t("staff.you")
-                    ) : user.is_active ? (
-                      <ConfirmButton
-                        label={t("staff.users.deactivate")}
-                        question={t("staff.users.deactivateEffect", { name: user.display_name })}
-                        confirmLabel={t("staff.users.deactivateName", { name: user.display_name })}
-                        onConfirm={() => deactivate(user.id)}
-                      />
-                    ) : null}
+                    ) : (
+                      <div className="staff-actions">
+                        <button
+                          type="button"
+                          id={`change-roles-${user.id}`}
+                          className="button-secondary"
+                          onClick={() => setEditing(user.id)}
+                        >
+                          {t("staff.users.changeRoles", { name: user.display_name })}
+                        </button>
+                        {user.is_active ? (
+                          <ConfirmButton
+                            label={t("staff.users.deactivate")}
+                            question={t("staff.users.deactivateEffect", { name: user.display_name })}
+                            confirmLabel={t("staff.users.deactivateName", { name: user.display_name })}
+                            onConfirm={() => change(user.id, "deactivate")}
+                          />
+                        ) : (
+                          <ActivateButton user={user} onActivate={() => change(user.id, "activate")} />
+                        )}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -220,15 +325,30 @@ function UsersPart() {
           )
         }
       </Part>
+      {editUser ? (
+        <section className="staff-part" aria-labelledby={titleId}>
+          <h2 id={titleId}>{t("staff.users.rolesOf", { name: editUser.display_name })}</h2>
+          <RolesForm
+            key={editUser.id}
+            user={editUser}
+            onCancel={closeEditor}
+            onSaved={(changed) => {
+              replace(changed);
+              setDone({ text: "staff.users.rolesSaved", name: changed.display_name });
+              closeEditor();
+            }}
+          />
+        </section>
+      ) : null}
       <FormPanel title={t("staff.users.add")}>
         <UserForm
           onCreated={(user) => {
             users.update((list) => [...list, user]);
-            setCreated(user.display_name);
+            setDone({ text: "staff.users.created", name: user.display_name });
           }}
         />
       </FormPanel>
-      <DoneText>{created ? t("staff.users.created", { name: created }) : null}</DoneText>
+      <DoneText>{done ? t(done.text, { name: done.name }) : null}</DoneText>
     </>
   );
 }
@@ -264,6 +384,8 @@ function KeysPart() {
   const keys = useLoad<ApiKey[]>("/api/v1/api-keys");
   const action = useAction();
   const [secret, setSecret] = useState<string | null>(null);
+  // The key came while the page was hidden. The page cannot show it.
+  const [lost, setLost] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
 
   // The browser can keep the page and show it again after Back. Remove the key before that.
@@ -289,9 +411,11 @@ function KeysPart() {
     event.preventDefault();
     const form = event.currentTarget;
     const body = JSON.stringify(filledFields(new FormData(form), ["name"]));
+    setLost(false);
     void action.run(async () => {
       const { key } = await request<{ key: string }>("/api/v1/api-keys", { method: "POST", body });
-      if (!hidden.current) setSecret(key);
+      if (hidden.current) setLost(true);
+      else setSecret(key);
       form.reset();
       keys.reload();
     });
@@ -357,7 +481,7 @@ function KeysPart() {
           maxLength={200}
           autoComplete="off"
         />
-        <ErrorText>{action.error ? t(action.error) : null}</ErrorText>
+        <ErrorText>{action.error ? t(action.error) : lost ? t("staff.keys.lost") : null}</ErrorText>
         <button type="submit" className="button-primary" aria-busy={action.busy}>
           {t("staff.keys.create")}
         </button>

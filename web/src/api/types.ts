@@ -60,6 +60,8 @@ export interface QuoteResult {
   is_part: boolean;
   /** The reference that the user typed, if it is not the reference of this verse. */
   typed_ref: string | null;
+  /** The language of the text that matched. It is null if the Sanskrit text matched. */
+  matched_language: string | null;
 }
 
 /** One part of a paste. A speaker line that is correct is "found", and it has no results. */
@@ -69,6 +71,8 @@ export interface QuotePart {
   input_script: InputScript;
   input_too_short: boolean;
   results: QuoteResult[];
+  /** The part of the text that the check used. It is null if the check used all the text. */
+  compared_text: string | null;
 }
 
 export interface QuoteCheckResponse {
@@ -79,6 +83,8 @@ export interface QuoteCheckResponse {
   input_too_short: boolean;
   /** Empty if the text was checked as one text. Else "results" is empty. */
   parts: QuotePart[];
+  /** The part of the text that the check used. It is null if the check used all the text. */
+  compared_text: string | null;
 }
 
 export interface QuoteCheckRequest {

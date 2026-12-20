@@ -3,10 +3,13 @@ import uuid
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db import breaks_constraint
+from app.errors import AppError
 from app.modules.audit.service import record
-from app.modules.auth.models import TOTP_ROLES, User, UserRole
+from app.modules.auth.models import ROLES, TOTP_ROLES, User, UserRole
 from app.modules.auth.passwords import DUMMY_HASH, hash_password, verify_password
 
 
@@ -37,7 +40,8 @@ def next_step(user: User, roles: list[str]) -> str:
 
 
 def audit_role(roles: list[str]) -> str | None:
-    return roles[0] if roles else None
+    """Give the role with the most rights. The audit log shows one role for each action."""
+    return max(roles, key=ROLES.index, default=None)
 
 
 def create_user(
@@ -53,10 +57,16 @@ def create_user(
     actor_role: str | None = None,
     reason: str | None = None,
 ) -> User:
+    """Add a user with the roles. Raise 409 if the email exists."""
     email = normalize_email(email)
     user = User(email=email, display_name=display_name, password_hash=hash_password(password))
-    session.add(user)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(user)
+    except IntegrityError as error:
+        if breaks_constraint(error, "users_email_key"):
+            raise AppError(409, "email_exists", "A user with this email exists.") from None
+        raise
     session.add(UserRole(user_id=user.id, role=role, area=area))
     for extra_role, extra_area in more_roles or []:
         session.add(UserRole(user_id=user.id, role=extra_role, area=extra_area))

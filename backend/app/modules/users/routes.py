@@ -140,6 +140,18 @@ def deactivate(
     return _out(session, user)
 
 
+@router.post("/users/{user_id}/activate", response_model=UserOut)
+def activate(
+    user_id: uuid.UUID,
+    body: ReasonIn | None = None,
+    actor: User = superadmin,
+    session: Session = DB_SESSION,
+) -> UserOut:
+    user = _get_user(session, user_id)
+    service.activate_user(session, actor=actor, user=user, reason=body.reason if body else None)
+    return _out(session, user)
+
+
 @router.get("/api-keys", response_model=list[ApiKeyOut])
 def list_api_keys(actor: User = superadmin, session: Session = DB_SESSION) -> list[ApiKey]:
     return list(session.execute(select(ApiKey).order_by(ApiKey.created_at)).scalars())

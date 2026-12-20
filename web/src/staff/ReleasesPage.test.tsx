@@ -191,3 +191,22 @@ describe("ReleasesPage", () => {
     expect(api.count(CANDIDATES)).toBe(0);
   });
 });
+
+describe("ReleasesPage names", () => {
+  it("shows the name of the releaser, and You for the user", async () => {
+    open({
+      [PAST]: {
+        body: [
+          release("a", { releaser_id: "u9", releaser_name: "Ravi Sen" }),
+          release("b", { releaser_id: "u1", releaser_name: "Asha Rao" }),
+        ],
+      },
+    });
+    const table = await screen.findByRole("table", { name: "Past releases" });
+    const [, first, second] = within(table).getAllByRole("row");
+    expect(first).toHaveTextContent("Ravi Sen");
+    expect(first).toHaveTextContent("u9");
+    expect(second).toHaveTextContent("You");
+    expect(second).not.toHaveTextContent("Asha Rao");
+  });
+});

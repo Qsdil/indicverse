@@ -75,6 +75,19 @@ def start_attempt(key: str) -> int:
     return 0
 
 
+def active_delay(key: str) -> int:
+    """Give the seconds that the next attempt must wait, or 0."""
+    with get_counter_engine().begin() as connection:
+        wait: int | None = connection.execute(
+            text(
+                "SELECT ceil(extract(epoch FROM blocked_until - now()))::integer "
+                "FROM login_attempts WHERE key_hash = :key AND blocked_until > now()"
+            ),
+            {"key": _key_hash(key)},
+        ).scalar_one_or_none()
+    return wait or 0
+
+
 def clear_attempts(key: str) -> None:
     """Forget the failures after a correct password or code."""
     with get_counter_engine().begin() as connection:

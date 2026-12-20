@@ -7,7 +7,7 @@ import { CheckField, NoteField, SelectField } from "./Fields";
 import { useAction, useLoad } from "./hooks";
 import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
-import { permission, STATE_ICONS, type Decision, type ReviewItem } from "./review";
+import { permission, STATE_ICONS, textKey, type Decision, type ReviewItem } from "./review";
 import { ReviewHistory } from "./ReviewHistory";
 import { hasCode, useStaffRequest, useStaffUser } from "./session";
 import { useTextInView } from "./useTextInView";
@@ -201,15 +201,18 @@ export function ReviewPage() {
   const item = id ? (listed ?? single.data) : list.data?.[0];
 
   // A new version of the verse is a new text. The user must see its start again.
-  const verse = item?.item_type === "passage" ? item.version : item?.text.passage?.version;
-  const source = useTextInView(item ? `${item.id}:${verse}` : undefined);
+  const textId = item ? textKey(item) : undefined;
+  const source = useTextInView(textId);
   const buttons = useRef<HTMLUListElement>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   // The user can move to a different item before the answer. The message tells the reference.
   const [decidedRef, setDecidedRef] = useState("");
   const [done, setDone] = useState(false);
   // The first decision key can only scroll. A screen reader gets a message about it.
-  const [scrolled, setScrolled] = useState(false);
+  // The message is for one text. It goes away when the text changes.
+  const [scrolledFor, setScrolledFor] = useState<string | null>(null);
+  const scrolled = scrolledFor !== null && scrolledFor === textId;
+  const setScrolled = (on: boolean) => setScrolledFor(on ? (textId ?? null) : null);
   const [shortcuts, setShortcuts] = useState(() => readSaved(SHORTCUTS_KEY) !== "off");
   const action = useAction({
     not_open: "staff.review.closedNow",

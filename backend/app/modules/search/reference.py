@@ -105,13 +105,18 @@ def parse_reference(session: Session, text: str) -> ParsedRef | None:
     return ParsedRef(code, chapter, verse)
 
 
+def alias_key(alias: str) -> str:
+    """Give the form of an alias for the comparison. The case, marks, and spaces do not count."""
+    return text_key(alias).replace(" ", "")
+
+
 def _joined_aliases(session: Session) -> dict[str, str]:
-    return {alias.replace(" ", ""): code for alias, code in _alias_map(session).items()}
+    return {alias_key(alias): code for alias, code in _alias_map(session).items()}
 
 
 def _source_of(text: str, aliases: dict[str, str]) -> str | None:
     """Give the source code of an alias. Spaces and an honorific do not count."""
-    key = text_key(text).replace(" ", "")
+    key = alias_key(text)
     return aliases.get(key) or aliases.get(_HONORIFIC.sub("", key))
 
 

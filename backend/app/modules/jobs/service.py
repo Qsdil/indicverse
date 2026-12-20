@@ -1,17 +1,20 @@
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.modules.jobs.models import Job
 
 log = logging.getLogger(__name__)
 
-MAX_ATTEMPTS = 3
+# With the waits below, the last attempt is about 3 hours after the first one. A slow computer
+# can need this time to load the embedding model.
+MAX_ATTEMPTS = 10
 RETRY_SECONDS = 30
+MAX_RETRY_SECONDS = 3600
 ERROR_LIMIT = 2000
 
 Handler = Callable[[Session, dict[str, Any]], None]
@@ -30,54 +33,61 @@ def enqueue(session: Session, type: str, payload: dict[str, Any]) -> Job:
     return job
 
 
-def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
-    """Run one due job. Return the job, or None if no job is due.
+def _retry_time(attempts: int) -> ColumnElement[datetime]:
+    """Give the time of the next attempt. Each wait is two times longer, up to the maximum."""
+    seconds = min(RETRY_SECONDS * 2 ** (attempts - 1), MAX_RETRY_SECONDS)
+    # now() is the start of the transaction. A slow handler would use up the wait.
+    return func.clock_timestamp() + timedelta(seconds=seconds)
 
-    The handler runs in a savepoint. If it fails, only its own work is rolled back.
-    """
-    job = session.execute(
-        select(Job)
-        .where(Job.status == "queued", Job.run_after <= func.now())
-        .order_by(Job.run_after, Job.id)
-        .limit(1)
-        .with_for_update(skip_locked=True)
-    ).scalar_one_or_none()
-    if job is None:
-        return None
 
-    handler = handlers.get(job.type)
-    if handler is None:
-        job.status = "failed"
-        job.error = "unknown job type"
-        _touch(job)
-        session.flush()
-        return job
-
-    job.status = "running"
-    _touch(job)
-    session.flush()
-    job_id, payload = job.id, job.payload
-    try:
-        with session.begin_nested():
-            handler(session, payload)
-    except Exception as error:
-        log.exception("Job %s failed", job_id)
-        job = session.get_one(Job, job_id)
-        job.attempts += 1
-        message = f"{type(error).__name__}: {error}".replace("\x00", "")
-        job.error = message[:ERROR_LIMIT]
-        if job.attempts >= MAX_ATTEMPTS:
-            job.status = "failed"
-        else:
-            job.status = "queued"
-            # now() is the start of the transaction. A slow handler would use up the wait.
-            job.run_after = func.clock_timestamp() + text(
-                f"interval '{RETRY_SECONDS * job.attempts} seconds'"
-            )
-    else:
-        job = session.get_one(Job, job_id)
-        job.status = "done"
+def _finish(session: Session, job: Job, status: str, error: str | None = None) -> Job:
+    job.status = status
+    if error is not None:
+        job.error = error
     _touch(job)
     session.flush()
     session.refresh(job)
     return job
+
+
+def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
+    """Run one due job. Return the job, or None if no job is due.
+
+    The function commits the number of the attempt before the handler starts. So an attempt counts
+    also if the process stops in the handler. The caller commits the result.
+    The handler runs in a savepoint. If it fails, only its own work is rolled back.
+    """
+    due = select(Job).where(Job.status == "queued").with_for_update(skip_locked=True)
+    job = session.execute(
+        due.where(Job.run_after <= func.now()).order_by(Job.run_after, Job.id).limit(1)
+    ).scalar_one_or_none()
+    if job is None:
+        return None
+    handler = handlers.get(job.type)
+    if handler is None:
+        return _finish(session, job, "failed", "unknown job type")
+    if job.attempts >= MAX_ATTEMPTS:
+        return _finish(session, job, "failed", "The worker stopped during the job.")
+
+    job.attempts += 1
+    # No other worker takes the job before this time. The lock is free for a moment.
+    job.run_after = _retry_time(job.attempts)
+    _touch(job)
+    job_id, attempts = job.id, job.attempts
+    session.commit()
+    job = session.execute(
+        due.where(Job.id == job_id, Job.attempts == attempts)
+    ).scalar_one_or_none()
+    if job is None:
+        return None
+    try:
+        with session.begin_nested():
+            handler(session, job.payload)
+    except Exception as error:
+        log.exception("Job %s failed", job_id)
+        job = session.get_one(Job, job_id)
+        job.run_after = _retry_time(attempts)
+        message = f"{type(error).__name__}: {error}".replace("\x00", "")
+        status = "failed" if attempts >= MAX_ATTEMPTS else "queued"
+        return _finish(session, job, status, message[:ERROR_LIMIT])
+    return _finish(session, session.get_one(Job, job_id), "done")

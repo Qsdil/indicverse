@@ -43,7 +43,8 @@
   "note": {
     "part": "Your quote is a part of this verse.",
     "short": "Your quote is too short for a sure result.",
-    "reference": "You typed {{typed}}. This verse is {{ref}}."
+    "reference": "You typed {{typed}}. This verse is {{ref}}.",
+    "compared": "The check used only this part of your text:"
   },
   "editions": { "searched": "Editions searched", "item": "{{title}} (year: {{year}})" },
   "comparison": {
@@ -204,7 +205,15 @@
       "year": "Year",
       "rights": "Rights",
       "licenceNote": "Licence note",
-      "pageImages": "Show the page images"
+      "pageImages": "Show the page images",
+      "files": "Files of the edition",
+      "filesEdition": "Edition to show",
+      "noFiles": "This edition has no files yet.",
+      "fileName": "File name",
+      "fileType": "Type",
+      "fileSize": "Size",
+      "fileHash": "SHA-256",
+      "fileAdded": "Added"
     },
     "upload": {
       "title": "Upload a file",
@@ -329,7 +338,12 @@
       "addRole": "Add a role",
       "removeRole": "Remove role {{number}}",
       "emailExists": "A user with this email exists.",
-      "invalidRole": "A role is not correct. Use each role and area pair only one time."
+      "invalidRole": "A role is not correct. Use each role and area pair only one time.",
+      "changeRoles": "Change roles of {{name}}",
+      "rolesOf": "Roles of {{name}}",
+      "saveRoles": "Save roles",
+      "rolesSaved": "The roles of {{name}} are saved.",
+      "activate": "Activate {{name}}"
     },
     "keys": {
       "title": "API keys",
@@ -340,6 +354,7 @@
       "created": "Created",
       "create": "Create API key",
       "once": "Copy this key now. You cannot see it again.",
+      "lost": "The page was hidden when the key came. The page cannot show it. Revoke the key. Then create a new key.",
       "copy": "Copy key",
       "copyFailed": "The browser did not copy the key. Select the key, then copy it.",
       "hide": "Hide key",
