@@ -137,14 +137,19 @@ def build_response(session: Session, result: QuoteResult, ui_language: str) -> d
 def _rate_check(request: Request, session: Session) -> JSONResponse | None:
     """Count the request. Return a 429 response when over the limit, else None.
 
-    An invalid X-API-Key raises 401 before the count.
+    A request with an invalid X-API-Key uses the limit of the client. Then it raises 401.
     """
+    key, limit = "quote:" + client_key(request), CLIENT_LIMIT
+    invalid: AppError | None = None
     if API_KEY_HEADER in request.headers:
-        row = api_key_client(request, session)
-        key, limit = f"quote:apikey:{row.id}", API_KEY_LIMIT
-    else:
-        key, limit = "quote:" + client_key(request), CLIENT_LIMIT
+        try:
+            row = api_key_client(request, session)
+            key, limit = f"quote:apikey:{row.id}", API_KEY_LIMIT
+        except AppError as error:
+            invalid = error
     if check_rate(key, limit=limit, window_seconds=WINDOW_SECONDS):
+        if invalid is not None:
+            raise invalid
         return None
     # Return the response. A raised error would roll back the count.
     return rate_limited_response(WINDOW_SECONDS)

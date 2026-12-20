@@ -54,7 +54,11 @@ def _approver_role(session: Session, user: User, area: str) -> str | None:
 
 def _lock(session: Session, review_item_id: uuid.UUID) -> ReviewItem:
     item = session.execute(
-        select(ReviewItem).where(ReviewItem.id == review_item_id).with_for_update()
+        select(ReviewItem)
+        .where(ReviewItem.id == review_item_id)
+        .with_for_update()
+        # Read the row again after the lock. An old object in the session can be out of date.
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if item is None:
         raise AppError(404, "not_found", "The review item does not exist.")

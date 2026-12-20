@@ -51,6 +51,12 @@ def test_update_and_delete_are_rejected(db):
         db.execute(text("DELETE FROM audit_log"))
 
 
+def test_truncate_is_rejected(db):
+    _record(db)
+    with pytest.raises(DBAPIError, match="cannot be changed or deleted"):
+        db.execute(text("TRUNCATE audit_log"))
+
+
 def test_audit_route_lists_entries(client, db):
     login_as(client, make_user(db, "developer", totp=True))
     _record(db, "one", target_id="7")

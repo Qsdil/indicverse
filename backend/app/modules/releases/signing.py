@@ -2,10 +2,12 @@ import base64
 import binascii
 import hashlib
 import os
+import stat
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -15,27 +17,45 @@ from app.modules.audit.service import canonical_json
 
 def generate_key(path: str) -> None:
     """Write a new Ed25519 private key as PKCS8 PEM with mode 0600. Do not overwrite a file."""
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     pem = Ed25519PrivateKey.generate().private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(pem)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(pem)
+    except BaseException:
+        # Do not leave a file with only a part of the key.
+        Path(path).unlink()
+        raise
 
 
 def load_private_key() -> Ed25519PrivateKey:
-    """Load the signing key from the settings path. A missing file raises RuntimeError."""
-    path = get_settings().signing_key_path
+    """Load the signing key from the settings path. Each problem raises RuntimeError."""
+    return _read_private_key(get_settings().signing_key_path)
+
+
+@lru_cache(maxsize=4)
+def _read_private_key(path: str) -> Ed25519PrivateKey:
+    """Read the file one time. After a change of the key, start the program again."""
     try:
+        mode = stat.S_IMODE(Path(path).stat().st_mode)
         data = Path(path).read_bytes()
     except FileNotFoundError as error:
         raise RuntimeError(
             f"Signing key not found at {path}. Run: python -m app.cli gen-signing-key"
         ) from error
-    key = serialization.load_pem_private_key(data, password=None)
+    except OSError as error:
+        raise RuntimeError(f"The program cannot read the signing key at {path}: {error}") from error
+    if mode & 0o077:
+        raise RuntimeError(f"Other users can read the signing key. Run: chmod 600 {path}")
+    try:
+        key = serialization.load_pem_private_key(data, password=None)
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+        raise RuntimeError(f"The file at {path} is not a correct private key.") from error
     if not isinstance(key, Ed25519PrivateKey):
         raise RuntimeError(f"The signing key at {path} is not an Ed25519 key.")
     return key

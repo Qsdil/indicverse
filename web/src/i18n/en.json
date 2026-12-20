@@ -71,8 +71,11 @@
     "logoutFailed": "The log out did not finish. Try again.",
     "network": "We could not connect. Check your connection, then try again.",
     "server": "The request did not finish. Reload the page, then try again.",
+    "sessionChangedNoEntry": "Your session changed. Load the page again.",
     "sessionChanged": "Your session changed. Check your entry and send it again.",
     "loadFailed": "This page did not load. Check your connection, then load it again.",
+    "renderFailed": "This page has an error. Load it again. If the error stays, tell the support team.",
+    "tooManyAttempts": "There were too many attempts. Wait a maximum of 15 minutes, then try again.",
     "reload": "Reload",
     "noAccess": "You do not have access to the staff pages.",
     "notFound": "This page does not exist.",
@@ -106,7 +109,7 @@
       "code": "6-digit code",
       "submit": "Continue",
       "submitting": "Checking…",
-      "wrong": "The code is not correct. Type the code that the app shows now."
+      "wrong": "The code is not correct, or you used it before. Type the next code that the app shows."
     },
     "noPageAccess": "You do not have access to this page.",
     "itemNotFound": "This item does not exist. Reload the page, then try again.",
@@ -234,6 +237,7 @@
       "reason": "Reason:",
       "releaseDateOf": "Release date of version {{version}}:",
       "shortcuts": "Keyboard shortcuts",
+      "scrolled": "The text is now in view. Press the key again to decide.",
       "approvals": "{{count}} of {{total}} approvals",
       "added": "Added:",
       "highRisk": "This item needs a second check. Two persons must approve it, and one of them must be an expert.",

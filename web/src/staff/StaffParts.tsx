@@ -51,10 +51,12 @@ interface LoadErrorProps {
 
 export function LoadError({ error, onRetry }: LoadErrorProps) {
   const { t } = useTranslation();
+  // A load has no entry of the user to check. A changed session needs only a new load.
+  const key = errorKey(error);
   return (
     <>
       <p className="staff-error" role="alert">
-        {t(errorKey(error))}
+        {t(key === "staff.sessionChanged" ? "staff.sessionChangedNoEntry" : key)}
       </p>
       {/* If a second try fails, the new button gets the focus of the old button. */}
       {/* eslint-disable-next-line jsx-a11y/no-autofocus -- See the comment above. */}

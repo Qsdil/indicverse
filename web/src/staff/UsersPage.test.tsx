@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
-import { errorAnswer, heading, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
+import { errorAnswer, heading, held, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
@@ -233,6 +233,24 @@ describe("UsersPage API keys", () => {
     fireEvent(window, new Event("pagehide"));
     expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
     expect(screen.queryByText(/Copy this key now/)).not.toBeInTheDocument();
+  });
+
+  it("does not show a key that comes after the page was hidden", async () => {
+    const slow = held({ status: 201, body: { id: "k2", key: SECRET } });
+    open({ ...created, [`POST ${KEYS}`]: slow.answer });
+    await createKey();
+    fireEvent(window, new Event("pagehide"));
+    await slow.release();
+    await screen.findByText(/New app/);
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
+  });
+
+  it("shows a new key again after the page is shown from the Back cache", async () => {
+    open(created);
+    fireEvent(window, new Event("pagehide"));
+    fireEvent(window, new Event("pageshow"));
+    await createKey();
+    expect(await screen.findByText(SECRET)).toBeInTheDocument();
   });
 
   it("keeps the new key on the page when the key list does not load again", async () => {

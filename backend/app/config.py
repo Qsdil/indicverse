@@ -1,8 +1,12 @@
+import ipaddress
+import re
 from functools import lru_cache
 from typing import Annotated
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+HOST_NAME = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
 
 
 class Settings(BaseSettings):
@@ -19,19 +23,36 @@ class Settings(BaseSettings):
     embed_model: str = "bge-m3"
     storage_dir: str = "/data/files"
     cookie_secure: bool = False
-    # Comma-separated CIDR list. Only these hosts can set X-Forwarded-For (Ruling R4).
-    trusted_proxies: Annotated[list[str], NoDecode] = [
-        "127.0.0.1/32",
-        "172.16.0.0/12",
-        "10.0.0.0/8",
-        "192.168.0.0/16",
-    ]
+    # Comma-separated list of host names, addresses, and networks (CIDR).
+    # Only these hosts can set X-Forwarded-For. docker-compose.yml sets the name of the service web.
+    # Do not trust a full private network: its clients could set their address.
+    trusted_proxies: Annotated[list[str], NoDecode] = ["127.0.0.1/32"]
 
     @field_validator("trusted_proxies", mode="before")
     @classmethod
     def split_proxies(cls, value: object) -> object:
         if isinstance(value, str):
             return [part.strip() for part in value.split(",") if part.strip()]
+        return value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def check_proxies(cls, value: list[str]) -> list[str]:
+        # Without a proxy, all the users behind the web container share one rate limit.
+        if not value:
+            raise ValueError(
+                "JG_TRUSTED_PROXIES is empty. Write the name or the address of a proxy."
+            )
+        for part in value:
+            if HOST_NAME.fullmatch(part):
+                continue
+            try:
+                ipaddress.ip_network(part, strict=False)
+            except ValueError as error:
+                raise ValueError(
+                    f"JG_TRUSTED_PROXIES has an incorrect value: {part}. "
+                    "Use a host name, an address, or a network, for example 10.1.0.0/16."
+                ) from error
         return value
 
 

@@ -3,10 +3,12 @@ import io
 
 import pyotp
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from app import cli
 from app.config import get_settings
+from app.db import get_engine
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
 from tests.conftest import TEST_PASSWORD
@@ -118,3 +120,21 @@ def test_totp_secret_is_refused_in_each_other_environment(db, monkeypatch, capsy
     assert cli.main([*argv, "--totp-secret", SECRET]) == 1
     assert "JG_ENV=test" in capsys.readouterr().err
     assert find_user(db) is None
+
+
+@pytest.mark.parametrize("argv", [CREATE_SUPERADMIN, CREATE_REVIEWER])
+def test_a_duplicate_email_gives_a_short_message(db, monkeypatch, capsys, argv):
+    assert cli.main(argv) == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO(TEST_PASSWORD + "\n"))
+    capsys.readouterr()
+    assert cli.main(argv) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"A user with the email {EMAIL} exists.\n"
+
+
+def test_a_database_error_does_not_show_the_values():
+    with pytest.raises(DBAPIError) as error:
+        with get_engine().connect() as connection:
+            connection.execute(text("SELECT CAST(:value AS integer)"), {"value": "argon2-hash"})
+    assert "[SQL parameters hidden" in str(error.value)

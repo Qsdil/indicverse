@@ -5,8 +5,11 @@ import uuid
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
+from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.exc import IntegrityError
 
 from app import cli
@@ -401,3 +404,142 @@ def test_older_version_rejected(db, imported, reviewer, releaser):
     db.refresh(v2)
     assert v2.status == "approved"
     assert _public_passage_ids(db) == {(v1.item_id, 3)}
+
+
+def test_create_release_reads_the_current_status(db, imported, reviewer, releaser):
+    """An old object in the session must not hide the change of a different request."""
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    db.execute(text("UPDATE passages SET status = 'rejected' WHERE id = :id"), {"id": passage.id})
+    assert passage.status == "approved"
+    with pytest.raises(AppError) as error:
+        create_release(db, [_ref("passage", passage)], releaser, None)
+    assert error.value.code == "not_approved"
+
+
+def _invalid_reason(db):
+    query = select(AuditEntry.reason).where(AuditEntry.action == "release.invalid")
+    return db.execute(query).scalar_one()
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        ("releaser_id = :user", "releaser"),
+        ("at = at + interval '1 second'", "date"),
+        ("note = 'A different note.'", "note"),
+        ("note = NULL", "note"),
+        ("manifest_sha256 = repeat('0', 64)", "hash"),
+        ("signature = ''", "signature"),
+        ("manifest = jsonb_set(manifest, '{note}', '\"x\"'), note = 'x'", "signature"),
+    ],
+)
+def test_each_signed_column_is_compared(db, imported, reviewer, releaser, change, reason):
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    release = create_release(db, [_ref("passage", passage)], releaser, "The correct note.")
+    db.expire_all()
+    assert verify_all_releases(db) == []
+    db.execute(
+        text(f"UPDATE releases SET {change} WHERE id = :id AND :user IS NOT NULL").bindparams(
+            bindparam("user", type_=UUID(as_uuid=True))
+        ),
+        {"id": release.id, "user": reviewer.id},
+    )
+    db.expire_all()
+    assert verify_all_releases(db) == [release.id]
+    assert reason in _invalid_reason(db)
+    assert _public_passage_ids(db) == set()
+
+
+def test_the_audit_gives_the_cause_for_changed_texts(db, imported, reviewer, releaser):
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    create_release(db, [_ref("passage", passage)], releaser, None)
+    db.execute(text("UPDATE passages SET text_dev = 'x' WHERE id = :id"), {"id": passage.id})
+    db.expire_all()
+    verify_all_releases(db)
+    assert "text" in _invalid_reason(db)
+
+
+def test_a_release_without_a_signed_note_stays_valid(db, imported, reviewer, releaser):
+    """The releases of the earlier versions have no note in the manifest."""
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    release = create_release(db, [_ref("passage", passage)], releaser, "An old note.")
+    manifest = {key: value for key, value in release.manifest.items() if key != "note"}
+    release.manifest = manifest
+    release.manifest_sha256 = signing.manifest_sha256(manifest)
+    release.signature = signing.sign(manifest)
+    db.flush()
+    db.expire_all()
+    assert verify_all_releases(db) == []
+
+
+@pytest.fixture
+def key_path(tmp_path, monkeypatch):
+    path = tmp_path / "new" / "key.pem"
+    monkeypatch.setenv("JG_SIGNING_KEY_PATH", str(path))
+    get_settings.cache_clear()
+    yield path
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+def test_a_new_key_directory_is_private(key_path):
+    signing.generate_key(str(key_path))
+    assert stat.S_IMODE(key_path.parent.stat().st_mode) == 0o700
+
+
+def test_a_failed_write_leaves_no_key_file(key_path, monkeypatch):
+    def fail(*args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(signing.os, "fdopen", fail)
+    with pytest.raises(OSError, match="No space"):
+        signing.generate_key(str(key_path))
+    assert not key_path.exists()
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o666])
+def test_a_key_that_other_users_can_read_is_refused(key_path, mode):
+    signing.generate_key(str(key_path))
+    key_path.chmod(mode)
+    with pytest.raises(RuntimeError, match="chmod 600"):
+        signing.load_private_key()
+
+
+@pytest.mark.parametrize("data", [b"", b"not a key", b"-----BEGIN PRIVATE KEY-----\nAAAA\n"])
+def test_a_damaged_key_gives_a_clear_error(key_path, data):
+    key_path.parent.mkdir()
+    key_path.touch(mode=0o600)
+    key_path.write_bytes(data)
+    with pytest.raises(RuntimeError, match="not a correct private key"):
+        signing.load_private_key()
+
+
+def test_a_key_with_a_password_gives_a_clear_error(key_path):
+    key_path.parent.mkdir()
+    key_path.touch(mode=0o600)
+    key_path.write_bytes(
+        Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(b"password"),
+        )
+    )
+    with pytest.raises(RuntimeError, match="not a correct private key"):
+        signing.load_private_key()
+
+
+def test_a_key_that_the_program_cannot_read_gives_a_clear_error(key_path):
+    key_path.mkdir(parents=True, mode=0o700)  # A directory is at the path of the key.
+    with pytest.raises(RuntimeError, match="cannot read the signing key"):
+        signing.load_private_key()
+
+
+def test_the_key_file_is_read_one_time(key_path, monkeypatch):
+    signing.generate_key(str(key_path))
+    first = signing.load_private_key()
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("The file is read again."))
+    assert signing.load_private_key() is first

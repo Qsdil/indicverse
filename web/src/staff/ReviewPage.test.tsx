@@ -209,6 +209,18 @@ describe("ReviewPage", () => {
     expect(api.count("/api/v1/review?area=mathematics")).toBe(0);
   });
 
+  it("does not strike an approved version because of a newer rejected version", async () => {
+    open({
+      [LIST]: { body: [item(1, { version: 2 })] },
+      "/api/v1/passages/p1/versions": { body: [version(1, "approved"), version(2, "rejected")] },
+    });
+    const history = await screen.findByRole("list", { name: "Version history" });
+    const [v2, v1] = within(history).getAllByRole("listitem");
+    expect(v1.querySelector("s")).toBeNull();
+    expect(v1).not.toHaveTextContent("is newer");
+    expect(v2.querySelector("s")).toHaveTextContent("पाठ 2");
+  });
+
   it("says Not stated for a missing reason, note, or date", async () => {
     open({
       [LIST]: { body: [item(1, { version: 3 })] },
@@ -370,6 +382,35 @@ describe("ReviewPage shortcuts and the visible text", () => {
     expect(api.count(decisionPath(1))).toBe(1);
   });
 
+  it("tells a screen reader when the first key only scrolls", async () => {
+    place(900, 200);
+    open(answers);
+    await detail();
+    expect(screen.queryByText("The text is now in view. Press the key again to decide.")).toBeNull();
+    await userEvent.keyboard("a");
+    await screen.findByText("The text is now in view. Press the key again to decide.");
+    expect(screen.getByText("The text is now in view. Press the key again to decide.")).toHaveAttribute("role", "status");
+    await userEvent.keyboard("a");
+    await screen.findByText("BG 2.47: the decision is saved.");
+    expect(screen.queryByText("The text is now in view. Press the key again to decide.")).toBeNull();
+  });
+
+  it("needs the start of the text again after a new version of the verse", async () => {
+    place(100, 2000);
+    const { api } = open({
+      [decisionPath(1)]: { body: item(1, { version: 2 }) },
+    });
+    await detail();
+    place(-1500, 2000);
+    fireEvent.scroll(window);
+    await userEvent.keyboard("a");
+    await waitFor(() => expect(api.count(decisionPath(1))).toBe(1));
+    await screen.findByText("BG 2.47: the decision is saved.");
+    await userEvent.keyboard("a");
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(api.count(decisionPath(1))).toBe(1);
+  });
+
   it("decides on a tall text after the user saw its start", async () => {
     place(100, 2000);
     const { api } = open(answers);
@@ -463,6 +504,15 @@ describe("ReviewPage shortcut switch", () => {
     await userEvent.keyboard("jar");
     await detail(1);
     expect(api.count(decisionPath(1))).toBe(0);
+  });
+
+  it("is there when the list is empty and ?item= opens a detail", async () => {
+    open(
+      { [LIST]: { body: [] }, "/api/v1/review/r1": { body: item(1) } },
+      "/staff/review?item=r1",
+    );
+    await detail(1);
+    expect(await toggle()).toBeChecked();
   });
 
   it("keeps the value for the next visit", async () => {

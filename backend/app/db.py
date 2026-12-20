@@ -15,7 +15,25 @@ class Base(DeclarativeBase):
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+    # An error text must not show the values of a query. They can be a password hash or a secret.
+    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True)
+
+
+@lru_cache
+def get_counter_engine() -> Engine:
+    """Give the engine of the short counter transactions (Ruling R64).
+
+    A request can hold a connection of get_engine while it counts. With one pool, parallel requests
+    could hold all the connections and wait for each other. Use this engine only for a transaction
+    that needs no other connection.
+    """
+    return create_engine(
+        get_settings().database_url,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        pool_size=5,
+        max_overflow=0,
+    )
 
 
 def get_session() -> Iterator[Session]:

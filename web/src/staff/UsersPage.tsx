@@ -267,10 +267,22 @@ function KeysPart() {
   const nameField = useRef<HTMLInputElement>(null);
 
   // The browser can keep the page and show it again after Back. Remove the key before that.
+  // An answer that comes while the page is hidden must not show its key.
+  const hidden = useRef(false);
   useEffect(() => {
-    const clear = () => flushSync(() => setSecret(null));
+    const clear = () => {
+      hidden.current = true;
+      flushSync(() => setSecret(null));
+    };
+    const show = () => {
+      hidden.current = false;
+    };
     window.addEventListener("pagehide", clear);
-    return () => window.removeEventListener("pagehide", clear);
+    window.addEventListener("pageshow", show);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      window.removeEventListener("pageshow", show);
+    };
   }, []);
 
   function create(event: FormEvent<HTMLFormElement>) {
@@ -279,7 +291,7 @@ function KeysPart() {
     const body = JSON.stringify(filledFields(new FormData(form), ["name"]));
     void action.run(async () => {
       const { key } = await request<{ key: string }>("/api/v1/api-keys", { method: "POST", body });
-      setSecret(key);
+      if (!hidden.current) setSecret(key);
       form.reset();
       keys.reload();
     });

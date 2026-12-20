@@ -200,12 +200,16 @@ export function ReviewPage() {
   );
   const item = id ? (listed ?? single.data) : list.data?.[0];
 
-  const source = useTextInView(item?.id);
+  // A new version of the verse is a new text. The user must see its start again.
+  const verse = item?.item_type === "passage" ? item.version : item?.text.passage?.version;
+  const source = useTextInView(item ? `${item.id}:${verse}` : undefined);
   const buttons = useRef<HTMLUListElement>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   // The user can move to a different item before the answer. The message tells the reference.
   const [decidedRef, setDecidedRef] = useState("");
   const [done, setDone] = useState(false);
+  // The first decision key can only scroll. A screen reader gets a message about it.
+  const [scrolled, setScrolled] = useState(false);
   const [shortcuts, setShortcuts] = useState(() => readSaved(SHORTCUTS_KEY) !== "off");
   const action = useAction({
     not_open: "staff.review.closedNow",
@@ -215,6 +219,7 @@ export function ReviewPage() {
   });
 
   function select(next: string) {
+    setScrolled(false);
     setSearch(
       (old) => {
         old.set("item", next);
@@ -234,6 +239,7 @@ export function ReviewPage() {
     if (action.busy) return;
     setDecidedRef(target.text.ref ?? t("notStated"));
     setDone(false);
+    setScrolled(false);
     const path = `/api/v1/review/${target.id}`;
     void action.run(async () => {
       try {
@@ -275,7 +281,10 @@ export function ReviewPage() {
     if (!permission(me, item).allowed.includes(decision)) return;
     // The text can be below the list or above the window. Show it first. The next key decides.
     if (source.check()) decide(item, decision);
-    else source.show();
+    else {
+      source.show();
+      setScrolled(true);
+    }
   });
 
   useEffect(() => {
@@ -296,18 +305,18 @@ export function ReviewPage() {
             onChange={(event) => setSearch({ status: event.target.value })}
             options={FILTERS.map((value) => ({ value, text: t(`staff.review.filters.${value}`) }))}
           />
+          <CheckField
+            label={t("staff.review.shortcuts")}
+            role="switch"
+            checked={shortcuts}
+            onChange={(event) => switchShortcuts(event.target.checked)}
+          />
           <Part title={t("staff.review.items")} load={list}>
             {(items) =>
               items.length === 0 ? (
                 <p>{t("staff.review.empty")}</p>
               ) : (
                 <>
-                  <CheckField
-                    label={t("staff.review.shortcuts")}
-                    role="switch"
-                    checked={shortcuts}
-                    onChange={(event) => switchShortcuts(event.target.checked)}
-                  />
                   {shortcuts ? (
                     <p className="staff-hints">
                       <kbd>j</kbd> <span>{t("staff.review.next")}</span> <kbd>k</kbd>{" "}
@@ -342,7 +351,13 @@ export function ReviewPage() {
           </Part>
         </div>
         <div>
-          <DoneText>{done ? t("staff.review.saved", { ref: decidedRef }) : null}</DoneText>
+          <DoneText>
+            {done
+              ? t("staff.review.saved", { ref: decidedRef })
+              : scrolled
+                ? t("staff.review.scrolled")
+                : null}
+          </DoneText>
           {item ? (
             <Detail
               key={item.id}

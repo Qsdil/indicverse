@@ -107,6 +107,8 @@ def _lock_versions(
             .where(model.item_id == item_id)
             .order_by(model.version)
             .with_for_update()
+            # Read the rows again after the lock. An old object can be out of date.
+            .execution_options(populate_existing=True)
         ).scalars()
     )
 
@@ -171,6 +173,7 @@ def create_release(
         ],
         "at": at.isoformat(),
         "releaser_id": str(releaser.id),
+        "note": note,
     }
     release = Release(
         manifest=manifest,
@@ -212,18 +215,26 @@ def create_release(
     return release
 
 
-def _release_ok(session: Session, release: Release) -> bool:
+def _release_problem(session: Session, release: Release) -> str | None:
+    """Return the cause if the release is not correct, else None."""
     manifest = release.manifest
     if not signing.verify(manifest, release.signature):
-        return False
+        return "The signature does not match the manifest."
     if signing.manifest_sha256(manifest) != release.manifest_sha256:
-        return False
+        return "The hash does not match the manifest."
     expected = set()
     try:
+        if manifest["releaser_id"] != str(release.releaser_id):
+            return "The releaser does not match the manifest."
+        if datetime.fromisoformat(manifest["at"]) != release.at:
+            return "The date does not match the manifest."
+        # The releases of the earlier versions have no note in the manifest.
+        if "note" in manifest and manifest["note"] != release.note:
+            return "The note does not match the manifest."
         for item in manifest["items"]:
             model = TEXT_MODELS[item["type"]]
             if not isinstance(item["version"], int):
-                return False
+                return "The manifest does not have the correct form."
             row = session.execute(
                 select_text(model).where(
                     model.item_id == uuid.UUID(item["item_id"]),
@@ -232,10 +243,10 @@ def _release_ok(session: Session, release: Release) -> bool:
                 )
             ).scalar_one_or_none()
             if row is None or content_sha256(session, row) != item["content_sha256"]:
-                return False
+                return "A text does not match the manifest."
             expected.add((item["type"], row.id))
     except (KeyError, TypeError, ValueError, AttributeError):
-        return False
+        return "The manifest does not have the correct form."
     # No other row can claim this release.
     actual = {
         (item_type, row_id)
@@ -244,7 +255,7 @@ def _release_ok(session: Session, release: Release) -> bool:
             select(model.id).where(model.release_id == release.id)
         ).scalars()
     }
-    return actual == expected
+    return None if actual == expected else "The release has a text that is not in the manifest."
 
 
 def verify_all_releases(session: Session) -> list[uuid.UUID]:
@@ -254,7 +265,8 @@ def verify_all_releases(session: Session) -> list[uuid.UUID]:
     ).scalars()
     failed = []
     for release in list(releases):
-        if _release_ok(session, release):
+        problem = _release_problem(session, release)
+        if problem is None:
             continue
         release.valid = False
         failed.append(release.id)
@@ -266,6 +278,7 @@ def verify_all_releases(session: Session) -> list[uuid.UUID]:
             action="release.invalid",
             target_type="release",
             target_id=str(release.id),
+            reason=problem,
         )
     return failed
 

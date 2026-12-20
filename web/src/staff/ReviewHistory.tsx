@@ -31,7 +31,8 @@ function endOf(row: PassageVersion, versions: PassageVersion[]): End | null {
     const by = newer.find(({ status }) => status === "released" || status === "replaced");
     return by ? { kind: "replaced", by } : null;
   }
-  const last = newer.at(-1);
+  // A rejected version did not replace this version, so it does not make this version old.
+  const last = newer.filter(({ status }) => status !== "rejected").at(-1);
   return last ? { kind: "newer", by: last } : null;
 }
 

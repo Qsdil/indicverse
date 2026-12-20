@@ -8,8 +8,8 @@ x-app-environment: &app-environment
   JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
   JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
   JG_OLLAMA_URL: http://ollama:11434
-  # Without a value here, Compose sets this variable only if the file .env has it.
-  JG_TRUSTED_PROXIES:
+  # Only the service web can give the address of a user. An empty value also gives web.
+  JG_TRUSTED_PROXIES: ${JG_TRUSTED_PROXIES:-web}
 
 services:
   db:

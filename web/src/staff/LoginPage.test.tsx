@@ -56,7 +56,7 @@ describe("LoginPage", () => {
     renderAt("/staff/login");
     await logIn();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Please wait one minute, then try again.",
+      "There were too many attempts. Wait a maximum of 15 minutes, then try again.",
     );
   });
 

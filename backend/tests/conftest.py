@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, object_session
 
-from app.db import get_session
+from app.db import get_counter_engine, get_engine, get_session
 from app.main import create_app
 from app.modules.auth.models import TOTP_ROLES, User, UserRole, UserSession
 from app.modules.auth.passwords import hash_password
@@ -45,17 +45,19 @@ def engine():
     command.upgrade(config, "head")
     engine = create_engine(TEST_DATABASE_URL)
     yield engine
-    engine.dispose()
+    for each in (engine, get_engine(), get_counter_engine()):
+        each.dispose()
 
 
 @pytest.fixture(autouse=True)
 def clean_rate_counters(signing_key, engine):
-    """Delete the rate counters before and after each test. They commit on their own."""
+    """Delete the rate counters and the login attempts. They commit on their own."""
     from sqlalchemy import text
 
     def clear():
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM rate_counters"))
+            connection.execute(text("DELETE FROM login_attempts"))
 
     clear()
     yield

@@ -141,6 +141,51 @@ docker compose exec api python -m app.cli run-quote-set seed/quote_set_sample.js
 
 After you replace the certificate, run `docker compose restart web`.
 
+## Login limits
+
+- After five wrong passwords or codes, the user must wait before the next try.
+  The wait time starts at 30 seconds and grows to a maximum of 15 minutes.
+- The api counts the wrong passwords for each email and address together.
+  So a person at a different address cannot keep a user out. One IPv6 network (/64) is one address.
+- If users share one address, one person can keep a different user out. The next section gives examples.
+- The api counts the wrong codes for each user. Only a person with the correct password can send a code.
+- A correct password or code, or 24 hours without a failure, sets the count to zero.
+  The count of the wrong passwords also starts again each day at 00:00 UTC.
+- Each code of an authenticator app works one time.
+- A complete login closes the other sessions of the user.
+
+## Rate limits and the address of a user
+
+The api counts the requests of each address. It accepts an address only from the service `web`.
+`JG_TRUSTED_PROXIES` sets the proxies that the api accepts. Its default value is `web`.
+If you have an old `.env` with a network in this setting, delete that line.
+
+In these two situations, all the users have the same address, so they share one limit:
+
+- Docker Desktop, or a port forward, replaces the address of the user.
+- A different proxy is in front of `web`. The service `web` then sees only that proxy.
+
+## Change JG_SECRET_KEY
+
+`JG_SECRET_KEY` encrypts the authenticator secrets of the users. The api derives a separate key for
+each purpose from it. After a change of `JG_SECRET_KEY`, the api cannot read the old secrets.
+The second step of the login then gives the error `totp_unreadable`.
+
+Change the key only if a different person possibly knows it. Do these steps:
+
+1. Make a backup. Keep a copy of the old `.env`.
+2. Write the new key in `.env`. Then run `docker compose up -d --wait`.
+3. Delete the old authenticator secrets and all the sessions.
+
+   ```bash
+   docker compose exec db psql -U jg -d jnana --single-transaction \
+     -c "UPDATE users SET totp_enabled = false, totp_secret_enc = NULL" \
+     -c "DELETE FROM sessions"
+   ```
+
+4. Tell each staff user to log in immediately and to set up the authenticator app again.
+   Until then, the password alone is sufficient to set up a new app for that user.
+
 ## Back up and restore
 
 ```bash

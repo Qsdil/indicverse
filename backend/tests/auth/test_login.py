@@ -1,7 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.modules.audit.models import AuditEntry
 from app.modules.auth.models import UserSession
 from tests.conftest import TEST_PASSWORD, login_as, make_user
@@ -95,3 +98,84 @@ def test_login_and_me_are_not_stored(client, db):
     login = _login(client, make_user(db, "reader"))
     assert login.headers["cache-control"] == "no-store"
     assert client.get("/api/v1/auth/me").headers["cache-control"] == "no-store"
+
+
+def _session_count(db, user):
+    query = select(func.count()).select_from(UserSession).where(UserSession.user_id == user.id)
+    return db.execute(query).scalar_one()
+
+
+def test_a_new_login_ends_the_session_of_the_browser(client, db):
+    staff, reader = make_user(db, "reviewer", "mathematics", True), make_user(db, "reader")
+    _login(client, staff)
+    old = client.cookies["jg_session"]
+    assert _login(client, reader).status_code == 200
+    assert _session_count(db, staff) == 0
+    assert client.get("/api/v1/auth/me", headers={"Cookie": f"jg_session={old}"}).status_code == 401
+
+
+def test_a_complete_login_ends_the_other_sessions_of_the_user(client, db):
+    user = make_user(db, "reader")
+    _login(client, user)
+    second = TestClient(client.app)
+    assert _login(second, user).status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401
+    assert second.get("/api/v1/auth/me").status_code == 200
+
+
+def test_a_login_without_the_code_does_not_end_the_session_of_the_user(client, db):
+    """A person who has only the password cannot close the session of the user."""
+    import pyotp
+
+    from app.modules.auth.totp import encrypt_secret
+
+    secret = pyotp.random_base32()
+    user = make_user(db, "reviewer", "mathematics", True)
+    user.totp_secret_enc = encrypt_secret(secret)
+    login_as(client, user)
+    second = TestClient(client.app)
+    headers = {"X-CSRF-Token": _login(second, user).json()["csrf_token"]}
+    assert client.get("/api/v1/auth/me").status_code == 200
+    code = pyotp.TOTP(secret).now()
+    verify = second.post("/api/v1/auth/totp/verify", json={"code": code}, headers=headers)
+    assert verify.status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_a_login_deletes_the_expired_sessions(client, db):
+    old = make_user(db, "reader")
+    login_as(client, old)
+    for row in db.execute(select(UserSession)).scalars():
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.flush()
+    _login(TestClient(client.app), make_user(db, "reader"))
+    assert _session_count(db, old) == 0
+
+
+@pytest.fixture
+def secure_cookie(monkeypatch, client):
+    monkeypatch.setattr(get_settings(), "cookie_secure", True)
+    client.base_url = "https://testserver"
+
+
+def _assert_secure_delete(response):
+    header = response.headers["set-cookie"].lower()
+    assert header.startswith('jg_session=""') and "max-age=0" in header
+    assert "httponly" in header and "samesite=strict" in header
+    assert "; secure" in header
+
+
+def test_logout_deletes_the_cookie_with_the_same_flags(client, db, secure_cookie):
+    headers = login_as(client, make_user(db, "reader"))
+    _assert_secure_delete(client.post("/api/v1/auth/logout", headers=headers))
+
+
+def test_a_closed_session_deletes_the_cookie_with_the_same_flags(client, db, secure_cookie):
+    headers = login_as(client, make_user(db, "reviewer", "mathematics"))
+    client.post("/api/v1/auth/totp/enroll", headers=headers)
+    answers = [
+        client.post("/api/v1/auth/totp/confirm", json={"code": "000000"}, headers=headers)
+        for _ in range(5)
+    ]
+    assert answers[-1].status_code == 401
+    _assert_secure_delete(answers[-1])

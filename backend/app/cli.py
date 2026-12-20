@@ -5,6 +5,7 @@ import sys
 from dataclasses import asdict
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -51,9 +52,13 @@ def create_user_command(
         print(f"The password needs {MIN_PASSWORD_LENGTH} or more characters.", file=sys.stderr)
         return 1
     with Session(get_engine()) as session:
-        user = create_user(
-            session, email=email, display_name=name, password=password, role=role, area=area
-        )
+        try:
+            user = create_user(
+                session, email=email, display_name=name, password=password, role=role, area=area
+            )
+        except IntegrityError:
+            print(f"A user with the email {normalize_email(email)} exists.", file=sys.stderr)
+            return 1
         if totp_secret is not None:
             user.totp_secret_enc = encrypt_secret(totp_secret)
             user.totp_enabled = True

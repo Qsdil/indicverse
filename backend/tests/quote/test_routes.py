@@ -1,12 +1,16 @@
 import json
+import socket
+import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
+from app.config import get_settings
 from app.modules.quote import ratelimit
 from app.modules.quote.ratelimit import check_rate, client_key
 from app.modules.search.embed import FakeEmbedder, get_embedder
@@ -267,6 +271,22 @@ def test_invalid_api_key(client, db):
     assert response.json()["error"]["code"] == "invalid_api_key"
 
 
+def test_invalid_api_keys_use_the_limit_of_the_client(client, db):
+    """Without a count, a client can send an unlimited number of keys to the database."""
+    wrong = {"X-API-Key": "jg_abcdefgh_wrong"}
+    for _ in range(30):
+        assert post(client, {"text": "abc"}, wrong).status_code == 401
+    limited = post(client, {"text": "abc"}, wrong)
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert post(client, {"text": "abc"}).status_code == 429
+    # A correct key has its own limit.
+    _, key = create_api_key(
+        db, actor=make_user(db, "superadmin", totp=True), name="test", reason=None
+    )
+    assert post(client, {"text": "abc"}, {"X-API-Key": key}).status_code == 200
+
+
 def test_public_passage_route(client, db, published):
     response = client.get("/api/v1/passages/public/BG/2/47")
     BODIES.append(response.text)
@@ -298,9 +318,11 @@ def test_public_passage_is_rate_limited(client, db, published):
 
 def test_login_is_rate_limited(client, db):
     user = make_user(db, "reader")
-    for _ in range(10):
+    # A different email each time: this limit is for the client, not for the user.
+    for number in range(10):
         response = client.post(
-            "/api/v1/auth/login", json={"email": user.email, "password": "wrong-password"}
+            "/api/v1/auth/login",
+            json={"email": f"nobody-{number}@example.org", "password": "wrong-password"},
         )
         assert response.status_code == 401
     response = client.post(
@@ -365,7 +387,61 @@ def test_check_rate_commits_at_once(engine):
         holder.close()
 
 
-def test_client_key_uses_rightmost_untrusted_forwarded_value():
+@pytest.fixture
+def private_proxies(monkeypatch):
+    monkeypatch.setattr(
+        get_settings(), "trusted_proxies", ["172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"]
+    )
+
+
+@pytest.fixture
+def web_proxy(monkeypatch):
+    """Use the setting of docker-compose.yml. The name web has the address 172.19.0.5."""
+    addresses = {"web": "172.19.0.5"}
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host not in addresses:
+            raise socket.gaierror(-2, "Name or service not known")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (addresses[host], 0))]
+
+    monkeypatch.setattr(ratelimit.socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(get_settings(), "trusted_proxies", ["web"])
+    ratelimit._host_addresses.cache_clear()
+    yield addresses
+    ratelimit._host_addresses.cache_clear()
+
+
+def test_only_the_web_container_is_a_trusted_proxy(web_proxy):
+    first = client_key(request_with("172.19.0.5", "192.168.1.10"))
+    second = client_key(request_with("172.19.0.5", "192.168.1.11"))
+    # Two clients in a private network do not share one limit.
+    assert first == client_key(request_with("192.168.1.10"))
+    assert second == client_key(request_with("192.168.1.11"))
+    assert first != second
+    # A different container in the same network cannot set its address.
+    other = client_key(request_with("172.19.0.6"))
+    assert client_key(request_with("172.19.0.6", "192.168.1.10")) == other
+
+
+def test_the_address_of_the_web_container_can_change(web_proxy, monkeypatch):
+    client = client_key(request_with("192.168.1.10"))
+    assert client_key(request_with("172.19.0.5", "192.168.1.10")) == client
+    web_proxy["web"] = "172.19.0.9"
+    later = time.monotonic() + ratelimit.HOST_SECONDS
+    monkeypatch.setattr(ratelimit.time, "monotonic", lambda: later)
+    assert client_key(request_with("172.19.0.9", "192.168.1.10")) == client
+    assert client_key(request_with("172.19.0.5", "192.168.1.10")) != client
+
+
+def test_an_unknown_proxy_name_gives_a_warning(web_proxy, caplog):
+    web_proxy.clear()
+    plain = client_key(request_with("172.19.0.5"))
+    assert client_key(request_with("172.19.0.5", "192.168.1.10")) == plain
+    assert "JG_TRUSTED_PROXIES" in caplog.text and "web" in caplog.text
+    assert "192.168.1.10" not in caplog.text
+
+
+def test_client_key_uses_rightmost_untrusted_forwarded_value(private_proxies):
     direct = client_key(request_with("172.18.0.2", "9.9.9.9"))
     # The client can add values on the left. Only the right values are real.
     assert client_key(request_with("172.18.0.2", "1.2.3.4, 9.9.9.9")) == direct
@@ -379,12 +455,12 @@ def test_client_key_uses_rightmost_untrusted_forwarded_value():
     assert client_key(request_with("172.18.0.2", "1.2.3.4")) != direct
 
 
-def test_client_key_all_trusted_forwarded_uses_client_host():
+def test_client_key_all_trusted_forwarded_uses_client_host(private_proxies):
     plain = client_key(request_with("172.18.0.2"))
     assert client_key(request_with("172.18.0.2", "10.0.0.5, 192.168.1.1")) == plain
 
 
-def test_client_key_ipv4_mapped_peer_is_trusted():
+def test_client_key_ipv4_mapped_peer_is_trusted(private_proxies):
     mapped = client_key(request_with("::ffff:10.0.0.5", "9.9.9.9"))
     assert mapped == client_key(request_with("10.0.0.5", "9.9.9.9"))
     assert mapped != client_key(request_with("::ffff:10.0.0.5"))
@@ -404,7 +480,13 @@ def test_client_key_ignores_forwarded_for_from_other_hosts():
     assert plain != client_key(request_with("203.0.113.8"))
 
 
-def test_client_key_invalid_forwarded_for_uses_client_host():
+def test_client_key_uses_the_full_ipv6_address():
+    """Only the password delay uses the /64 network."""
+    first = client_key(request_with("2001:db8:0:1::1"))
+    assert first != client_key(request_with("2001:db8:0:1::2"))
+
+
+def test_client_key_invalid_forwarded_for_uses_client_host(private_proxies):
     plain = client_key(request_with("172.18.0.2"))
     assert client_key(request_with("172.18.0.2", "not-an-ip")) == plain
     assert client_key(request_with("172.18.0.2", "9.9.9.9, not-an-ip")) == plain
@@ -424,6 +506,29 @@ def test_trusted_proxies_setting_is_comma_separated(monkeypatch):
     monkeypatch.setenv("JG_TRUSTED_PROXIES", "10.1.0.0/16, 127.0.0.1/32")
     settings = Settings()
     assert settings.trusted_proxies == ["10.1.0.0/16", "127.0.0.1/32"]
+
+
+def test_trusted_proxies_can_be_a_host_name(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("JG_TRUSTED_PROXIES", "web, ::1")
+    assert Settings().trusted_proxies == ["web", "::1"]
+
+
+def test_trusted_proxies_has_a_safe_default(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("JG_TRUSTED_PROXIES", raising=False)
+    assert Settings().trusted_proxies == ["127.0.0.1/32"]
+
+
+@pytest.mark.parametrize("value", ["", " , ", "10.0.0/8", "10.0.0.300", "web/24", "a b"])
+def test_an_incorrect_trusted_proxies_value_gives_a_clear_error(monkeypatch, value):
+    from app.config import Settings
+
+    monkeypatch.setenv("JG_TRUSTED_PROXIES", value)
+    with pytest.raises(ValidationError, match="JG_TRUSTED_PROXIES"):
+        Settings()
 
 
 def test_no_word_fake_in_responses(client, db, published):

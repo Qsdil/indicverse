@@ -82,7 +82,7 @@ export function errorKey(error: unknown) {
   if (error.code === "csrf") return "staff.sessionChanged";
   if (error.code === "not_found") return "staff.itemNotFound";
   if (error.status === 422) return "staff.invalid";
-  return error.status === 429 ? "error.rateLimit" : "staff.server";
+  return error.status === 429 ? "staff.tooManyAttempts" : "staff.server";
 }
 
 /** Accept only an internal staff path. Give the staff start page for each other value. */

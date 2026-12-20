@@ -1,9 +1,12 @@
 import hashlib
 import hmac
 import ipaddress
+import logging
 import math
+import socket
 import time
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -11,16 +14,23 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.config import get_settings
-from app.db import get_engine
+from app.db import get_counter_engine
+from app.keys import derive_key
+
+log = logging.getLogger(__name__)
+
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 CLEANUP_INTERVAL = 60
 KEEP_WINDOWS = 2
+# Find the address of a proxy name again after this time. A container can get a new address.
+HOST_SECONDS = 10
 
 # Time of the last cleanup of old rows (monotonic clock).
 _last_cleanup = float("-inf")
 
 
-def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+def _address(value: str) -> Address:
     """Parse an address. An IPv4-mapped IPv6 address becomes its IPv4 address (Ruling R28)."""
     address = ipaddress.ip_address(value.strip())
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
@@ -28,13 +38,32 @@ def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
     return address
 
 
-def _is_trusted(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return any(
-        address.version == network.version and address in network
-        for network in (
-            ipaddress.ip_network(cidr, strict=False) for cidr in get_settings().trusted_proxies
+@lru_cache(maxsize=16)
+def _host_addresses(name: str, period: int) -> frozenset[Address]:
+    """Find the addresses of a host name. The cache keeps them for one period."""
+    try:
+        found = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
+    except OSError:
+        log.warning(
+            "JG_TRUSTED_PROXIES: the name %s has no address. "
+            "All the users behind this proxy share one rate limit.",
+            name,
         )
-    )
+        return frozenset()
+    return frozenset(_address(str(item[4][0])) for item in found)
+
+
+def _is_trusted(address: Address) -> bool:
+    for proxy in get_settings().trusted_proxies:
+        try:
+            network = ipaddress.ip_network(proxy, strict=False)
+        except ValueError:
+            if address in _host_addresses(proxy, int(time.monotonic() // HOST_SECONDS)):
+                return True
+        else:
+            if address.version == network.version and address in network:
+                return True
+    return False
 
 
 def _client_ip(request: Request) -> str:
@@ -60,11 +89,31 @@ def _client_ip(request: Request) -> str:
     return host
 
 
-def client_key(request: Request) -> str:
-    """Give the HMAC hex of the client IP and the UTC date. The IP is never stored."""
+def _daily_key(client: str) -> str:
+    """Give the HMAC hex of the client and the UTC date. The IP is never stored."""
     day = datetime.now(UTC).date().isoformat()
-    message = f"{_client_ip(request)}|{day}".encode()
-    return hmac.new(get_settings().secret_key.encode(), message, hashlib.sha256).hexdigest()
+    message = f"{client}|{day}".encode()
+    return hmac.new(derive_key("client-address"), message, hashlib.sha256).hexdigest()
+
+
+def client_key(request: Request) -> str:
+    """Give the key of the client IP for one day."""
+    return _daily_key(_client_ip(request))
+
+
+def client_network_key(request: Request) -> str:
+    """Give the key of the client IP for one day. One IPv6 network /64 is one client.
+
+    A client can usually use each address of its /64 network.
+    """
+    client = _client_ip(request)
+    try:
+        address = _address(client)
+    except ValueError:
+        return _daily_key(client)
+    if isinstance(address, ipaddress.IPv6Address):
+        client = str(ipaddress.IPv6Network((int(address), 64), strict=False))
+    return _daily_key(client)
 
 
 def _window(window_seconds: int) -> tuple[datetime, float]:
@@ -98,7 +147,7 @@ def check_rate(key: str, limit: int = 30, window_seconds: int = 60) -> bool:
     So the row lock does not stay while the request runs, and a 429 response still counts.
     """
     start, _ = _window(window_seconds)
-    with get_engine().begin() as connection:
+    with get_counter_engine().begin() as connection:
         count: int = connection.execute(
             text(
                 "INSERT INTO rate_counters (key_hash, window_start, count) "
@@ -112,11 +161,13 @@ def check_rate(key: str, limit: int = 30, window_seconds: int = 60) -> bool:
     return count <= limit
 
 
-def rate_limited_response(window_seconds: int = 60) -> JSONResponse:
+def rate_limited_response(window_seconds: int = 60, wait: int | None = None) -> JSONResponse:
+    """Give the 429 answer. Without a wait time, the client waits for the end of the window."""
+    seconds = retry_after(window_seconds) if wait is None else wait
     return JSONResponse(
         status_code=429,
         content={
             "error": {"code": "rate_limited", "message": "Too many requests. Try again later."}
         },
-        headers={"Retry-After": str(retry_after(window_seconds))},
+        headers={"Retry-After": str(seconds)},
     )

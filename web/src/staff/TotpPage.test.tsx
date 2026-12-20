@@ -62,7 +62,7 @@ describe("TotpPage", () => {
     expect(await heading("Set up your authenticator app")).toHaveFocus();
     await sendCode();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The code is not correct.");
+    expect(alert).toHaveTextContent("The code is not correct, or you used it before.");
     expect(alert).toHaveTextContent(help);
   });
 
@@ -108,6 +108,14 @@ describe("TotpPage", () => {
     expect(api.count("totp/confirm")).toBe(1);
   });
 
+  it("tells about the session, not the entry, when the first enrol request has an old token", async () => {
+    stubApi({ me: [toEnroll, toEnroll], "totp/enroll": errorAnswer(403, "csrf") });
+    renderAt("/staff/totp");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your session changed.");
+    expect(alert).not.toHaveTextContent("Check your entry");
+  });
+
   it("does not enrol a user who has TOTP", async () => {
     const api = stubApi({ me: toVerify });
     renderAt("/staff/totp");
@@ -122,7 +130,9 @@ describe("TotpPage", () => {
     const api = stubApi({ me: toVerify, "totp/verify": errorAnswer(400, "invalid_code") });
     renderAt("/staff/totp");
     await sendCode();
-    expect(await screen.findByRole("alert")).toHaveTextContent("The code is not correct.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The code is not correct, or you used it before.",
+    );
     expect(await code()).toHaveValue("");
     expect(await code()).toHaveFocus();
     expect(await code()).toBeInvalid();
@@ -155,7 +165,7 @@ describe("TotpPage", () => {
     stubApi({ me: toVerify, "totp/verify": errorAnswer(429, "rate_limited") });
     renderAt("/staff/totp");
     await sendCode();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Please wait one minute");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Wait a maximum of 15 minutes");
   });
 
   it("accepts a pasted code with a space and needs 6 digits", async () => {

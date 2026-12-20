@@ -2,11 +2,13 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete, event, select, text
 
+from app.errors import AppError
 from app.modules.audit.models import AuditEntry
 from app.modules.register.models import Edition, Source
 from app.modules.review.models import Approval, ReviewItem
+from app.modules.review.service import decide
 from app.modules.texts.models import Passage, Translation
 from tests.conftest import login_as, make_user
 
@@ -290,6 +292,27 @@ def test_get_one_shows_approvals(client, db, imported):
     assert [a["decision"] for a in body["approvals"]] == ["add_detail"]
     assert body["approvals"][0]["note"] == "A note."
     assert body["approvals"][0]["role"] == "reviewer"
+
+
+@pytest.mark.parametrize("role", ["reviewer", "expert"])
+def test_a_role_without_an_area_gives_no_approval(client, db, imported, role):
+    """An old row can have no area. It must not give the right to decide in all the areas."""
+    _, item = _item(db)
+    response = _decide(client, _login(client, db, role, area=None), item, "approve")
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+    assert db.execute(select(Approval)).first() is None
+
+
+def test_decide_reads_the_current_status(db, imported):
+    """An old object in the session must not hide the change of a different request."""
+    _, item = _item(db)
+    reviewer = make_user(db, "reviewer", area=AREA, totp=True)
+    db.execute(text("UPDATE review_items SET status = 'rejected' WHERE id = :id"), {"id": item.id})
+    assert item.status == "open"
+    with pytest.raises(AppError) as error:
+        decide(db, item.id, reviewer, "approve", None)
+    assert error.value.code == "not_open"
 
 
 def test_superadmin_with_expert_role_counts_as_expert(client, db, imported):

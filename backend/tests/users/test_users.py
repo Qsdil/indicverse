@@ -1,4 +1,5 @@
 import hashlib
+import importlib
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -8,7 +9,7 @@ from sqlalchemy import select, text
 from app.db import get_session
 from app.errors import register_error_handlers
 from app.modules.audit.models import AuditEntry
-from app.modules.auth.models import UserRole, UserSession
+from app.modules.auth.models import User, UserRole, UserSession
 from app.modules.users.models import ApiKey
 from app.modules.users.service import api_key_client
 from tests.conftest import login_as, make_user
@@ -225,3 +226,36 @@ def test_wrong_secret_with_real_prefix_rejected(db, client):
     key = _make_key(client, headers)["key"]
     bad = key[:-3] + ("aaa" if not key.endswith("aaa") else "bbb")
     assert _key_app(db).get("/who", headers={"X-API-Key": bad}).status_code == 401
+
+
+def test_the_audit_functions_get_no_secret(db, client, monkeypatch):
+    """The audit log keeps a hash of "before" and "after". So examine the values before the hash."""
+    calls = []
+    for module in ("app.modules.users.service", "app.modules.auth.service"):
+        real = importlib.import_module(module).record
+
+        def spy(session, *, real=real, **fields):
+            calls.append(fields)
+            return real(session, **fields)
+
+        monkeypatch.setattr(f"{module}.record", spy)
+    _, headers = _admin(db, client)
+    created = client.post("/api/v1/users", json=NEW_USER, headers=headers).json()
+    roles = {"roles": [{"role": "reader", "area": None}]}
+    client.put(f"/api/v1/users/{created['id']}/roles", json=roles, headers=headers)
+    client.post(f"/api/v1/users/{created['id']}/deactivate", json={}, headers=headers)
+    body = _make_key(client, headers)
+    client.post(f"/api/v1/api-keys/{body['id']}/revoke", json={}, headers=headers)
+    assert [call["action"] for call in calls] == [
+        "user.create",
+        "user.roles_change",
+        "user.deactivate",
+        "api_key.create",
+        "api_key.revoke",
+    ]
+    recorded = repr(calls)
+    secret = body["key"].split("_", 2)[2]
+    stored = [db.execute(select(ApiKey.key_hash)).scalar_one()]
+    stored += db.execute(select(User.password_hash)).scalars()
+    for value in (NEW_USER["password"], secret, *stored):
+        assert value not in recorded
