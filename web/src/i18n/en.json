@@ -91,6 +91,7 @@
       "register": "Register",
       "intake": "Intake",
       "review": "Review",
+      "reading": "Reading",
       "releases": "Releases",
       "audit": "Audit",
       "users": "Users"
@@ -371,6 +372,25 @@
       "dateOf": "Date of version {{version}}:",
       "rejectedReason": "Rejected. Reason:",
       "date": "Date:"
+    },
+    "reading": {
+      "heading": "Reading",
+      "edition": "Edition",
+      "chapter": "Chapter",
+      "verse": "Verse",
+      "open": "Open",
+      "start": "Select an edition to read it.",
+      "columns": "Show",
+      "image": "Page image",
+      "text": "Text",
+      "translation": "Translation",
+      "commentary": "Commentary",
+      "next": "Next verse",
+      "keys": "The right arrow key also opens the next verse.",
+      "missing": "This edition has no passage at {{place}}.",
+      "empty": "This edition has no approved passage here.",
+      "entries": "Dictionary entries for {{word}}",
+      "noEntry": "No dictionary has this word."
     },
     "releases": {
       "candidates": "Approved items",

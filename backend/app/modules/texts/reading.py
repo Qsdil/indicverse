@@ -7,7 +7,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, Select, func, select, tuple_
+from sqlalchemy import ColumnElement, Select, func, literal, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -67,13 +67,22 @@ def _read_key(value: str) -> Key:
 
 
 def read_edition(
-    session: Session, edition_code: str, chapter: int | None, after: str | None, limit: int
+    session: Session,
+    edition_code: str,
+    chapter: int | None,
+    verse: int | None,
+    after: str | None,
+    limit: int,
 ) -> ReadingPart:
     """Give the passages after a key, in the order of chapter, verse, and item.
 
     The key is the place of the last passage. It is not a count. So a new passage between two
     requests does not move the other passages.
+    With a chapter only, the answer has this chapter only. With a chapter and a verse, the answer
+    starts at this verse and continues into the later chapters.
     """
+    if verse is not None and chapter is None:
+        raise AppError(422, "invalid_verse", "A verse needs a chapter.")
     edition_id = None
     # PostgreSQL refuses a text with U+0000.
     if "\x00" not in edition_code:
@@ -82,13 +91,15 @@ def read_edition(
         ).scalar_one_or_none()
     if edition_id is None:
         raise AppError(404, "not_found", "The edition does not exist.")
-    place = tuple_(
+    numbers = (
         func.coalesce(Passage.chapter, MAX_INTEGER),
         func.coalesce(Passage.verse, MAX_INTEGER),
-        Passage.item_id,
     )
+    place = tuple_(*numbers, Passage.item_id)
     query = _latest(Passage, Passage.edition_id == edition_id)
-    if chapter is not None:
+    if verse is not None:
+        query = query.where(tuple_(*numbers) >= tuple_(literal(chapter), literal(verse)))
+    elif chapter is not None:
         query = query.where(Passage.chapter == chapter)
     if after is not None:
         query = query.where(place > _read_key(after))

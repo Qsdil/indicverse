@@ -242,12 +242,13 @@ class ReadingOut(BaseModel):
 def read_edition(
     edition_code: str,
     chapter: Annotated[int | None, Query(ge=0, le=reading.MAX_INTEGER)] = None,
+    verse: Annotated[int | None, Query(ge=0, le=reading.MAX_INTEGER)] = None,
     after: str | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     actor: User = staff,
     session: Session = DB_SESSION,
 ) -> ReadingOut:
-    part = reading.read_edition(session, edition_code, chapter, after, limit)
+    part = reading.read_edition(session, edition_code, chapter, verse, after, limit)
     items = []
     for passage in part.passages:
         item = ReadingItem.model_validate(passage)

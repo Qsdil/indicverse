@@ -226,6 +226,21 @@ def test_reading_one_chapter(shelf, staff):
     assert _read(staff, chapter=9) == {"items": [], "next": None}
 
 
+def test_reading_starts_at_a_verse_and_continues_into_the_next_chapter(shelf, staff):
+    for chapter, verse in [(1, 1), (2, 1), (2, 2), (2, 3), (3, 1)]:
+        shelf.passage(chapter, verse)
+    expected = [(2, 2), (2, 3), (3, 1)]
+    assert _numbers(_read(staff, chapter=2, verse=2)) == expected
+    items = _read_all(staff, chapter=2, verse=2, limit=1)
+    assert [(i["chapter"], i["verse"]) for i in items] == expected
+
+
+def test_a_verse_needs_a_chapter(shelf, staff):
+    response = staff.get(URL, params={"verse": 2})
+    assert (response.status_code, response.json()["error"]["code"]) == (422, "invalid_verse")
+    assert staff.get(URL, params={"chapter": 1, "verse": 2**31}).status_code == 422
+
+
 def test_the_limit_is_20_and_at_most_50(shelf, staff):
     for verse in range(1, 52):
         shelf.passage(1, verse)

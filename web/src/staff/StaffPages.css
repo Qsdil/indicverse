@@ -85,7 +85,8 @@
   color: var(--danger);
 }
 
-.button-secondary:disabled {
+.button-secondary:disabled,
+.button-secondary[aria-disabled="true"] {
   border-color: var(--rule);
   color: var(--ink-muted);
   cursor: not-allowed;
@@ -738,5 +739,126 @@
 @media (min-width: 1024px) {
   .staff-editor {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Reading: the parts of a passage stack in one column, and are side by side from 1024px. */
+.staff-reader-form,
+.staff-reader-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--staff-space-3);
+  margin: var(--staff-space-4) 0;
+}
+
+.staff-reader-form .staff-field {
+  flex: 1 1 100%;
+  max-width: 360px;
+}
+
+.staff-reader-form .staff-reader-number {
+  flex: 0 0 96px;
+}
+
+.staff-reader-columns {
+  gap: 0 var(--staff-space-4);
+  padding: 0;
+  border: 0;
+}
+
+.staff-reader-columns legend {
+  padding: 0;
+  font-weight: 700;
+}
+
+.staff-reader-columns label {
+  display: flex;
+  align-items: center;
+  gap: var(--staff-space-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.staff-reader-columns input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--rail-blue);
+}
+
+.staff-reader-passage {
+  margin-top: var(--staff-space-5);
+  padding-top: var(--staff-space-4);
+  border-top: 1px solid var(--rule);
+}
+
+.staff-reader-passage h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.staff-reader-parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--staff-space-5);
+  margin-top: var(--staff-space-3);
+}
+
+.staff-reader-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--staff-space-2);
+  overflow-wrap: anywhere;
+}
+
+.staff-reader-part h3,
+.staff-reader-part h4,
+.staff-reader-part p,
+.staff-reader-part ul {
+  margin: 0;
+}
+
+/* A word is a control in a line of text, so it looks as text until the user points at it. */
+.staff-word {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.staff-word:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.staff-word[aria-pressed="true"] {
+  background: var(--diff-mark);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.staff-entries {
+  display: grid;
+  gap: var(--staff-space-2);
+  padding: var(--staff-space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.staff-entries h4 {
+  font-size: var(--text-base);
+}
+
+@media (min-width: 1024px) {
+  .staff-reader-parts {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
   }
 }

@@ -6,6 +6,7 @@ import { IntakePage } from "./IntakePage";
 import { LoginPage } from "./LoginPage";
 import { PageTextPage } from "./PageTextPage";
 import { PageTitle } from "./PageTitle";
+import { ReadingPage } from "./ReadingPage";
 import { RegisterPage } from "./RegisterPage";
 import { ReleasesPage } from "./ReleasesPage";
 import { RequireStaff } from "./RequireStaff";
@@ -19,6 +20,7 @@ const PAGES: Record<StaffPage, ComponentType> = {
   register: RegisterPage,
   intake: IntakePage,
   review: ReviewPage,
+  reading: ReadingPage,
   releases: ReleasesPage,
   audit: AuditPage,
   users: UsersPage,
@@ -54,6 +56,7 @@ export function StaffRoutes() {
           <Route path="review" element={<GuardedPage page="review" />} />
           {/* Each staff role can read and save the text of a page. */}
           <Route path="pages/:pageId/text" element={<PageTextPage />} />
+          <Route path="reading" element={<GuardedPage page="reading" />} />
           <Route path="releases" element={<GuardedPage page="releases" />} />
           <Route path="audit" element={<GuardedPage page="audit" />} />
           <Route path="users" element={<GuardedPage page="users" />} />
