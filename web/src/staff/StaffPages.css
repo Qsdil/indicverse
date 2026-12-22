@@ -568,3 +568,58 @@
     min-height: 88px;
   }
 }
+
+/* Intake */
+.staff-main h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.staff-send {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--staff-space-3);
+}
+
+.staff-send .staff-table {
+  justify-self: stretch;
+}
+
+/* An issue is a full sentence, so it can use more than one line. */
+.staff-issue .staff-badge {
+  min-width: 20ch;
+  white-space: normal;
+}
+
+.staff-table td button {
+  white-space: nowrap;
+}
+
+.staff-pada {
+  display: block;
+}
+
+.staff-table td.staff-verse {
+  min-width: 16ch;
+  font-size: var(--verse-size-staff);
+}
+
+.staff-table td p {
+  margin: var(--staff-space-1) 0;
+}
+
+.staff-table td .button-secondary + .button-secondary {
+  margin-left: var(--staff-space-2);
+}
+
+.button-secondary[aria-pressed="true"] {
+  background: var(--rail-blue);
+  border-color: var(--rail-blue);
+  color: var(--on-rail-blue);
+}
+
+.staff-send input:disabled {
+  cursor: not-allowed;
+}

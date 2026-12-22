@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.modules.intake.models import Page
 from app.modules.jobs.models import Job
-from app.modules.jobs.service import JobFailed, enqueue
+from app.modules.jobs.service import JobFailed, enqueue, run_now
 from app.modules.ocr.cleanup import Image, Profile, clean
 from app.modules.ocr.engines import EngineError, OcrEngine, load_engine
 from app.modules.ocr.models import OcrRun
@@ -29,13 +29,17 @@ def start_ocr(session: Session, page_id: uuid.UUID) -> Job:
     """Queue the OCR of one page. The old results stay.
 
     If an OCR job of the page is not complete, give this job and add no second one. Two jobs at
-    the same time can give a result A and a result B that are not a pair.
+    the same time can give a result A and a result B that are not a pair. A job that waits for a
+    new attempt then starts now.
     """
     # With the lock, a second request waits. Then it finds the job of the first request.
     session.execute(select(Page.id).where(Page.id == page_id).with_for_update(key_share=True))
     query = job_of_page(page_id).where(Job.status.in_(("queued", "running")))
     waiting = session.execute(query.order_by(Job.created_at, Job.id).limit(1)).scalar_one_or_none()
-    return waiting or enqueue(session, "ocr_page", {"page_id": str(page_id)})
+    if waiting is None:
+        return enqueue(session, "ocr_page", {"page_id": str(page_id)})
+    run_now(session, waiting)
+    return waiting
 
 
 def queue_ocr(session: Session, file_id: uuid.UUID) -> int:
@@ -145,3 +149,23 @@ def latest_runs(session: Session, page_id: uuid.UUID) -> dict[str, OcrRun]:
     query = select(OcrRun).where(OcrRun.page_id == page_id).ext(distinct_on(OcrRun.slot))
     runs = session.execute(query.order_by(OcrRun.slot, OcrRun.created_at.desc(), OcrRun.id))
     return {run.slot: run for run in runs.scalars()}
+
+
+def problem_pages(session: Session, file_ids: list[uuid.UUID]) -> list[tuple[Page, Job]]:
+    """Give each page of these files that has a problem with its last OCR job.
+
+    The job failed, or it has an error and waits for a new attempt.
+    """
+    query = (
+        select(Page, Job)
+        .join(Job, Job.payload["page_id"].astext == sql_cast(Page.id, String))
+        .where(Job.type == "ocr_page", Page.file_id.in_(file_ids))
+        .ext(distinct_on(Page.id))
+        .order_by(Page.id, Job.created_at.desc(), Job.id)
+    )
+    found = [
+        (page, job)
+        for page, job in session.execute(query)
+        if job.status == "failed" or (job.status == "queued" and job.error)
+    ]
+    return sorted(found, key=lambda item: item[0].number)

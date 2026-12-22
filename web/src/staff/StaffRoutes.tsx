@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Route, Routes } from "react-router";
 import { AuditPage } from "./AuditPage";
+import { IntakePage } from "./IntakePage";
 import { LoginPage } from "./LoginPage";
 import { PageTitle } from "./PageTitle";
 import { RegisterPage } from "./RegisterPage";
@@ -15,6 +16,7 @@ import { UsersPage } from "./UsersPage";
 
 const PAGES: Record<StaffPage, ComponentType> = {
   register: RegisterPage,
+  intake: IntakePage,
   review: ReviewPage,
   releases: ReleasesPage,
   audit: AuditPage,
@@ -47,6 +49,7 @@ export function StaffRoutes() {
         <Route element={<StaffLayout />}>
           <Route index element={<Navigate to="/staff/register" replace />} />
           <Route path="register" element={<GuardedPage page="register" />} />
+          <Route path="intake" element={<GuardedPage page="intake" />} />
           <Route path="review" element={<GuardedPage page="review" />} />
           <Route path="releases" element={<GuardedPage page="releases" />} />
           <Route path="audit" element={<GuardedPage page="audit" />} />

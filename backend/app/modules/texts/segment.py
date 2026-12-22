@@ -8,10 +8,11 @@ from app.modules.audit.service import record
 from app.modules.auth.models import Area, User
 from app.modules.intake.models import Page
 from app.modules.intake.parsers import ParseResult
+from app.modules.intake.parsers.models import ParseIssue
 from app.modules.intake.parsers.plain import ends_in_verse, parse_lines, split_lines
 from app.modules.register.models import Edition, Source, SourceFile
 from app.modules.search.letters import has_letter
-from app.modules.texts.importer import import_texts
+from app.modules.texts.importer import MAX_PADA_LENGTH, MAX_PADAS, import_texts, over_limit
 from app.modules.texts.models import PassagePage
 from app.modules.texts.page_text import approved_text
 
@@ -44,6 +45,17 @@ def _starts_in_verse(session: Session, page_ids: dict[int, uuid.UUID], page_from
         if has_letter(version.text):
             return ends_in_verse(version.text)
     return False
+
+
+def add_limit_issues(result: ParseResult) -> ParseResult:
+    """Add an issue for each passage that the import refuses because of a limit."""
+    result.issues += [
+        # The text of the issue is the ref, so that the screen can find the passage.
+        ParseIssue(passage.line, "over_limit", passage.ref)
+        for passage in result.passages
+        if over_limit(passage.padas)
+    ]
+    return result
 
 
 def segment_pages(
@@ -81,13 +93,14 @@ def segment_pages(
         .join(Edition, Edition.source_id == Source.id)
         .where(Edition.id == file.edition_id)
     ).scalar_one()
-    return parse_lines(
+    result = parse_lines(
         lines,
         code,
         line_pages,
         cut_start=_starts_in_verse(session, page_ids, page_from),
         cut_end=page_to < max(file.page_count or 0, *page_ids),
     )
+    return add_limit_issues(result)
 
 
 def import_passages(
@@ -110,6 +123,12 @@ def import_passages(
             raise AppError(
                 422, "unknown_ref", "The file has no passage with this ref.", {"ref": ref}
             )
+        if over_limit(found[ref].padas):
+            message = (
+                f"The verse {ref} is over an import limit: {MAX_PADAS} lines, or "
+                f"{MAX_PADA_LENGTH} characters in a line."
+            )
+            raise AppError(422, "over_limit", message, {"ref": ref})
     edition = session.get_one(Edition, file.edition_id)
     passages = [
         {"ref": ref, "chapter": found[ref].chapter, "verse": found[ref].verse}

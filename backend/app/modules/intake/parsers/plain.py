@@ -1,4 +1,5 @@
 import re
+from collections.abc import Collection
 
 from app.modules.intake.parsers.models import ParsedPassage, ParseIssue, ParseResult
 from app.modules.search.letters import is_letter
@@ -40,17 +41,20 @@ def parse_lines(
     *,
     cut_start: bool = False,
     cut_end: bool = False,
+    gaps: Collection[int] = (),
 ) -> ParseResult:
     """Read verses from lines. The list `pages` gives the page number of each line.
 
     If cut_start is true, the first verse can start before the first line. If cut_end is true,
     the last verse can end after the last line. A cut verse gives the issue `check_text`.
+    A line number in `gaps` shows that text is missing there. The next verse is then a cut verse.
     """
     result = ParseResult()
     # Each item is a line number and the text of the line that is not in a verse yet.
     pending: list[tuple[int, str]] = []
     for number, line in enumerate(lines, start=1):
         rest = line
+        cut_start = cut_start or number in gaps
         while (candidate := _CANDIDATE.search(rest)) is not None:
             pending.append((number, rest[: candidate.start()]))
             rest = rest[candidate.end() :]

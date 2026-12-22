@@ -69,30 +69,45 @@ def _ancestors(node: _Node) -> list[_Node]:
     return found
 
 
-# In a line, these elements are not used. Their text goes to an issue.
-_NOT_USED = ("rdg", "note", "sic")
+# In a line, these elements are not used. The line then gives an issue.
+_NOT_USED = ("rdg", "note", "sic", "del")
+# The text of these elements stays. A person decides about it.
+_UNSURE = ("add", "unclear")
+# A group or a line in one of these elements is not a part of the verse.
+_NOT_IN_VERSE = ("rdg", "del")
 # A mark that is not a letter. A line with only marks has no text to see.
 _MARK_CHARS = "।॥|"
+
+
+def _is_not_used(node: _Node) -> bool:
+    """Tell if the text of the element is not the text of the source.
+
+    In a `choice`, the text of the source is in `orig`. So its `reg` is not used.
+    """
+    if node.name != "reg" or node.parent is None or node.parent.name != "choice":
+        return node.name in _NOT_USED
+    return any(isinstance(part, _Node) and part.name == "orig" for part in node.parent.parts)
 
 
 def _line(node: _Node) -> tuple[str, bool]:
     """Return the text of the node, with the spaces made one, and a flag.
 
-    The text has no `rdg`, `note`, or `sic`; a `corr` is used. The flag is true if the text of the
-    node has one of these elements, because a person must decide about it.
+    The text has no `rdg`, `note`, `sic`, `del`, or `reg` next to an `orig`; a `corr`, an `add`,
+    and an `unclear` are used. The flag is true if the node has or is in one of these elements,
+    because a person must decide about it.
     """
     found: list[str] = []
-    flag = False
+    flag = any(item.name in _UNSURE for item in [node, *_ancestors(node)])
     todo: list[str | _Node] = [node]
     while todo:
         item = todo.pop()
         if isinstance(item, str):
             found.append(item)
             continue
-        if item is not node and item.name in _NOT_USED:
+        if item is not node and _is_not_used(item):
             flag = True
             continue
-        flag = flag or item.name == "corr"
+        flag = flag or item.name in ("corr", *_UNSURE)
         todo.extend(reversed(item.parts))
     return " ".join("".join(found).split()), flag
 
@@ -121,8 +136,8 @@ def _has_letters(text: str) -> bool:
 def parse_tei(data: bytes, source_code: str) -> ParseResult:
     """Read verses from TEI. Each <lg> is a verse. Its <l> lines can be in a wrapper element.
 
-    A nested <lg> is a separate verse. An <lg> in an <rdg> is not a verse. Text in the body
-    outside each <lg> and <l> is an issue. A DOCTYPE is not allowed.
+    A nested <lg> is a separate verse. An <lg> in an <rdg> or a <del> is not a verse. Text in the
+    body outside each <lg> and <l> is an issue. A DOCTYPE is not allowed.
     """
     result = ParseResult()
     for node in _read_tree(data):
@@ -131,10 +146,10 @@ def parse_tei(data: bytes, source_code: str) -> ParseResult:
             if not any(item.name in ("l", "lg") for item in above) and _text(node):
                 result.issues.append(ParseIssue(node.line, "stray_line", _text(node)))
         elif node.name == "lg":
-            reading = next((item for item in above if item.name in ("rdg", "lg")), None)
-            if any(item.name == "rdg" for item in above):
-                # Only the lemma is used. A person decides about the text of a reading.
-                if reading is not None and reading.name == "rdg":
+            outer = next((item for item in above if item.name in (*_NOT_IN_VERSE, "lg")), None)
+            if any(item.name in _NOT_IN_VERSE for item in above):
+                # Only the lemma is used. A person decides about a reading or deleted text.
+                if outer is not None and outer.name in _NOT_IN_VERSE:
                     result.issues.append(ParseIssue(node.line, "check_text", _text(node)))
             else:
                 _read_group(node, source_code, result)
@@ -173,8 +188,9 @@ def _read_group(group: _Node, source_code: str, result: ParseResult) -> None:
             padas.append(text)
             if flag:
                 result.issues.append(ParseIssue(group.line, "check_text", text))
-        elif text.strip(_MARK_CHARS + " "):
-            result.issues.append(ParseIssue(group.line, "check_text", text))
+    for item, (text, flag) in zip(lines, line_texts, strict=True):
+        if not _has_letters(text) and (flag or text.strip(_MARK_CHARS + " ")):
+            result.issues.append(ParseIssue(group.line, "check_text", _text(item)))
     if not padas:
         result.issues.append(ParseIssue(group.line, "empty_verse", f"{name} {shown}".strip()))
         return
@@ -190,8 +206,8 @@ def _read_group(group: _Node, source_code: str, result: ParseResult) -> None:
 def _scan(group: _Node) -> tuple[list[_Node], list[str], list[_Node]]:
     """Read the group in document order, and skip nested <lg> groups.
 
-    Return the outer <l> lines, the text that is not in a line, and the <rdg> readings. Only the
-    lemma of an <app> is a line. A reading is not used.
+    Return the outer <l> lines, the text that is not in a line, and the elements that are not
+    used: each <rdg>, <del>, and <reg> next to an <orig>. Only the lemma of an <app> is a line.
     """
     lines: list[_Node] = []
     loose: list[str] = []
@@ -203,7 +219,7 @@ def _scan(group: _Node) -> tuple[list[_Node], list[str], list[_Node]]:
             loose.append(item)
         elif item.name == "l":
             lines.append(item)
-        elif item.name == "rdg":
+        elif item.name in _NOT_IN_VERSE or (item.name == "reg" and _is_not_used(item)):
             readings.append(item)
         elif item.name != "lg":
             todo.extend(reversed(item.parts))

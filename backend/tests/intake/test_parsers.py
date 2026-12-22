@@ -380,3 +380,70 @@ def test_plain_spaces_in_a_marker_do_not_change_the_result() -> None:
     result = parse_plain("क ॥ \u00a0 १.२ \u00a0 ॥\nख ॥ १.३", "BG")
     assert [(p.ref, p.padas) for p in result.passages] == [("BG 1.2", ["क"])]
     assert [(i.code, i.text) for i in result.issues] == [("bad_reference", "ख ॥ १.३")]
+
+
+@pytest.mark.parametrize("line", ["<l><note>x</note></l>", "<l>॥<sic>x</sic></l>"])
+def test_tei_line_with_only_a_note_or_sic_is_an_issue(line: str) -> None:
+    result = parse_tei(tei(f'<lg n="1.2"><l>अ</l>{line}</lg>'), "BG")
+    assert [p.padas for p in result.passages] == [["अ"]]
+    assert [issue.code for issue in result.issues] == ["check_text"]
+    assert "x" in result.issues[0].text
+
+
+def test_tei_choice_uses_orig_and_not_reg() -> None:
+    body = '<lg n="1.2"><l>अ <choice><orig>ब</orig><reg>क</reg></choice></l></lg>'
+    result = parse_tei(tei(body), "BG")
+    assert [p.padas for p in result.passages] == [["अ ब"]]
+    assert [issue.code for issue in result.issues] == ["check_text"]
+
+
+def test_tei_reg_without_orig_stays() -> None:
+    result = parse_tei(tei('<lg n="1.2"><l><choice><reg>क</reg></choice></l></lg>'), "BG")
+    assert [p.padas for p in result.passages] == [["क"]]
+    assert result.issues == []
+
+
+@pytest.mark.parametrize(
+    "lines",
+    ["<l>अ <del>ब</del></l>", "<l>अ</l><del><l>ब</l></del>", "<l>अ</l><l><del>ब</del></l>"],
+)
+def test_tei_deleted_text_is_not_in_the_verse(lines: str) -> None:
+    result = parse_tei(tei(f'<lg n="1.2">{lines}</lg>'), "BG")
+    assert [p.padas for p in result.passages] == [["अ"]]
+    assert [issue.code for issue in result.issues] == ["check_text"]
+
+
+@pytest.mark.parametrize("name", ["add", "unclear"])
+@pytest.mark.parametrize("shape", ["<l>अ <{0}>ब</{0}></l>", "<{0}><l>अ ब</l></{0}>"])
+def test_tei_added_or_unclear_text_stays_and_is_an_issue(name: str, shape: str) -> None:
+    result = parse_tei(tei(f'<lg n="1.2">{shape.format(name)}</lg>'), "BG")
+    assert [p.padas for p in result.passages] == [["अ ब"]]
+    assert [issue.code for issue in result.issues] == ["check_text"]
+
+
+def test_tei_a_deleted_group_is_not_a_verse() -> None:
+    result = parse_tei(tei('<del><lg n="1.2"><l>अ</l></lg></del>'), "BG")
+    assert result.passages == []
+    assert [issue.code for issue in result.issues] == ["check_text"]
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        # The verse 1.2 starts after the page with no text. Its start can be on that page.
+        ["अ ॥ १.१ ॥", "", "क ॥ १.२ ॥\nख ॥ १.३ ॥"],
+        # The verse 1.2 starts before the page with no text and ends after it.
+        ["अ ॥ १.१ ॥\nग", "", "क ॥ १.२ ॥\nख ॥ १.३ ॥"],
+    ],
+    ids=["starts-after", "across"],
+)
+def test_pdf_a_verse_at_a_page_with_no_text_is_an_issue(pages: list[str]) -> None:
+    result = parse_pdf_text(pages, "BG", ocr_pages=[2])
+    assert [p.ref for p in result.passages] == ["BG 1.1", "BG 1.2", "BG 1.3"]
+    assert [issue.code for issue in result.issues] == ["check_text"]
+    assert "अ" not in result.issues[0].text
+
+
+def test_pdf_an_empty_page_with_a_text_layer_is_not_an_issue() -> None:
+    result = parse_pdf_text(["अ ॥ १.१ ॥", "", "क ॥ १.२ ॥"], "BG")
+    assert result.issues == []

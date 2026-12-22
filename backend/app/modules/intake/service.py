@@ -17,10 +17,10 @@ from app.modules.intake.detect import classify_text_layer
 from app.modules.intake.models import Page
 from app.modules.intake.parsers import ParseResult, parse_pdf_text, parse_plain, parse_tei
 from app.modules.jobs.models import Job
-from app.modules.jobs.service import MAX_ATTEMPTS, enqueue, on_failure
+from app.modules.jobs.service import MAX_ATTEMPTS, enqueue, on_failure, run_now
 from app.modules.ocr.service import queue_ocr
 from app.modules.register.models import Edition, Source, SourceFile, file_path
-from app.modules.texts.segment import import_passages
+from app.modules.texts.segment import add_limit_issues, import_passages
 
 MAX_PAGES = 2000
 # A job reads only some pages and then queues the next job. So the user sees the progress, and the
@@ -31,10 +31,27 @@ ETEXT_TYPES = {"text/plain", "application/json", "application/xml"}
 
 
 def start_intake(session: Session, file: SourceFile) -> Job:
-    """Queue the intake of a file. A file that has all its pages does not change."""
-    file.intake_status = "queued"
-    file.intake_error = None
-    return enqueue(session, "intake_file", {"file_id": str(file.id)})
+    """Queue the intake of a file. A file that has all its pages does not change.
+
+    If an intake job of the file is not complete, give this job and add no second one.
+    """
+    # With the lock, a second request waits. Then it finds the job of the first request.
+    session.execute(
+        select(SourceFile.id).where(SourceFile.id == file.id).with_for_update(key_share=True)
+    )
+    query = select(Job).where(
+        Job.type == "intake_file",
+        Job.payload["file_id"].astext == str(file.id),
+        Job.status.in_(("queued", "running")),
+    )
+    waiting = session.execute(query.order_by(Job.created_at, Job.id).limit(1)).scalar_one_or_none()
+    if waiting is None or file.intake_status not in ("queued", "running"):
+        file.intake_status = "queued"
+        file.intake_error = None
+    if waiting is None:
+        return enqueue(session, "intake_file", {"file_id": str(file.id)})
+    run_now(session, waiting)
+    return waiting
 
 
 def _add_page(session: Session, file: SourceFile, source: Path, number: int) -> bool:
@@ -170,7 +187,8 @@ def parse_file(session: Session, file: SourceFile) -> Preview:
     ).scalar_one()
     if file.kind == "pdf_text":
         texts, ocr_pages = _pdf_text(session, file)
-        return Preview("pdf_text", parse_pdf_text(texts, code), ocr_pages)
+        result = add_limit_issues(parse_pdf_text(texts, code, ocr_pages))
+        return Preview("pdf_text", result, ocr_pages)
     if file.kind != "etext" or file.mime not in ("text/plain", "application/xml"):
         raise AppError(422, "unsupported_type", "No parser reads this type of file.")
     path = file_path(file, get_settings().storage_dir)
@@ -178,12 +196,12 @@ def parse_file(session: Session, file: SourceFile) -> Preview:
         raise AppError(404, "not_found", "The stored file is missing.")
     data = path.read_bytes()
     if file.mime == "application/xml":
-        return Preview("etext", parse_tei(data, code), [])
+        return Preview("etext", add_limit_issues(parse_tei(data, code)), [])
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise AppError(422, "invalid_text", "The text file is not UTF-8.") from None
-    return Preview("etext", parse_plain(text, code), [])
+    return Preview("etext", add_limit_issues(parse_plain(text, code)), [])
 
 
 def import_parsed(

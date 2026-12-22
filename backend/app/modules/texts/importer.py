@@ -47,8 +47,17 @@ def _has_letter(value: str) -> str:
 NoNul = Annotated[str, AfterValidator(_has_no_nul)]
 Text = Annotated[NoNul, Field(min_length=1), AfterValidator(_has_text)]
 Ref = Annotated[Text, Field(max_length=100)]
-Pada = Annotated[Text, Field(max_length=500), AfterValidator(_has_letter)]
-Padas = Annotated[list[Pada], Field(min_length=1, max_length=8)]
+# The import limits of a passage.
+MAX_PADAS = 8
+MAX_PADA_LENGTH = 500
+
+Pada = Annotated[Text, Field(max_length=MAX_PADA_LENGTH), AfterValidator(_has_letter)]
+Padas = Annotated[list[Pada], Field(min_length=1, max_length=MAX_PADAS)]
+
+
+def over_limit(padas: list[str]) -> bool:
+    """Tell if a passage has too many padas, or a pada that is too long for an import."""
+    return len(padas) > MAX_PADAS or any(len(pada) > MAX_PADA_LENGTH for pada in padas)
 
 
 class ImportModel(BaseModel):

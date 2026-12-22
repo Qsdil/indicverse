@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.jobs.models import Job
@@ -55,6 +55,19 @@ def enqueue(session: Session, type: str, payload: dict[str, Any]) -> Job:
     session.flush()
     session.refresh(job)
     return job
+
+
+def run_now(session: Session, job: Job) -> None:
+    """Start a waiting job now, because a person asked for it.
+
+    A worker locks the job that it runs. Skip that job, so that the request does not wait for it.
+    """
+    free = (
+        select(Job.id)
+        .where(Job.id == job.id, Job.status == "queued")
+        .with_for_update(skip_locked=True)
+    )
+    session.execute(update(Job).where(Job.id.in_(free)).values(run_after=func.now()))
 
 
 def _retry_time(attempts: int) -> ColumnElement[datetime]:

@@ -10,6 +10,8 @@ class ParsedPassage:
     page_number: int | None = None
     # The numbers of all the pages that have a part of the passage, in order.
     pages: list[int] = field(default_factory=list)
+    # The line number of the verse, for an issue that a later check adds.
+    line: int = field(default=0, compare=False)
 
 
 @dataclass
@@ -32,4 +34,5 @@ class ParseResult:
             self.issues.append(ParseIssue(line, "duplicate_ref", text))
         else:
             self._refs.add(passage.ref)
+            passage.line = line
             self.passages.append(passage)

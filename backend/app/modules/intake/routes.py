@@ -1,8 +1,8 @@
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -16,15 +16,27 @@ from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import Area, User
 from app.modules.intake import service
 from app.modules.intake.models import Page
+from app.modules.ocr.service import problem_pages
 from app.modules.register.models import Edition, SourceFile
 from app.modules.register.routes import FileOut
+from app.modules.texts.segment import segment_pages
 
 router = APIRouter(prefix="/api/v1", tags=["intake"])
 writer = Depends(require_roles("developer", "superadmin"))
 staff = Depends(require_roles("reviewer", "expert", "developer", "superadmin"))
 
 
+class OcrProblemOut(BaseModel):
+    page_id: uuid.UUID
+    page_number: int
+    # "failed", or "queued" for a job that waits for a new attempt.
+    status: str
+    error: str | None
+
+
 class IntakeFileOut(FileOut):
+    # Only the list of the files fills this field.
+    ocr_problems: list[OcrProblemOut] = []
     intake_status: str
     intake_error: str | None
     kind: str | None
@@ -66,6 +78,11 @@ class PreviewOut(BaseModel):
     ocr_pages: list[int]
 
 
+class RangeOut(BaseModel):
+    passages: list[ParsedPassageOut]
+    issues: list[ParseIssueOut]
+
+
 class ImportParsedIn(BaseModel):
     area: Area
     refs: list[str] = Field(min_length=1)
@@ -81,11 +98,20 @@ def _get_file(session: Session, file_id: uuid.UUID) -> SourceFile:
 @router.get("/files", response_model=list[IntakeFileOut])
 def list_files(
     edition: uuid.UUID, actor: User = staff, session: Session = DB_SESSION
-) -> list[SourceFile]:
+) -> list[IntakeFileOut]:
     if session.get(Edition, edition) is None:
         raise AppError(404, "not_found", "The edition does not exist.")
     query = select(SourceFile).where(SourceFile.edition_id == edition)
-    return list(session.execute(query.order_by(SourceFile.created_at, SourceFile.id)).scalars())
+    query = query.order_by(SourceFile.created_at, SourceFile.id)
+    files = [IntakeFileOut.model_validate(file) for file in session.execute(query).scalars()]
+    by_id = {file.id: file for file in files}
+    for page, job in problem_pages(session, list(by_id)):
+        by_id[page.file_id].ocr_problems.append(
+            OcrProblemOut(
+                page_id=page.id, page_number=page.number, status=job.status, error=job.error
+            )
+        )
+    return files
 
 
 @router.get("/files/{file_id}/pages", response_model=list[PageOut])
@@ -110,6 +136,19 @@ def parse_preview(
             "ocr_pages": preview.ocr_pages,
         }
     )
+
+
+@router.get("/files/{file_id}/passages", response_model=RangeOut)
+def range_preview(
+    file_id: uuid.UUID,
+    page_from: Annotated[int, Query(ge=1, le=service.MAX_PAGES)],
+    page_to: Annotated[int, Query(ge=1, le=service.MAX_PAGES)],
+    actor: User = staff,
+    session: Session = DB_SESSION,
+) -> RangeOut:
+    """Show the verses that POST /files/{file_id}/passages can import from these pages."""
+    result = segment_pages(session, file_id, page_from, page_to)
+    return RangeOut.model_validate(result, from_attributes=True)
 
 
 @router.post("/files/{file_id}/import-parsed", response_model=None)

@@ -6,11 +6,12 @@ import { ApiError, apiFetch, apiUpload, setCsrfToken } from "../api/client";
 export type StaffRole = "reviewer" | "expert" | "developer" | "superadmin";
 const STAFF_ROLES: string[] = ["reviewer", "expert", "developer", "superadmin"] satisfies StaffRole[];
 
-export type StaffPage = "register" | "review" | "releases" | "audit" | "users";
+export type StaffPage = "register" | "intake" | "review" | "releases" | "audit" | "users";
 
 /** The roles that the server permits for each page. */
 export const PAGE_ROLES: Record<StaffPage, StaffRole[]> = {
   register: ["reviewer", "expert", "developer", "superadmin"],
+  intake: ["reviewer", "expert", "developer", "superadmin"],
   review: ["reviewer", "expert", "developer", "superadmin"],
   releases: ["superadmin"],
   audit: ["developer", "superadmin"],
