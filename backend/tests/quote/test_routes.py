@@ -181,22 +181,26 @@ def storage(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_a_result_gives_its_public_page_images(client, db, published, storage):
-    first, second = add_page_images(db, storage, "BG 2.47", numbers=(12, 13))
+def test_a_result_gives_its_public_page_images(client, db, storage):
+    pages = []
+    publish_fixture(
+        db, FIXTURE, lambda: pages.extend(add_page_images(db, storage, "BG 2.47", numbers=(12, 13)))
+    )
     checked = post(client, {"text": BG_2_47}).json()["results"][0]
     by_reference = client.get("/api/v1/passages/public/BG/2/47").json()["results"][0]
-    urls = [f"/api/v1/public/page-images/{page.id}" for page in (first, second)]
+    urls = [f"/api/v1/public/page-images/{page.id}" for page in pages]
     for result in (checked, by_reference):
         assert (result["page_images"], result["page_numbers"]) == (urls, [12, 13])
     assert client.get(urls[0]).status_code == 200
 
 
-def test_the_response_does_not_need_queries_for_each_result(client, db, published, storage):
+def test_the_response_does_not_need_queries_for_each_result(client, db, storage):
     """m79: a paste can have many parts, and each one can have some results."""
     verses = json.loads(FIXTURE.read_text(encoding="utf-8"))["passages"]
     values = [" ".join(verse["padas"]) for verse in verses]
     assert len(values) == 3
-    add_page_images(db, storage, *[verse["ref"] for verse in verses])
+    refs = [verse["ref"] for verse in verses]
+    publish_fixture(db, FIXTURE, lambda: add_page_images(db, storage, *refs))
     connection = db.connection()
 
     def count_of(value, ui_language):

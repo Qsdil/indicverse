@@ -94,7 +94,10 @@ def import_texts_command(path: str, actor_email: str) -> int:
             return 1
         result = import_texts(session, data, actor, role)
         session.commit()
-        print(f"Imported {result.passages} passages and {result.translations} translations.")
+        print(
+            f"Imported {result.passages} passages, {result.translations} translations,"
+            f" and {result.commentaries} commentaries."
+        )
     return 0
 
 

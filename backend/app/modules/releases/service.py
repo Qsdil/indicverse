@@ -1,5 +1,6 @@
 import hashlib
 import uuid
+from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -19,6 +20,7 @@ from app.modules.texts.models import (
     TEXT_MODELS,
     Commentary,
     Passage,
+    PassagePage,
     PublicText,
     Translation,
     select_text,
@@ -76,6 +78,24 @@ def _passage_refs(
     )
     # A later row, with a lower version, replaces an earlier row.
     return {item_id: ref for item_id, ref in rows}
+
+
+def _page_links(
+    session: Session, passage_item_ids: Collection[uuid.UUID]
+) -> defaultdict[uuid.UUID, list[dict[str, Any]]]:
+    """Give the page links of each passage item, in the form of the manifest."""
+    links: defaultdict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
+    for item_id, page_id, position in session.execute(
+        select(PassagePage.passage_item_id, PassagePage.page_id, PassagePage.position)
+        # One array parameter, as in _passage_refs.
+        .where(
+            PassagePage.passage_item_id
+            == any_(literal(list(passage_item_ids), ARRAY(UUID(as_uuid=True))))
+        )
+        .order_by(PassagePage.position, PassagePage.page_id)
+    ):
+        links[item_id].append({"page_id": str(page_id), "position": position})
+    return links
 
 
 def _hash_content(row: PublicText, refs: dict[uuid.UUID, str]) -> str:
@@ -201,6 +221,7 @@ def create_release(
 
     at = datetime.now(UTC)
     refs = _refs_of(session, [row for _, row, _ in selected])
+    links = _page_links(session, passages_here)
     manifest = {
         "items": [
             {
@@ -208,6 +229,8 @@ def create_release(
                 "item_id": str(row.item_id),
                 "version": row.version,
                 "content_sha256": _hash_content(row, refs),
+                # The signature covers the page links. A later link gives no public image.
+                **({"pages": links[row.item_id]} if isinstance(row, Passage) else {}),
             }
             for item_type, row, _ in selected
         ],
@@ -263,11 +286,22 @@ def create_release(
 _ITEM_FORM = {"type": str, "item_id": str, "version": int, "content_sha256": str}
 
 
+# The type of each field of one page link of a passage.
+_LINK_FORM = {"page_id": str, "position": int}
+
+
+def _has_form(values: Any, form: dict[str, type]) -> bool:
+    return isinstance(values, list) and all(
+        isinstance(value, dict)
+        and all(isinstance(value.get(name), kind) for name, kind in form.items())
+        for value in values
+    )
+
+
 def _has_item_form(items: Any) -> bool:
-    return isinstance(items, list) and all(
-        isinstance(item, dict)
-        and all(isinstance(item.get(name), kind) for name, kind in _ITEM_FORM.items())
-        for item in items
+    # The releases of the earlier versions have no page links in the manifest.
+    return _has_form(items, _ITEM_FORM) and all(
+        _has_form(item.get("pages", []), _LINK_FORM) for item in items
     )
 
 
@@ -293,31 +327,38 @@ def _manifest_problem(release: Release) -> str | None:
     return None
 
 
-def signed_passages(session: Session, passages: Collection[Passage]) -> set[uuid.UUID]:
-    """Give the row ids of the passages whose text agrees with a signed manifest.
+def signed_passages(
+    session: Session, passages: Collection[Passage]
+) -> dict[uuid.UUID, set[tuple[str, int]]]:
+    """Give the passages whose text agrees with a signed manifest, and their signed page links.
 
+    Each key is the row id of a passage. Each link is a page id and a position. A release of an
+    earlier version has no page links, so its passages have an empty set.
     The column `valid` has the result of the last full check, at the start of the program. This
     function examines the signatures now. It uses one query.
     """
     if not passages:
-        return set()
+        return {}
     releases = session.execute(
         select(Release).where(
             Release.id.in_({row.release_id for row in passages}), Release.valid.is_(True)
         )
     ).scalars()
     signed = {
-        (release.id, item["item_id"], item["version"], item["content_sha256"])
+        (release.id, item["item_id"], item["version"], item["content_sha256"]): item.get(
+            "pages", []
+        )
         for release in releases
         if _manifest_problem(release) is None
         for item in release.manifest["items"]
         if item["type"] == "passage"
     }
-    return {
-        row.id
-        for row in passages
-        if (row.release_id, str(row.item_id), row.version, content_sha256(session, row)) in signed
-    }
+    found = {}
+    for row in passages:
+        key = (row.release_id, str(row.item_id), row.version, content_sha256(session, row))
+        if key in signed:
+            found[row.id] = {(link["page_id"], link["position"]) for link in signed[key]}
+    return found
 
 
 def _release_problem(session: Session, release: Release) -> str | None:

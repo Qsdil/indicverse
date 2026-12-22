@@ -91,6 +91,22 @@ The public page is <http://localhost:8080>. To use a different port, change `JG_
 
 The offline computer also needs the images. Use `docker save` and `docker load` to copy them.
 
+## The import format
+
+`import-texts` reads one JSON file. The file has these fields:
+
+- `edition_code` and `area`: mandatory.
+- `passages`: each one has `ref` and `padas`. `chapter` and `verse` are optional.
+- `translations`: each one has `ref`, `language`, `translator`, and `text`.
+- `commentaries`: each one has `ref`, `commentator`, `school`, `language`, and `text`.
+
+All the fields of a translation and of a commentary are mandatory.
+If you do not know the `school` of a commentary, write `Not stated`.
+The file must have a minimum of one passage, translation, or commentary.
+The fields `label`, `source_url`, `retrieved_at`, and `licence_note` are optional. They tell the
+origin of the file, and the import does not store them.
+Each other field stops the import. A field name that starts with `_` is a note.
+
 ## Import the sample
 
 The sample has 92 verses of the Bhagavad Gita, with an English translation of each verse.

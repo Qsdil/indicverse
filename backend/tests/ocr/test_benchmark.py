@@ -94,3 +94,48 @@ def test_cli_prints_json(tmp_path, monkeypatch, capsys):
 def test_cli_failure_gives_exit_code_1(tmp_path, capsys):
     assert cli.main(["ocr-benchmark", str(tmp_path)]) == 1
     assert "no pages" in capsys.readouterr().err
+
+
+def test_cli_absent_folder_gives_a_message(tmp_path, capsys):
+    assert cli.main(["ocr-benchmark", str(tmp_path / "absent")]) == 1
+    assert "is not a folder" in capsys.readouterr().err
+
+
+def test_a_byte_order_mark_is_not_an_error(tmp_path):
+    _page(tmp_path, "p1", "x")
+    (tmp_path / "p1.txt").write_text("कर्म a", encoding="utf-8-sig")
+    assert run_benchmark(tmp_path, FAKES)["fake_a"]["cer"] == 0
+
+
+def test_text_that_is_not_utf8_stops_with_the_file_name(tmp_path):
+    _page(tmp_path, "p1", "x")
+    (tmp_path / "p1.txt").write_bytes("कर्म".encode("utf-16"))
+    with pytest.raises(BenchmarkError, match=r"p1\.txt.*UTF-8"):
+        run_benchmark(tmp_path, FAKES)
+
+
+def test_an_image_name_can_end_with_capital_letters(tmp_path):
+    _page(tmp_path, "A", "x")
+    (tmp_path / "A.png").rename(tmp_path / "A.PNG")
+    assert run_benchmark(tmp_path, FAKES)["fake_a"]["pages"] == 1
+
+
+def test_two_images_for_one_text_stop(tmp_path):
+    _page(tmp_path, "A", "x")
+    (tmp_path / "A.PNG").write_bytes((tmp_path / "A.png").read_bytes())
+    with pytest.raises(BenchmarkError, match=r"A\.PNG.*A\.png"):
+        run_benchmark(tmp_path, FAKES)
+
+
+def test_two_engines_with_the_same_name_stop(tmp_path):
+    _page(tmp_path, "p1", "x")
+    with pytest.raises(BenchmarkError, match="fake_a"):
+        run_benchmark(tmp_path, [FAKES[0], FAKES[0]])
+
+
+@pytest.mark.parametrize("setting", ["wrong", "no.module:a", "tests.ocr.fake_engines:absent"])
+def test_cli_wrong_engine_setting_gives_a_message(tmp_path, monkeypatch, capsys, setting):
+    _page(tmp_path, "p1", "x")
+    monkeypatch.setattr(cli.get_settings(), "ocr_engine_a", setting)
+    assert cli.main(["ocr-benchmark", str(tmp_path)]) == 1
+    assert f"The OCR engine {setting!r} in the settings is not correct" in capsys.readouterr().err

@@ -24,6 +24,7 @@ from app.modules.register.models import Edition, Source
 from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.releases.service import (
+    _page_links,
     _passage_refs,
     create_release,
     list_candidates,
@@ -267,9 +268,11 @@ def test_content_tamper_is_excluded(db, imported, reviewer, releaser):
     assert _public_translation_ids(db) == set()
 
 
-def test_the_refs_of_many_passages_use_one_query_parameter(db):
+def test_the_queries_for_many_passages_use_one_parameter(db):
     """Postgres accepts 65,535 parameters. A release can have more texts than this (Minor 4)."""
-    assert _passage_refs(db, {uuid.uuid4() for _ in range(70_000)}) == {}
+    many = {uuid.uuid4() for _ in range(70_000)}
+    assert _passage_refs(db, many) == {}
+    assert _page_links(db, many) == {}
 
 
 def test_the_refs_of_known_passages_are_found(db, imported):

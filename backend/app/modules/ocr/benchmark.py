@@ -58,7 +58,17 @@ def wer(expected: str, actual: str) -> float:
 
 
 def _find_pairs(directory: Path) -> list[tuple[Path, Path]]:
-    images = {path.stem: path for path in directory.glob("*.png")}
+    if not directory.is_dir():
+        raise BenchmarkError(f"{directory} is not a folder.")
+    images: dict[str, Path] = {}
+    # The extension of an image can have capital letters, for example page.PNG.
+    for path in sorted(directory.iterdir()):
+        if path.suffix.lower() != ".png":
+            continue
+        if path.stem in images:
+            other = images[path.stem].name
+            raise BenchmarkError(f"The files {other} and {path.name} are for the same page.")
+        images[path.stem] = path
     texts = {path.stem: path for path in directory.glob("*.txt")}
     for name in sorted(images.keys() | texts.keys()):
         if name not in texts:
@@ -77,16 +87,25 @@ def run_benchmark(directory: Path, engine_paths: list[str]) -> dict[str, Any]:
     A failure of one page stops the function, so a bad page never leaves the numbers.
     """
     pairs = _find_pairs(directory)
-    engines = [load_engine(path) for path in engine_paths]
+    try:
+        engines = [load_engine(path) for path in engine_paths]
+    except ValueError as error:
+        raise BenchmarkError(str(error)) from error
     totals: dict[str, dict[str, Any]] = {}
     for engine in engines:
+        if engine.name in totals:
+            raise BenchmarkError(f"Two engines have the name {engine.name}. Give each one a name.")
         try:
             engine.version
         except Exception as error:
             raise BenchmarkError(f"Engine {engine.name}: {error}") from error
         totals[engine.name] = {"cer": [0, 0], "wer": [0, 0], "seconds": 0.0, "pages": []}
     for image_path, text_path in pairs:
-        expected = text_path.read_text(encoding="utf-8")
+        try:
+            # "utf-8-sig" removes the byte order mark that some editors write.
+            expected = text_path.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise BenchmarkError(f"{text_path.name}: the text is not UTF-8.") from error
         try:
             image = _read_page(image_path)
         except JobFailed as error:

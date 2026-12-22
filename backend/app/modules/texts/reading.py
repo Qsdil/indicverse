@@ -150,11 +150,12 @@ def _public_images(
 
     This is the only rule for a public page image. The edition of the page must be the edition of
     the passage, and it must permit the images. The passage must be released, and the signature of
-    its release must be correct now. The function uses two queries.
+    its release must be correct now. The signed manifest must have the link from the passage to
+    the page, so a new row in passage_pages makes no page public. The function uses two queries.
     """
     rows = session.execute(
         public_passages(session)
-        .add_columns(Page)
+        .add_columns(Page, PassagePage.position)
         .join(PassagePage, PassagePage.passage_item_id == Passage.item_id)
         .join(Page, Page.id == PassagePage.page_id)
         .join(SourceFile, SourceFile.id == Page.file_id)
@@ -166,11 +167,12 @@ def _public_images(
         )
         .order_by(PassagePage.position, Page.id)
     ).all()
-    signed = signed_passages(session, {passage for passage, _ in rows})
+    signed = signed_passages(session, {passage for passage, _, _ in rows})
     return [
         (passage.item_id, page, path)
-        for passage, page in rows
-        if passage.id in signed and (path := _image_file(page)) is not None
+        for passage, page, position in rows
+        if (str(page.id), position) in signed.get(passage.id, ())
+        and (path := _image_file(page)) is not None
     ]
 
 

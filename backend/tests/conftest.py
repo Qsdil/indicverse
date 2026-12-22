@@ -138,11 +138,11 @@ def login_as(client, user) -> dict[str, str]:
 BG_ALIASES = ["BG", "Gita", "Bhagavad Gita", "गीता", "भगवद्गीता"]
 
 
-def publish_fixture(db, path) -> None:
+def publish_fixture(db, path, before_release=lambda: None) -> None:
     """Import, approve, release, and embed the texts of a fixture file (Ruling R1).
 
     A developer imports, a reviewer approves, and a superadmin releases.
-    The embedding uses FakeEmbedder.
+    The embedding uses FakeEmbedder. The release signs the rows that `before_release` adds.
     """
     import json
 
@@ -191,6 +191,7 @@ def publish_fixture(db, path) -> None:
     for item in list(items):
         decide(db, item.id, reviewer, "approve", None)
         refs.append((item.item_type, item.item_id, item.version))
+    before_release()
     release = create_release(db, refs, releaser, None)
 
     # create_release queued one embed job for the release. Run it here and mark it done.

@@ -10,12 +10,12 @@ from app.modules.intake.models import Page
 from app.modules.register.models import Edition, Source, SourceFile
 from app.modules.releases import signing
 from app.modules.releases.models import Release
-from app.modules.releases.service import create_release, verify_all_releases
+from app.modules.releases.service import create_release, public_passages, verify_all_releases
 from app.modules.review.models import ReviewItem
 from app.modules.review.service import decide
 from app.modules.texts import reading
 from app.modules.texts.importer import import_texts
-from app.modules.texts.models import Passage, PassagePage
+from app.modules.texts.models import Passage, PassagePage, Translation
 from app.modules.texts.service import edit_passage
 from tests.conftest import make_user
 
@@ -328,6 +328,10 @@ BAD_ITEMS = {
     "item id not a text": lambda item: [{**item, "item_id": [item["item_id"]]}],
     "version not a number": lambda item: [{**item, "version": {}}],
     "no hash": lambda item: [{key: item[key] for key in item if key != "content_sha256"}],
+    "pages not a list": lambda item: [{**item, "pages": 1}],
+    "page link not a dict": lambda item: [{**item, "pages": ["x"]}],
+    "page id not a text": lambda item: [{**item, "pages": [{"page_id": [], "position": 1}]}],
+    "position not a number": lambda item: [{**item, "pages": [{"page_id": "x", "position": "1"}]}],
 }
 
 
@@ -365,3 +369,72 @@ def test_the_urls_do_not_read_the_embeddings(db, book):
         event.remove(connection, "before_cursor_execute", note)
     assert statements
     assert not [statement for statement in statements if "embedding" in statement]
+
+
+def _sign_again(db, release, change_item):
+    """Change each item of the manifest and sign it, as the program did or could do."""
+    manifest = {**release.manifest, "items": [change_item(i) for i in release.manifest["items"]]}
+    release.manifest = manifest
+    release.manifest_sha256 = signing.manifest_sha256(manifest)
+    release.signature = signing.sign(manifest)
+    db.flush()
+
+
+def test_the_manifest_signs_the_page_links_of_each_passage(db, book):
+    second = book.add_page(2)
+    db.add(PassagePage(passage_item_id=book.passage.item_id, page_id=second.id, position=2))
+    bare = book.add_passage(2)
+    data = {"edition_code": "T-1", "area": AREA}
+    data["translations"] = [{"ref": "T 1.1", "language": "en", "translator": "X", "text": "A."}]
+    import_texts(db, data, book.author, "developer")
+    translation = db.execute(select(Translation)).scalar_one()
+    book.approve(translation)
+    refs = [("passage", row.item_id, row.version) for row in (book.passage, bare)]
+    refs.append(("translation", translation.item_id, translation.version))
+    release = create_release(db, refs, book.releaser, None)
+    pages = {item["item_id"]: item.get("pages") for item in release.manifest["items"]}
+    assert pages == {
+        str(book.passage.item_id): [
+            {"page_id": str(book.page.id), "position": 1},
+            {"page_id": str(second.id), "position": 2},
+        ],
+        str(bare.item_id): [],
+        str(translation.item_id): None,
+    }
+
+
+def test_a_link_that_is_added_after_the_release_shows_no_image(client, db, book):
+    book.release()
+    page = book.add_page(2)
+    book.run(
+        "INSERT INTO passage_pages (passage_item_id, page_id, position) VALUES (:item, :page, 2)",
+        item=book.passage.item_id,
+        page=page.id,
+    )
+    assert not _is_public(client, db, book, page)
+    assert _is_public(client, db, book)
+    assert verify_all_releases(db) == []
+
+
+@pytest.mark.parametrize("change", ["page_id = :page", "position = 2"])
+def test_a_changed_link_shows_no_image(client, db, book, change):
+    book.release()
+    page = book.add_page(2)
+    book.run(
+        f"UPDATE passage_pages SET {change}", **({"page": page.id} if "page" in change else {})
+    )
+    assert not _is_public(client, db, book, page)
+    assert not _is_public(client, db, book)
+
+
+def test_a_release_from_before_the_page_links_has_no_public_image(client, db, book):
+    """Its texts stay public. A new release of the passage makes the images public."""
+    release = book.release()
+    _sign_again(db, release, lambda item: {k: v for k, v in item.items() if k != "pages"})
+    assert not _is_public(client, db, book)
+    assert verify_all_releases(db) == []
+    assert db.execute(public_passages(db)).scalars().all() == [book.passage]
+    new = edit_passage(db, book.passage.item_id, ["नव पाद ॥"], book.author, "superadmin")
+    book.approve(new)
+    book.release(new)
+    assert _is_public(client, db, book)

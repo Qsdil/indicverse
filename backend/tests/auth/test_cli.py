@@ -1,5 +1,6 @@
 import getpass
 import io
+import json
 import traceback
 from pathlib import Path
 
@@ -217,3 +218,16 @@ def test_an_import_refuses_an_actor_without_a_writer_role(db, capsys, import_fil
     assert capsys.readouterr().err == "The actor needs the role developer or superadmin.\n"
     assert db.execute(select(Passage)).first() is None
     assert _import_actor_roles(db) == []
+
+
+def test_an_import_prints_the_number_of_each_kind_of_text(db, capsys, import_file):
+    data = json.loads(Path(import_file).read_text(encoding="utf-8"))
+    note = {"commentator": "C", "school": "Not stated", "language": "en", "text": "A note."}
+    data["commentaries"] = [{"ref": data["passages"][0]["ref"], **note}]
+    Path(import_file).write_text(json.dumps(data), encoding="utf-8")
+    actor = make_user(db, "developer", area="gita_yoga", totp=True)
+    assert cli.main(["import-texts", import_file, "--actor-email", actor.email]) == 0
+    passages, translations = len(data["passages"]), len(data["translations"])
+    assert capsys.readouterr().out == (
+        f"Imported {passages} passages, {translations} translations, and 1 commentaries.\n"
+    )
