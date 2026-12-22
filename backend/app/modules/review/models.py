@@ -10,7 +10,7 @@ from app.db import Base
 
 ReviewStatus = Literal["open", "approved", "rejected", "replaced"]
 
-ItemType = Literal["passage", "translation", "commentary", "page_text"]
+ItemType = Literal["passage", "translation", "commentary", "page_text", "node", "link"]
 ITEM_TYPES = get_args(ItemType)
 DECISIONS = ("approve", "reject", "add_detail", "ask_expert")
 

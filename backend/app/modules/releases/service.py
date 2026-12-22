@@ -13,20 +13,19 @@ from app.errors import AppError
 from app.modules.audit.service import canonical_json, record
 from app.modules.auth.models import User
 from app.modules.jobs import service as jobs
+from app.modules.knowledge.models import ACTIVE_STATUSES, Link, Node
 from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import (
-    TEXT_MODELS,
-    Commentary,
-    Passage,
-    PassagePage,
-    PublicText,
-    Translation,
-    select_text,
-)
+from app.modules.review.service import REVIEWABLE, authors
+from app.modules.texts.models import Commentary, Passage, PassagePage, Translation
 
 LIST_LIMIT = 200
+type ReleaseRow = Passage | Translation | Commentary | Node | Link
+# The models and the signed content of the types that can be released.
+RELEASABLE: dict[str, Any] = {
+    name: kind for name, kind in REVIEWABLE.items() if kind.content is not None
+}
 
 
 def public_passages(session: Session) -> Select[Passage]:
@@ -98,40 +97,24 @@ def _page_links(
     return links
 
 
-def _hash_content(row: PublicText, refs: dict[uuid.UUID, str]) -> str:
-    content: dict[str, Any]
-    if isinstance(row, Passage):
-        content = {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
-    elif isinstance(row, Commentary):
-        content = {
-            "ref": refs.get(row.passage_item_id),
-            "commentator": row.commentator,
-            "school": row.school,
-            "language": row.language,
-            "text": row.text,
-        }
-    else:
-        content = {
-            "ref": refs.get(row.passage_item_id),
-            "language": row.language,
-            "translator": row.translator,
-            "text": row.text,
-        }
+def _hash_content(item_type: str, row: ReleaseRow, refs: dict[uuid.UUID, str]) -> str:
+    content = RELEASABLE[item_type].content(row, refs)
     return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
 
-def _refs_of(session: Session, rows: Iterable[PublicText]) -> dict[uuid.UUID, str]:
+def _refs_of(session: Session, rows: Iterable[ReleaseRow]) -> dict[uuid.UUID, str]:
     return _passage_refs(
-        session, {row.passage_item_id for row in rows if not isinstance(row, Passage)}
+        session,
+        {row.passage_item_id for row in rows if isinstance(row, Translation | Commentary)},
     )
 
 
-def content_sha256(session: Session, row: PublicText) -> str:
-    """Hash the public fields of a text row (Ruling R16)."""
-    return _hash_content(row, _refs_of(session, [row]))
+def content_sha256(session: Session, row: Passage) -> str:
+    """Hash the public fields of a passage row (Ruling R16)."""
+    return _hash_content("passage", row, _refs_of(session, [row]))
 
 
-def _check_independent(session: Session, item_type: str, row: PublicText, releaser: User) -> None:
+def _check_independent(session: Session, item_type: str, row: ReleaseRow, releaser: User) -> None:
     review = session.execute(
         select(ReviewItem).where(
             ReviewItem.item_type == item_type,
@@ -148,7 +131,7 @@ def _check_independent(session: Session, item_type: str, row: PublicText, releas
             )
         ).scalars()
     )
-    if releaser.id in {row.created_by, review.author_id} | approvers:
+    if releaser.id in {row.created_by} | authors(session, review) | approvers:
         raise AppError(
             403,
             "releaser_not_independent",
@@ -156,11 +139,11 @@ def _check_independent(session: Session, item_type: str, row: PublicText, releas
         )
 
 
-def _lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list[PublicText]:
-    model = TEXT_MODELS[item_type]
+def _lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list[ReleaseRow]:
+    model = RELEASABLE[item_type].model
     return list(
         session.execute(
-            select_text(model)
+            select(model)
             .where(model.item_id == item_id)
             .order_by(model.version)
             .with_for_update()
@@ -179,7 +162,7 @@ def create_release(
     """Sign a manifest of approved items and make the items public."""
     if not item_refs:
         raise AppError(422, "invalid_items", "The release needs one or more items.")
-    if any(item_type not in TEXT_MODELS for item_type, _, _ in item_refs):
+    if any(item_type not in RELEASABLE for item_type, _, _ in item_refs):
         raise AppError(422, "invalid_items", "An item type is not known.")
     keys = [(item_type, str(item_id)) for item_type, item_id, _ in item_refs]
     if len(set(keys)) != len(keys):
@@ -191,12 +174,14 @@ def create_release(
     for item_type, item_id, version in ordered:
         versions = _lock_versions(session, item_type, item_id)
         row = next((v for v in versions if v.version == version), None)
-        if row is None:
+        # A personal item of another user does not exist for the releaser.
+        hidden = isinstance(row, Node) and row.library == "personal" and row.owner_id != releaser.id
+        if row is None or hidden:
             raise AppError(404, "not_found", "An item does not exist.")
         selected.append((item_type, row, versions))
 
     for item_type, row, versions in selected:
-        released = [v.version for v in versions if v.status == "released"]
+        released = [v.version for v in versions if v.status in ACTIVE_STATUSES]
         if released and row.version <= max(released):
             raise AppError(409, "older_version", "A same or newer version of an item is released.")
     for item_type, row, _ in selected:
@@ -207,7 +192,7 @@ def create_release(
 
     passages_here = {row.item_id for item_type, row, _ in selected if item_type == "passage"}
     for _, row, _ in selected:
-        if isinstance(row, Passage) or row.passage_item_id in passages_here:
+        if not isinstance(row, Translation | Commentary) or row.passage_item_id in passages_here:
             continue
         public = session.execute(
             public_passages(session).where(Passage.item_id == row.passage_item_id).limit(1)
@@ -228,7 +213,7 @@ def create_release(
                 "type": item_type,
                 "item_id": str(row.item_id),
                 "version": row.version,
-                "content_sha256": _hash_content(row, refs),
+                "content_sha256": _hash_content(item_type, row, refs),
                 # The signature covers the page links. A later link gives no public image.
                 **({"pages": links[row.item_id]} if isinstance(row, Passage) else {}),
             }
@@ -253,7 +238,7 @@ def create_release(
     # Replace the old versions first. The unique index allows one released version (R19).
     for _, row, versions in selected:
         for other in versions:
-            if other.status == "released":
+            if other.status in ACTIVE_STATUSES:
                 other.status = "replaced"
     session.flush()
     for _, row, _ in selected:
@@ -266,7 +251,7 @@ def create_release(
     to_embed = [
         [item_type, str(row.item_id), row.version]
         for item_type, row, _ in selected
-        if item_type != "commentary"
+        if item_type in ("passage", "translation")
     ]
     if to_embed:
         jobs.enqueue(session, "embed_items", {"items": to_embed})
@@ -367,13 +352,13 @@ def _release_problem(session: Session, release: Release) -> str | None:
     if problem is not None:
         return problem
     manifest = release.manifest
-    # Read the texts with one query for each table. One query for each text is too slow.
+    # Read the items with one query for each table. One query for each item is too slow.
     actual = {
         (item_type, row.item_id, row.version): row
-        for item_type, model in TEXT_MODELS.items()
+        for item_type, kind in RELEASABLE.items()
         for row in session.execute(
-            select_text(model)
-            .where(model.release_id == release.id)
+            select(kind.model)
+            .where(kind.model.release_id == release.id)
             # Read the rows again. An old object in the session can be out of date.
             .execution_options(populate_existing=True)
         ).scalars()
@@ -382,11 +367,11 @@ def _release_problem(session: Session, release: Release) -> str | None:
     expected = set()
     try:
         for item in manifest["items"]:
-            if item["type"] not in TEXT_MODELS or not isinstance(item["version"], int):
+            if item["type"] not in RELEASABLE or not isinstance(item["version"], int):
                 return "The manifest does not have the correct form."
             key = (item["type"], uuid.UUID(item["item_id"]), item["version"])
             row = actual.get(key)
-            if row is None or _hash_content(row, refs) != item["content_sha256"]:
+            if row is None or _hash_content(item["type"], row, refs) != item["content_sha256"]:
                 return "A text does not match the manifest."
             expected.add(key)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -445,20 +430,29 @@ def list_releases(session: Session) -> list[dict[str, Any]]:
     return [present(release, name) for release, name in rows]
 
 
+def _ref(row: ReleaseRow, refs: dict[uuid.UUID, str]) -> str | None:
+    if isinstance(row, Node):
+        return row.code
+    if isinstance(row, Link):
+        return None
+    return row.ref if isinstance(row, Passage) else refs.get(row.passage_item_id)
+
+
 def list_candidates(session: Session) -> list[dict[str, Any]]:
     """List the approved items that are not released."""
-    found: list[tuple[str, PublicText]] = []
-    for item_type, model in TEXT_MODELS.items():
+    found: list[tuple[str, ReleaseRow]] = []
+    for item_type, kind in RELEASABLE.items():
+        model = kind.model
         # A version that is older than a released version can stay approved. It cannot be released.
         released = aliased(model)
         newer = (
             select(released.id)
-            .where(released.item_id == model.item_id, released.status == "released")
+            .where(released.item_id == model.item_id, released.status.in_(ACTIVE_STATUSES))
             .where(released.version >= model.version)
             .exists()
         )
         rows = session.execute(
-            select_text(model)
+            select(model)
             .where(model.status == "approved", ~newer)
             .order_by(model.created_at, model.id)
             .limit(LIST_LIMIT)
@@ -470,7 +464,7 @@ def list_candidates(session: Session) -> list[dict[str, Any]]:
             "type": item_type,
             "item_id": row.item_id,
             "version": row.version,
-            "ref": row.ref if isinstance(row, Passage) else refs.get(row.passage_item_id),
+            "ref": _ref(row, refs),
         }
         for item_type, row in found
     ]

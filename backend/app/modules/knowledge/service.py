@@ -1,0 +1,309 @@
+"""Versioned knowledge items. A shared item follows the review and release of the texts."""
+
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import Select, Sequence, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.db import breaks_constraint
+from app.errors import AppError
+from app.modules.audit.service import record
+from app.modules.auth.deps import user_roles
+from app.modules.auth.models import AREAS, ROLES, User
+from app.modules.engine.conditions import validate_expr
+from app.modules.knowledge.models import ACTIVE_STATUSES, NODE_TYPES, Library, Node
+from app.modules.knowledge.types import DATA_MODELS, is_storable
+from app.modules.releases.models import Release
+from app.modules.releases.service import public_passages
+from app.modules.review.models import ReviewItem
+from app.modules.review.service import open_item
+from app.modules.texts.models import Passage
+
+LIST_LIMIT = 200
+CODE_SEQUENCE = Sequence("node_code_seq")
+CODE_PREFIXES = {
+    "source": "SRC",
+    "passage": "PSG",
+    "word": "WORD",
+    "sense": "SENSE",
+    "entity": "ENT",
+    "claim": "CLAIM",
+    "rule": "RULE",
+    "principle": "PRIN",
+    "problem": "PROB",
+    "idea": "IDEA",
+    "question": "QUES",
+    "shelf": "SHELF",
+}
+# Ruling K19: these types have no health, money, or ritual advice. Their risk is normal.
+NORMAL_RISK_TYPES = {"source", "passage", "word", "sense", "entity", "question", "shelf"}
+# For the other types, the names of the other areas do not show clearly that they have no such
+# item. So only mathematics has a normal risk. A rule always has a high risk.
+LOW_RISK_AREAS = {"mathematics"}
+
+
+def risk_of(node_type: str, area: str) -> str:
+    if node_type in NORMAL_RISK_TYPES or (node_type != "rule" and area in LOW_RISK_AREAS):
+        return "normal"
+    return "high"
+
+
+def role_of(session: Session, user: User) -> str | None:
+    held = {role for role, _ in user_roles(session, user)}
+    return next((role for role in reversed(ROLES) if role in held), None)
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Give each key and each text of the data. Use no recursion, for data of any depth."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            pending += [*item, *item.values()]
+        elif isinstance(item, list):
+            pending += item
+
+
+def _passage_ids(value: Any) -> Iterator[uuid.UUID]:
+    if isinstance(value, dict):
+        if value.get("passage_item_id") is not None:
+            yield uuid.UUID(value["passage_item_id"])
+        for item in value.values():
+            yield from _passage_ids(item)
+
+
+def _checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Return the data with all the default values. Raise AppError if the data is not valid."""
+    # Examine the input first. An error detail with such a character also gives a server error.
+    if not all(map(is_storable, _strings(data))):
+        raise AppError(422, "invalid_data", "The data is not valid.")
+    try:
+        model = DATA_MODELS[node_type].model_validate(data)
+    except ValidationError as error:
+        detail = [
+            {"loc": item["loc"], "msg": item["msg"]}
+            for item in error.errors(include_url=False, include_input=False)
+        ]
+        raise AppError(422, "invalid_data", "The data is not valid.", {"detail": detail}) from None
+    for name in ("condition_expr", "exception_expr"):
+        expr = getattr(model, name, None)
+        if expr is not None:
+            validate_expr(expr)
+    result = model.model_dump(mode="json")
+    wanted = set(_passage_ids(result))
+    if wanted:
+        found = session.execute(
+            public_passages(session)
+            .with_only_columns(Passage.item_id)
+            .where(Passage.item_id.in_(wanted))
+        ).scalars()
+        if wanted - set(found):
+            raise AppError(
+                422, "passage_not_released", "A line refers to a passage that is not released."
+            )
+    # A passage of an evidence group can have no release. Then its group is not complete.
+    grouped = {uuid.UUID(i) for group in result.get("evidence_groups", []) for i in group}
+    if grouped:
+        known = session.execute(select(Passage.item_id).where(Passage.item_id.in_(grouped)))
+        if grouped - set(known.scalars()):
+            raise AppError(422, "unknown_passage", "An evidence group has an unknown passage.")
+    return result
+
+
+def _add(session: Session, row: Node, actor: User, action: str, risk: str) -> Node:
+    """Save the new version. Open its review, and write the audit row."""
+    session.add(row)
+    session.flush()
+    # A personal item is only for its owner. So it does not go into the review queue.
+    if row.library == "shared":
+        open_item(
+            session,
+            item_type="node",
+            item_id=row.item_id,
+            version=row.version,
+            area=row.area,
+            author_id=actor.id,
+            risk=risk,
+        )
+    personal = row.library == "personal"
+    record(
+        session,
+        actor_id=actor.id,
+        actor_role=role_of(session, actor),
+        action=action,
+        target_type="node",
+        target_id=str(row.item_id),
+        # The audit log of a personal item shows only the action, the actor, and the item id.
+        reason=None if personal else row.reason,
+        after=None if personal else {"code": row.code, "version": row.version, "library": "shared"},
+    )
+    return row
+
+
+def create_item(
+    session: Session,
+    *,
+    type: str,
+    label: str,
+    data: dict[str, Any],
+    area: str,
+    actor: User,
+    library: Library = "shared",
+    reason: str | None = None,
+) -> Node:
+    """Add version 1 of a new item."""
+    if type not in NODE_TYPES or area not in AREAS:
+        raise AppError(422, "invalid_data", "The type or the area is not known.")
+    checked = _checked_data(session, type, data)
+    number = session.execute(select(CODE_SEQUENCE.next_value())).scalar_one()
+    row = Node(
+        item_id=uuid.uuid4(),
+        version=1,
+        type=type,
+        code=f"{CODE_PREFIXES[type]}-{number:04d}",
+        label=label,
+        data=checked,
+        area=area,
+        status="draft",
+        library=library,
+        owner_id=actor.id if library == "personal" else None,
+        created_by=actor.id,
+        reason=reason,
+    )
+    return _add(session, row, actor, "knowledge.create", risk_of(type, area))
+
+
+def _visible(actor: User) -> Any:
+    return or_(Node.library == "shared", Node.owner_id == actor.id)
+
+
+def _stale_version() -> AppError:
+    return AppError(409, "stale_version", "A newer version of this item exists.")
+
+
+def new_version(
+    session: Session,
+    item_id: uuid.UUID,
+    base_version: int,
+    data: dict[str, Any],
+    actor: User,
+    reason: str | None,
+) -> Node:
+    """Add a new draft version. base_version is the version that the actor changed.
+
+    The old version stays as it is. But an open draft of a shared item gets the status replaced,
+    so that the review queue has only one version of the item.
+    """
+    latest = session.execute(
+        select(Node)
+        .where(Node.item_id == item_id, _visible(actor))
+        .order_by(Node.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if latest is None:
+        raise AppError(404, "not_found", "The item does not exist.")
+    if base_version != latest.version:
+        raise _stale_version()
+    checked = _checked_data(session, latest.type, data)
+    risk = risk_of(latest.type, latest.area)
+    replaced = None
+    review = session.execute(
+        select(ReviewItem)
+        .where(
+            ReviewItem.item_type == "node",
+            ReviewItem.item_id == item_id,
+            ReviewItem.version == latest.version,
+        )
+        # A decision holds the same lock. After the wait, read the result of the decision.
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if review is not None and review.status != "approved":
+        # A new version must not remove the request for an expert.
+        risk = "high" if review.risk == "high" else risk
+        if review.status == "open":
+            review.status = latest.status = "replaced"
+            replaced = review
+    row = Node(
+        item_id=item_id,
+        version=latest.version + 1,
+        type=latest.type,
+        code=latest.code,
+        label=latest.label,
+        data=checked,
+        area=latest.area,
+        status="draft",
+        library=latest.library,
+        owner_id=latest.owner_id,
+        created_by=actor.id,
+        reason=reason,
+    )
+    try:
+        with session.begin_nested():
+            _add(session, row, actor, "knowledge.new_version", risk)
+    except IntegrityError as error:
+        # A parallel request made the same version.
+        if breaks_constraint(error, "nodes_item_id_version_key"):
+            raise _stale_version() from None
+        raise
+    if replaced is not None:
+        record(
+            session,
+            actor_id=actor.id,
+            actor_role=role_of(session, actor),
+            action="review.replace",
+            target_type="review_item",
+            target_id=str(replaced.id),
+            after={"status": replaced.status, "new_version": row.version},
+        )
+    return row
+
+
+def public_nodes(session: Session) -> Select[Node]:
+    """Select the items of a shared answer: active, shared, and in a valid release."""
+    return (
+        select(Node)
+        .join(Release, Release.id == Node.release_id)
+        .where(
+            Node.status.in_(ACTIVE_STATUSES),
+            Node.library == "shared",
+            Release.valid.is_(True),
+        )
+    )
+
+
+def get_released(session: Session, item_id: uuid.UUID) -> Node | None:
+    """Give the active public version of an item, or None."""
+    return session.execute(
+        public_nodes(session).where(Node.item_id == item_id)
+    ).scalar_one_or_none()
+
+
+def list_items(
+    session: Session, actor: User, node_type: str | None, offset: int, shared: bool
+) -> list[Node]:
+    """List the newest version of each item. `shared` is False for a user who is not staff."""
+    query = select(Node).where(_visible(actor) if shared else Node.owner_id == actor.id)
+    if node_type:
+        query = query.where(Node.type == node_type)
+    query = query.ext(distinct_on(Node.item_id)).order_by(Node.item_id, Node.version.desc())
+    return list(session.execute(query.offset(offset).limit(LIST_LIMIT)).scalars())
+
+
+def list_versions(session: Session, code: str, actor: User) -> list[Node]:
+    """List the versions of an item. A personal item of another user does not exist."""
+    rows = list(
+        session.execute(
+            select(Node).where(Node.code == code, _visible(actor)).order_by(Node.version)
+        ).scalars()
+    )
+    if not rows:
+        raise AppError(404, "not_found", "The item does not exist.")
+    return rows

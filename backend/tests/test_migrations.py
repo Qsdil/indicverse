@@ -409,7 +409,7 @@ def test_the_dictionary_tables_go_up_down_and_up(empty_database):
 
 @pytest.mark.parametrize("old_head", ["0020", "0034"])
 def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head):
-    """The two branches start at 0018. Each old head can go to the one head 0035."""
+    """The two branches start at 0018. Each old head can go to the one head."""
     engine = empty_database
 
     def state():
@@ -426,12 +426,12 @@ def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head)
     _alembic(engine, "upgrade", old_head)
     assert state() == ([old_head], old_head == "0034", old_head == "0020")
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0036"], True, True)
+    assert state() == (["0039"], True, True)
     # A downgrade below the join removes only the join. The two old heads stay.
     _alembic(engine, "downgrade", old_head)
     assert state() == (["0020", "0034"], True, True)
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0036"], True, True)
+    assert state() == (["0039"], True, True)
 
 
 def test_the_issue_codes_column_goes_up_down_and_up(empty_database):
@@ -458,3 +458,64 @@ def test_the_issue_codes_column_goes_up_down_and_up(empty_database):
     assert "issue_codes" not in columns()
     _alembic(engine, "upgrade", "head")
     assert "issue_codes" in columns()
+
+
+def test_the_safety_rules_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def count():
+        with engine.connect() as connection:
+            return connection.execute(text("SELECT count(*) FROM safety_rules")).scalar_one()
+
+    _alembic(engine, "upgrade", "0037")
+    rules = count()
+    assert rules > 0
+    _alembic(engine, "downgrade", "0036")
+    assert "safety_rules" not in inspect(engine).get_table_names()
+    _alembic(engine, "upgrade", "0037")
+    assert count() == rules
+
+
+def test_the_nodes_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0038")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO review_items (item_type, item_id, version, area, author_id)"
+                " SELECT 'node', gen_random_uuid(), 1, 'mathematics', id FROM users;"
+                "INSERT INTO approvals (review_item_id, approver_id, role, decision)"
+                " SELECT review_items.id, users.id, 'reviewer', 'add_detail'"
+                " FROM review_items, users"
+            )
+        )
+    _alembic(engine, "downgrade", "0037")
+    assert "nodes" not in inspect(engine).get_table_names()
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM review_items")).scalar_one() == 0
+    _alembic(engine, "upgrade", "head")
+    assert "nodes" in inspect(engine).get_table_names()
+
+
+def test_the_links_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0039")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO review_items (item_type, item_id, version, area, author_id)"
+                " SELECT type, gen_random_uuid(), 1, 'mathematics', id FROM users,"
+                " (VALUES ('link'), ('node')) AS new (type);"
+                "INSERT INTO approvals (review_item_id, approver_id, role, decision)"
+                " SELECT id, author_id, 'reviewer', 'add_detail' FROM review_items"
+            )
+        )
+    _alembic(engine, "downgrade", "0038")
+    assert "links" not in inspect(engine).get_table_names()
+    with engine.connect() as connection:
+        query = "SELECT item_type FROM approvals JOIN review_items i ON i.id = review_item_id"
+        assert connection.execute(text(query)).scalars().all() == ["node"]
+    _alembic(engine, "upgrade", "head")
+    assert "links" in inspect(engine).get_table_names()

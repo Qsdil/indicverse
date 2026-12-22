@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     signing_key_path: str
     ollama_url: str = "http://ollama:11434"
     embed_model: str = "bge-m3"
+    # The LLM that makes facts from a query and puts a result into words.
+    llm_model: str = "qwen3:1.7b"
+    # The time limit in seconds for one answer of the LLM.
+    llm_timeout: float = Field(default=60, gt=0)
     # A public request waits this time for the embedding service. Then the answer tells that the
     # meaning search did not run.
     public_embed_seconds: float = Field(default=3, gt=0)

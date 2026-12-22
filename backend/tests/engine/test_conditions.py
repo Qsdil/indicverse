@@ -302,3 +302,10 @@ def test_a_very_large_integer_is_a_valid_value():
     validate_expr({"lt": ["x", big]})
     validate_expr({"eq": ["x", big]})
     validate_expr({"in": ["x", [big, 1]]})
+
+
+def test_a_long_in_list_is_rejected():
+    validate_expr({"in": ["fact", list(range(200))]})
+    with pytest.raises(AppError) as error:
+        validate_expr({"in": ["fact", list(range(201))]})
+    assert error.value.code == "invalid_condition"

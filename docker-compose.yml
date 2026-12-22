@@ -7,6 +7,8 @@ x-app-environment: &app-environment
   JG_SIGNING_KEY_PATH: ${JG_SIGNING_KEY_PATH:-/data/keys/release.pem}
   JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
   JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
+  JG_LLM_MODEL: ${JG_LLM_MODEL:-qwen3:1.7b}
+  JG_LLM_TIMEOUT: ${JG_LLM_TIMEOUT:-60}
   JG_OCR_ENGINE_A: ${JG_OCR_ENGINE_A:-app.modules.ocr.engines:tesseract_a}
   JG_OCR_ENGINE_B: ${JG_OCR_ENGINE_B:-app.modules.ocr.engines:tesseract_b}
   JG_OLLAMA_URL: http://ollama:11434

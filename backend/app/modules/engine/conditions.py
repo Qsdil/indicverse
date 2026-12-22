@@ -21,6 +21,8 @@ from app.errors import AppError
 
 MAX_DEPTH = 10
 MAX_PARTS = 200
+# A longer list in `in` uses much CPU time.
+MAX_IN_ITEMS = 200
 
 Value = Literal["true", "false", "unknown"]
 
@@ -98,7 +100,8 @@ def _child(path: str, step: str) -> str:
 def validate_expr(expr: Any) -> None:
     """Raise AppError(422, "invalid_condition") if the expression is not valid.
 
-    The error has the field `path` in `extra`. The limits are depth 10 and 200 parts.
+    The error has the field `path` in `extra`. The limits are depth 10, 200 parts, and 200 values
+    in one `in` list.
     """
     _validate(expr, "", 1, [0])
 
@@ -131,11 +134,9 @@ def _validate(expr: Any, path: str, depth: int, count: list[int]) -> None:
         elif op == "eq":
             if not _is_scalar(arg[1]):
                 raise _fail(path, "'eq' needs a string, a finite number, or a bool")
-        elif (
-            not isinstance(arg[1], list)
-            or not arg[1]
-            or not all(_is_scalar(item) for item in arg[1])
-        ):
+        elif not isinstance(arg[1], list) or not 0 < len(arg[1]) <= MAX_IN_ITEMS:
+            raise _fail(path, f"'in' needs a list of 1 to {MAX_IN_ITEMS} values")
+        elif not all(_is_scalar(item) for item in arg[1]):
             raise _fail(path, "'in' needs a list of strings, finite numbers, or bools")
     else:
         raise _fail(path, f"the operator '{op}' is not known")

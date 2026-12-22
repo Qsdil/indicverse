@@ -676,5 +676,6 @@ def test_the_check_of_a_release_does_not_need_a_query_for_each_text(
         assert verify_all_releases(db) == []
     finally:
         event.remove(connection, "before_cursor_execute", count)
-    # The releases, one query for each of the three text tables, and the references of the notes.
-    assert len(statements) == 5
+    # The releases, one query for each table of the three text types and of the knowledge items,
+    # and the references of the notes.
+    assert len(statements) == 7

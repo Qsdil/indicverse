@@ -130,14 +130,6 @@ TEXT_MODELS: dict[str, type[Passage] | type[Translation] | type[Commentary]] = {
     "commentary": Commentary,
 }
 
-# The types that need a review. A page text is never public, so it is not in TEXT_MODELS.
-REVIEW_MODELS: dict[
-    str, type[Passage] | type[Translation] | type[Commentary] | type[TextVersion]
-] = {
-    **TEXT_MODELS,
-    "page_text": TextVersion,
-}
-
 
 def select_text[Row: (PublicText, Passage | Translation | Commentary | TextVersion)](
     model: type[Row],

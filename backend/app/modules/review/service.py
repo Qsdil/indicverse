@@ -1,5 +1,6 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import case, func, select, tuple_
@@ -11,16 +12,10 @@ from app.modules.audit.service import record
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
 from app.modules.intake.models import Page
+from app.modules.knowledge.models import Link, Node
 from app.modules.register.models import Edition, SourceFile
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import (
-    REVIEW_MODELS,
-    Commentary,
-    Passage,
-    TextVersion,
-    Translation,
-    select_text,
-)
+from app.modules.texts.models import Commentary, Passage, TextVersion, Translation
 
 LIST_LIMIT = 50
 
@@ -75,30 +70,47 @@ def _lock(session: Session, review_item_id: uuid.UUID) -> ReviewItem:
     return item
 
 
-def _set_text_status(session: Session, item: ReviewItem, status: str) -> None:
-    model = REVIEW_MODELS[item.item_type]
+def _set_status(session: Session, item: ReviewItem, status: str) -> None:
+    model = REVIEWABLE[item.item_type].model
     row = session.execute(
-        select_text(model).where(model.item_id == item.item_id, model.version == item.version)
+        select(model).where(model.item_id == item.item_id, model.version == item.version)
     ).scalar_one()
     row.status = status
 
 
-def _authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
-    """Return the persons who cannot decide on the item because they made its text.
+def _item_author(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+    return {item.author_id}
 
-    A page text also has the authors of each version after the last approved version.
+
+def _page_text_authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+    """A page text also has the authors of each version after the last approved version."""
+    older = (TextVersion.item_id == item.item_id, TextVersion.version < item.version)
+    approved = select(func.coalesce(func.max(TextVersion.version), 0)).where(
+        *older, TextVersion.status == "approved"
+    )
+    query = select(TextVersion.created_by).where(
+        *older, TextVersion.version > approved.scalar_subquery()
+    )
+    return {item.author_id, *session.execute(query).scalars()}
+
+
+def _released_authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+    """A node or a link also has the authors of each version after the last released version.
+
+    A new version can have the data of an older draft. So its authors are also authors of the data.
     """
-    authors = {item.author_id}
-    if item.item_type == "page_text":
-        older = (TextVersion.item_id == item.item_id, TextVersion.version < item.version)
-        approved = select(func.coalesce(func.max(TextVersion.version), 0)).where(
-            *older, TextVersion.status == "approved"
-        )
-        query = select(TextVersion.created_by).where(
-            *older, TextVersion.version > approved.scalar_subquery()
-        )
-        authors.update(session.execute(query).scalars())
-    return authors
+    model = REVIEWABLE[item.item_type].model
+    older = (model.item_id == item.item_id, model.version < item.version)
+    released = select(func.coalesce(func.max(model.version), 0)).where(
+        *older, model.release_id.is_not(None)
+    )
+    query = select(model.created_by).where(*older, model.version > released.scalar_subquery())
+    return {item.author_id, *session.execute(query).scalars()}
+
+
+def authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+    """Return the persons who cannot decide on the item because they made its content."""
+    return REVIEWABLE[item.item_type].authors(session, item)
 
 
 def decide(
@@ -109,7 +121,7 @@ def decide(
     note: str | None,
 ) -> ReviewItem:
     item = _lock(session, review_item_id)
-    if approver.id in _authors(session, item):
+    if approver.id in authors(session, item):
         raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
     role = _approver_role(session, approver, item.area)
     if role is None:
@@ -139,10 +151,10 @@ def decide(
         item.required_approvals = 2
     elif decision == "reject":
         item.status = "rejected"
-        _set_text_status(session, item, "rejected")
+        _set_status(session, item, "rejected")
     elif decision == "approve" and _is_final(session, item):
         item.status = "approved"
-        _set_text_status(session, item, "approved")
+        _set_status(session, item, "approved")
     session.flush()
 
     record(
@@ -216,88 +228,124 @@ def _verses(
     }
 
 
-def _page_texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
-    wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == "page_text"}
-    if not wanted:
-        return {}
-    rows = session.execute(
-        select(
-            TextVersion.item_id,
-            TextVersion.version,
-            TextVersion.text,
-            TextVersion.origin,
-            Page.id,
-            Page.number,
-            SourceFile.file_name,
-        )
-        .join(Page, Page.id == TextVersion.page_id)
-        .join(SourceFile, SourceFile.id == Page.file_id)
-        .where(tuple_(TextVersion.item_id, TextVersion.version).in_(wanted))
-    )
+type Verses = dict[uuid.UUID, tuple[str, dict[str, Any]]]
+
+
+@dataclass
+class Related:
+    """The data of other tables that the review list needs. _texts reads it for all items."""
+
+    verses: Verses
+    # The number of the page and the name of its file, by the id of the page.
+    pages: dict[uuid.UUID, tuple[int, str]]
+    # The code of each node at an end of a link, by its item_id.
+    codes: dict[uuid.UUID, str]
+
+
+def _show_passage(session: Session, row: Passage, related: Related) -> dict[str, Any]:
+    return {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev, "iast": row.iast}
+
+
+def _show_translation(session: Session, row: Translation, related: Related) -> dict[str, Any]:
+    ref, passage = related.verses.get(row.passage_item_id, (None, None))
     return {
-        wanted[row.item_id, row.version]: {
-            "ref": None,
-            "text": row.text,
-            "origin": row.origin,
-            "page_id": row.id,
-            "page_number": row.number,
-            "file_name": row.file_name,
-        }
-        for row in rows
+        "ref": ref,
+        "language": row.language,
+        "translator": row.translator,
+        "text": row.text,
+        "passage": passage,
     }
+
+
+def _show_commentary(session: Session, row: Commentary, related: Related) -> dict[str, Any]:
+    ref, passage = related.verses.get(row.passage_item_id, (None, None))
+    return {
+        "ref": ref,
+        "commentator": row.commentator,
+        "school": row.school,
+        "language": row.language,
+        "text": row.text,
+        "passage": passage,
+    }
+
+
+def _show_node(session: Session, row: Node, related: Related) -> dict[str, Any]:
+    # The staff page shows "ref", "text", and "passage" for a type that it does not know.
+    return {
+        "ref": row.code,
+        "type": row.type,
+        "label": row.label,
+        "text": row.label,
+        "data": row.data,
+        "passage": None,
+    }
+
+
+def _show_link(session: Session, row: Link, related: Related) -> dict[str, Any]:
+    start, end = related.codes.get(row.from_item_id), related.codes.get(row.to_item_id)
+    return {
+        "ref": None,
+        "type": row.type,
+        "text": f"{start} {row.type} {end}",
+        "from_item_id": row.from_item_id,
+        "to_item_id": row.to_item_id,
+        "weight": row.weight,
+        "evidence_passage_id": row.evidence_passage_id,
+        "origin_source": row.origin_source,
+        "origin_version": row.origin_version,
+        "passage": None,
+    }
+
+
+def _show_page_text(session: Session, row: TextVersion, related: Related) -> dict[str, Any]:
+    number, file_name = related.pages[row.page_id]
+    return {
+        "ref": None,
+        "text": row.text,
+        "origin": row.origin,
+        "page_id": row.page_id,
+        "page_number": number,
+        "file_name": file_name,
+    }
+
+
+def _related(session: Session, rows: Sequence[Any]) -> Related:
+    passage_item_ids = {
+        row.passage_item_id for row in rows if isinstance(row, Translation | Commentary)
+    }
+    page_ids = {row.page_id for row in rows if isinstance(row, TextVersion)}
+    pages = {}
+    if page_ids:
+        query = select(Page.id, Page.number, SourceFile.file_name).join(
+            SourceFile, SourceFile.id == Page.file_id
+        )
+        pages = {
+            page_id: (number, file_name)
+            for page_id, number, file_name in session.execute(query.where(Page.id.in_(page_ids)))
+        }
+    ends = {i for row in rows if isinstance(row, Link) for i in (row.from_item_id, row.to_item_id)}
+    codes = {}
+    if ends:
+        # Each version of a node has the same code.
+        found = select(Node.item_id, Node.code).where(Node.item_id.in_(ends)).distinct()
+        codes = {item_id: code for item_id, code in session.execute(found)}
+    return Related(_verses(session, passage_item_ids) if passage_item_ids else {}, pages, codes)
 
 
 def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
     """Return the text of each item, by the id of the review item."""
-
-    def rows_of[Row: (Passage, Translation, Commentary)](
-        item_type: str, model: type[Row]
-    ) -> dict[uuid.UUID, Row]:
+    found: list[tuple[uuid.UUID, str, Any]] = []
+    for item_type, kind in REVIEWABLE.items():
         wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == item_type}
         if not wanted:
-            return {}
+            continue
+        model = kind.model
         rows = session.execute(
             select(model).where(tuple_(model.item_id, model.version).in_(wanted))
         ).scalars()
-        return {wanted[row.item_id, row.version]: row for row in rows}
-
-    out: dict[uuid.UUID, dict[str, Any]] = {
-        key: {
-            "ref": verse.ref,
-            "padas": verse.padas,
-            "text_dev": verse.text_dev,
-            "iast": verse.iast,
-        }
-        for key, verse in rows_of("passage", Passage).items()
-    }
-    out.update(_page_texts(session, items))
-    translations = rows_of("translation", Translation)
-    commentaries = rows_of("commentary", Commentary)
-    passage_item_ids = {row.passage_item_id for row in translations.values()}
-    passage_item_ids |= {row.passage_item_id for row in commentaries.values()}
-    verses: dict[uuid.UUID, tuple[str, dict[str, Any]]] = {}
-    if passage_item_ids:
-        verses = _verses(session, passage_item_ids)
-    for key, row in translations.items():
-        ref, passage = verses.get(row.passage_item_id, (None, None))
-        out[key] = {
-            "ref": ref,
-            "language": row.language,
-            "translator": row.translator,
-            "text": row.text,
-            "passage": passage,
-        }
-    for key, commentary in commentaries.items():
-        ref, passage = verses.get(commentary.passage_item_id, (None, None))
-        out[key] = {
-            "ref": ref,
-            "commentator": commentary.commentator,
-            "school": commentary.school,
-            "language": commentary.language,
-            "text": commentary.text,
-            "passage": passage,
-        }
-    return out
+        found += [(wanted[row.item_id, row.version], item_type, row) for row in rows]
+    related = _related(session, [row for _, _, row in found])
+    return {key: REVIEWABLE[item_type].show(session, row, related) for key, item_type, row in found}
 
 
 def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str, Any]]:
@@ -337,6 +385,79 @@ def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str
         }
         for item in items
     ]
+
+
+# The signed content of each type. A change of a form makes each old release not valid.
+def _passage_content(row: Passage, refs: dict[uuid.UUID, str]) -> dict[str, Any]:
+    return {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
+
+
+def _translation_content(row: Translation, refs: dict[uuid.UUID, str]) -> dict[str, Any]:
+    return {
+        "ref": refs.get(row.passage_item_id),
+        "language": row.language,
+        "translator": row.translator,
+        "text": row.text,
+    }
+
+
+def _commentary_content(row: Commentary, refs: dict[uuid.UUID, str]) -> dict[str, Any]:
+    return {
+        "ref": refs.get(row.passage_item_id),
+        "commentator": row.commentator,
+        "school": row.school,
+        "language": row.language,
+        "text": row.text,
+    }
+
+
+def _node_content(row: Node, refs: dict[uuid.UUID, str]) -> dict[str, Any]:
+    return {
+        "type": row.type,
+        "code": row.code,
+        "label": row.label,
+        "area": row.area,
+        "library": row.library,
+        "data": row.data,
+    }
+
+
+def _link_content(row: Link, refs: dict[uuid.UUID, str]) -> dict[str, Any]:
+    evidence = row.evidence_passage_id
+    return {
+        "type": row.type,
+        "from_item_id": str(row.from_item_id),
+        "to_item_id": str(row.to_item_id),
+        "weight": row.weight,
+        "evidence_passage_id": None if evidence is None else str(evidence),
+        "origin_source": row.origin_source,
+        "origin_version": row.origin_version,
+    }
+
+
+@dataclass(frozen=True)
+class ReviewableType:
+    """One item type of the review queue. Each row has item_id, version, status, and created_by."""
+
+    # A model class. The models have no common base with these columns, so the type is Any.
+    model: Any
+    # The text that the review list shows.
+    show: Callable[[Session, Any, Related], dict[str, Any]]
+    authors: Callable[[Session, ReviewItem], set[uuid.UUID]]
+    # The content that a release signs. It is None for a type that cannot be released.
+    content: Callable[[Any, dict[uuid.UUID, str]], dict[str, Any]] | None = None
+
+
+REVIEWABLE: dict[str, ReviewableType] = {
+    "passage": ReviewableType(Passage, _show_passage, _item_author, _passage_content),
+    "translation": ReviewableType(
+        Translation, _show_translation, _item_author, _translation_content
+    ),
+    "commentary": ReviewableType(Commentary, _show_commentary, _item_author, _commentary_content),
+    "page_text": ReviewableType(TextVersion, _show_page_text, _page_text_authors),
+    "node": ReviewableType(Node, _show_node, _released_authors, _node_content),
+    "link": ReviewableType(Link, _show_link, _released_authors, _link_content),
+}
 
 
 def present(session: Session, item: ReviewItem) -> dict[str, Any]:

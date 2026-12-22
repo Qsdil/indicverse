@@ -14,6 +14,8 @@ from app.errors import AppError, register_error_handlers
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.intake.routes import router as intake_router
+from app.modules.knowledge.routes import links_router
+from app.modules.knowledge.routes import router as knowledge_router
 from app.modules.ocr.routes import router as ocr_router
 from app.modules.quote.routes import router as quote_router
 from app.modules.register.routes import router as register_router
@@ -57,6 +59,8 @@ def create_app() -> FastAPI:
     app.include_router(audit_router)
     app.include_router(auth_router)
     app.include_router(intake_router)
+    app.include_router(knowledge_router)
+    app.include_router(links_router)
     app.include_router(ocr_router)
     app.include_router(quote_router)
     app.include_router(register_router)
