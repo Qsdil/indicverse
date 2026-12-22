@@ -1,5 +1,6 @@
 import json
 import math
+import ssl
 from pathlib import Path
 
 import httpx
@@ -141,3 +142,14 @@ def test_embed_items_uses_batches_of_16(db, imported):
     embed_items(db, {"items": items}, Counting())
     assert sizes and max(sizes) <= 16
     assert sum(sizes) == len({tuple(i) for i in items})
+
+
+def test_the_calls_read_the_certificates_only_one_time(monkeypatch):
+    """This needs 19 ms of processor time, and almost no address of the service uses TLS."""
+    made = []
+    make = ssl.create_default_context
+    monkeypatch.setattr(ssl, "create_default_context", lambda **kw: made.append(kw) or make(**kw))
+    for _ in range(3):
+        with pytest.raises(EmbedError):
+            OllamaEmbedder("http://127.0.0.1:9", "m").embed(["one"])
+    assert len(made) <= 1

@@ -46,7 +46,8 @@ class Passage(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    embedding = mapped_column(Vector(1024), nullable=True)
+    # The vector has 4 kB, and almost no code reads it. So a query of the row does not load it.
+    embedding = mapped_column(Vector(1024), nullable=True, deferred=True)
 
 
 class Translation(Base):
@@ -65,7 +66,7 @@ class Translation(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    embedding = mapped_column(Vector(1024), nullable=True)
+    embedding = mapped_column(Vector(1024), nullable=True, deferred=True)
 
 
 TEXT_MODELS: dict[str, type[Passage] | type[Translation]] = {

@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.modules.quote.params import get_params
-from app.modules.quote.service import CLOSE_LIMIT, nearest_texts
+from app.modules.quote.service import CLOSE_LIMIT, NearText, nearest_texts
 from app.modules.search.embed import BATCH_SIZE, Embedder
 
 
@@ -34,9 +34,9 @@ class SemanticReport:
     cases: list[dict[str, Any]]
 
 
-def _measure_case(session: Session, case: dict[str, Any], vector: list[float]) -> dict[str, Any]:
+def _measure_case(case: dict[str, Any], found: list[NearText]) -> dict[str, Any]:
     best: dict[str, float] = {}
-    for near in nearest_texts(session, vector):
+    for near in found:
         best[near.passage.ref] = max(near.similarity, best.get(near.passage.ref, -1.0))
     if not best:
         raise NoVectorsError
@@ -63,8 +63,8 @@ def measure_semantic(
         batch = cases[start : start + BATCH_SIZE]
         vectors = embedder.embed([case["input"] for case in batch])
         measured += [
-            _measure_case(session, case, vector)
-            for case, vector in zip(batch, vectors, strict=True)
+            _measure_case(case, found)
+            for case, found in zip(batch, nearest_texts(session, vectors), strict=True)
         ]
     real = [case for case in measured if case["expected_ref"] is not None]
     wrong = [case["best_similarity"] for case in measured if case["expected_ref"] is None]

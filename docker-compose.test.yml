@@ -1,6 +1,8 @@
 services:
   db-test:
     image: pgvector/pgvector:pg17
+    # The same value as in docker-compose.yml, so that a measurement gives the same speed.
+    command: ["postgres", "-c", "shared_buffers=768MB"]
     ports:
       - "5433:5432"
     environment:

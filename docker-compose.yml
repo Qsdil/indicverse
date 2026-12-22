@@ -8,12 +8,16 @@ x-app-environment: &app-environment
   JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
   JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
   JG_OLLAMA_URL: http://ollama:11434
+  JG_PUBLIC_EMBED_SECONDS: ${JG_PUBLIC_EMBED_SECONDS:-3}
   # Only the service web can give the address of a user. An empty value also gives web.
   JG_TRUSTED_PROXIES: ${JG_TRUSTED_PROXIES:-web}
 
 services:
   db:
     image: pgvector/pgvector:pg17
+    # The search indexes of 50,000 verses need 450 MB. With the usual 128 MB, Postgres reads them
+    # again for each quote. The value is for a machine with 8 GB of memory or more.
+    command: ["postgres", "-c", "shared_buffers=768MB"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: jg
@@ -79,6 +83,8 @@ services:
       JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
       # Without this, Ollama calls ollama.com at each start. A model download still works.
       OLLAMA_NO_CLOUD: "1"
+      # Keep the model in memory. The usual limit is 5 minutes, and a load can need a minute.
+      OLLAMA_KEEP_ALIVE: "-1"
     volumes:
       - ollama:/root/.ollama
     healthcheck:

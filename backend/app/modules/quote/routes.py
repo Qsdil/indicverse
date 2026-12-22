@@ -1,14 +1,17 @@
-from dataclasses import asdict
-from typing import Any, Literal
+import threading
+import uuid
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import DB_SESSION
-from app.errors import AppError
+from app.db import DB_SESSION, quote_slot
+from app.errors import NO_NUL, AppError
 from app.modules.auth.models import User
 from app.modules.quote.models import ConsentedAnswer
 from app.modules.quote.ratelimit import check_rate, client_key, rate_limited_response
@@ -27,44 +30,72 @@ MAX_RAW_TEXT = 10000
 CLIENT_LIMIT = 30
 API_KEY_LIMIT = 120
 WINDOW_SECONDS = 60
+# The highest value of a Postgres integer.
+MAX_INTEGER = 2**31 - 1
+# Python runs one thread at a time. The second check works while the first one waits for Postgres.
+# With 20 checks at the same time, 10 clients got 12 answers in each second. With 2, they got 15.
+PARALLEL_CHECKS = 2
+_turns = threading.BoundedSemaphore(PARALLEL_CHECKS)
 DEVANAGARI_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
 
 
 class QuoteIn(BaseModel):
-    text: str = Field(max_length=MAX_RAW_TEXT)
+    text: str = Field(max_length=MAX_RAW_TEXT, pattern=NO_NUL)
     ui_language: Literal["en", "hi"] = "en"
     consent: bool = False
 
 
-def _translation(session: Session, passage: Passage, ui_language: str) -> Translation | None:
-    for language in dict.fromkeys((ui_language, "en")):
-        row = session.execute(
-            public_translations(session)
-            .where(Translation.passage_item_id == passage.item_id, Translation.language == language)
-            .order_by(Translation.version.desc())
-            .limit(1)
-        ).scalar_one_or_none()
-        if row is not None:
-            return row
-    return None
+@dataclass(frozen=True)
+class _Details:
+    """The data of all the passages in an answer. One query reads each field."""
+
+    editions: dict[uuid.UUID, tuple[Edition, Source]]
+    translations: dict[tuple[uuid.UUID, str], Translation]
+    approvers: dict[tuple[uuid.UUID, int], str]
+
+    def translation(self, passage: Passage, ui_language: str) -> Translation | None:
+        """Give the translation in the language of the user, or else in English."""
+        for language in (ui_language, "en"):
+            row = self.translations.get((passage.item_id, language))
+            if row is not None:
+                return row
+        return None
 
 
-def _approver(session: Session, passage: Passage) -> str:
-    """Give the display name of the user whose latest approve decision is on this version."""
-    name = session.execute(
-        select(User.display_name)
-        .join(Approval, Approval.approver_id == User.id)
-        .join(ReviewItem, ReviewItem.id == Approval.review_item_id)
+def _details(session: Session, passages: Sequence[Passage], ui_language: str) -> _Details:
+    if not passages:
+        return _Details({}, {}, {})
+    items = {passage.item_id for passage in passages}
+    editions = session.execute(
+        select(Edition, Source)
+        .join(Source, Source.id == Edition.source_id)
+        .where(Edition.id.in_({passage.edition_id for passage in passages}))
+    )
+    translations = session.execute(
+        public_translations(session)
+        .where(
+            Translation.passage_item_id.in_(items), Translation.language.in_({ui_language, "en"})
+        )
+        .order_by(Translation.version)
+    ).scalars()
+    # The approver is the user whose latest approve decision is on the version.
+    approvers = session.execute(
+        select(ReviewItem.item_id, ReviewItem.version, User.display_name)
+        .join(Approval, ReviewItem.id == Approval.review_item_id)
+        .join(User, Approval.approver_id == User.id)
         .where(
             ReviewItem.item_type == "passage",
-            ReviewItem.item_id == passage.item_id,
-            ReviewItem.version == passage.version,
+            ReviewItem.item_id.in_(items),
             Approval.decision == "approve",
         )
-        .order_by(Approval.at.desc())
-        .limit(1)
-    ).scalar_one_or_none()
-    return name or NOT_STATED
+        .order_by(Approval.at)
+    )
+    # In each dict, a later row replaces an earlier row with the same key.
+    return _Details(
+        {edition.id: (edition, source) for edition, source in editions},
+        {(row.passage_item_id, row.language): row for row in translations},
+        {(item_id, version): name for item_id, version, name in approvers},
+    )
 
 
 def _nameboard(source: Source, passage: Passage) -> dict[str, Any]:
@@ -82,11 +113,10 @@ def _nameboard(source: Source, passage: Passage) -> dict[str, Any]:
     }
 
 
-def _result(session: Session, match: MatchResult, ui_language: str) -> dict[str, Any]:
+def _result(details: _Details, match: MatchResult, ui_language: str) -> dict[str, Any]:
     passage = match.passage
-    edition = session.get_one(Edition, passage.edition_id)
-    source = session.get_one(Source, edition.source_id)
-    shown = _translation(session, passage, ui_language)
+    edition, source = details.editions[passage.edition_id]
+    shown = details.translation(passage, ui_language)
     edition_data = {"code": edition.code, "title": edition.title, "year": edition.year}
     return {
         "ref": passage.ref,
@@ -105,7 +135,7 @@ def _result(session: Session, match: MatchResult, ui_language: str) -> dict[str,
         "credits": {
             "edition": edition.title,
             "translator": shown.translator if shown else NOT_STATED,
-            "approver": _approver(session, passage),
+            "approver": details.approvers.get((passage.item_id, passage.version), NOT_STATED),
             "version": passage.version,
         },
         "page_image_url": None,
@@ -116,12 +146,15 @@ def _result(session: Session, match: MatchResult, ui_language: str) -> dict[str,
 
 def build_response(session: Session, result: QuoteResult, ui_language: str) -> dict[str, Any]:
     """Build the public response body from a quote result."""
+    passages = [match.passage for match in result.all_results]
+    details = _details(session, passages, ui_language)
     return {
         "verdict": result.verdict,
         "input_script": result.input_script,
         "editions_searched": [asdict(edition) for edition in result.editions_searched],
-        "results": [_result(session, match, ui_language) for match in result.results],
+        "results": [_result(details, match, ui_language) for match in result.results],
         "input_too_short": result.input_too_short,
+        "semantic_skipped": result.semantic_skipped,
         "compared_text": result.compared_text,
         "parts": [
             {
@@ -130,7 +163,7 @@ def build_response(session: Session, result: QuoteResult, ui_language: str) -> d
                 "input_script": part.input_script,
                 "input_too_short": part.input_too_short,
                 "compared_text": part.compared_text,
-                "results": [_result(session, match, ui_language) for match in part.results],
+                "results": [_result(details, match, ui_language) for match in part.results],
             }
             for part in result.parts
         ],
@@ -158,7 +191,26 @@ def _rate_check(request: Request, session: Session) -> JSONResponse | None:
     return rate_limited_response(WINDOW_SECONDS)
 
 
-@router.post("/quote/check", response_model=None)
+class _WithoutTurn:
+    """Give the turn of this thread to a different one while the model works."""
+
+    def __init__(self, embedder: Embedder) -> None:
+        self.embedder = embedder
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        _turns.release()
+        try:
+            return self.embedder.embed(texts)
+        finally:
+            _turns.acquire()
+
+
+# The slot for a quote comes before the slot and the connection of get_session.
+@router.post(
+    "/quote/check",
+    response_model=None,
+    dependencies=[Depends(quote_slot, scope="function")],
+)
 def quote_check(
     body: QuoteIn,
     request: Request,
@@ -171,8 +223,11 @@ def quote_check(
     limited = _rate_check(request, session)
     if limited is not None:
         return limited
-    result = check_quote(session, text, embedder)
-    response = build_response(session, result, body.ui_language)
+    with _turns:
+        result = check_quote(session, text, _WithoutTurn(embedder))
+        response = build_response(session, result, body.ui_language)
+    if result.semantic_skipped:
+        request.app.state.model_loader.request()
     if body.consent:
         session.add(
             ConsentedAnswer(
@@ -187,9 +242,9 @@ def quote_check(
 
 @router.get("/passages/public/{source_code}/{chapter}/{verse}", response_model=None)
 def public_passage(
-    source_code: str,
-    chapter: int,
-    verse: int,
+    source_code: Annotated[str, Path(pattern=NO_NUL)],
+    chapter: Annotated[int, Path(ge=0, le=MAX_INTEGER)],
+    verse: Annotated[int, Path(ge=0, le=MAX_INTEGER)],
     request: Request,
     ui_language: Literal["en", "hi"] = "en",
     session: Session = DB_SESSION,

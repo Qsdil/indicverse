@@ -1,7 +1,8 @@
+import threading
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, delete, func, select, text
+from sqlalchemy import create_engine, delete, event, func, select, text
 from sqlalchemy.orm import Session
 
 from app.modules.jobs.models import Job
@@ -294,3 +295,30 @@ def test_error_text_has_no_nul_character(db):
     run_one(db, {"bad": handler})
     assert "\x00" not in job.error
     assert job.error == "ValueError: ab"
+
+
+def test_a_short_lock_of_a_second_worker_does_not_use_up_an_attempt():
+    """A second worker can hold the row for a moment, immediately after the first commit (m165)."""
+    own = create_engine(TEST_DATABASE_URL)
+    kind = f"moment-test-{uuid.uuid4().hex}"
+    calls = []
+    try:
+        with Session(own) as setup:
+            enqueue(setup, kind, {})
+            setup.commit()
+        with Session(own) as first, Session(own) as second:
+
+            def hold(session):
+                second.execute(select(Job).where(Job.type == kind).with_for_update())
+                threading.Timer(0.5, second.rollback).start()
+
+            event.listen(first, "after_commit", hold, once=True)
+            job = run_one(first, {kind: lambda s, p: calls.append(p)})
+            first.commit()
+            assert calls == [{}]
+            assert (job.status, job.attempts) == ("done", 1)
+    finally:
+        with Session(own) as cleanup:
+            cleanup.execute(delete(Job).where(Job.type == kind))
+            cleanup.commit()
+        own.dispose()

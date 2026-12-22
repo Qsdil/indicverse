@@ -12,6 +12,7 @@ from app.modules.audit.models import AuditEntry
 ZERO_HASH = "0" * 64
 # Fixed key for the transaction-level advisory lock that serializes writers.
 AUDIT_LOCK_KEY = 7_406_201_001
+VERIFY_ROWS = 1000
 
 
 def _json_value(value: object) -> str:
@@ -116,9 +117,15 @@ def record(
 
 
 def verify_chain(session: Session) -> bool:
-    """Recompute each row. Return False if a hash or a link does not match."""
+    """Recompute each row. Return False if a hash or a link does not match.
+
+    The function reads some rows at a time, because the table has no limit.
+    """
     expected_prev = ZERO_HASH
-    for row in session.execute(select(AuditEntry).order_by(AuditEntry.id)).scalars():
+    rows = session.execute(
+        select(AuditEntry).order_by(AuditEntry.id).execution_options(yield_per=VERIFY_ROWS)
+    )
+    for row in rows.scalars():
         if row.prev_hash != expected_prev:
             return False
         recomputed = _row_hash(

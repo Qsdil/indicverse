@@ -41,6 +41,7 @@ const found: QuoteCheckResponse = {
   editions_searched: [edition],
   results: [result],
   input_too_short: false,
+  semantic_skipped: false,
   parts: [],
   compared_text: null,
 };
@@ -501,6 +502,40 @@ describe("QuoteChecker", () => {
     expect(pageStatus()).toHaveTextContent(
       "परिणाम तैयार है: मिलता-जुलता पाठ। भाग: 2।",
     );
+  });
+});
+
+describe("QuoteChecker without the meaning search", () => {
+  const en = "The search by meaning did not run, so this result can be incomplete.";
+  const hi = "अर्थ के आधार पर खोज नहीं हो सकी, इसलिए यह परिणाम अधूरा हो सकता है।";
+
+  it.each([
+    ["a miss", notFound],
+    ["a close match", { ...found, verdict: "close_match" as const }],
+    ["a paste with parts", inParts("close_match", [partOf("a"), partOf("b", { verdict: "not_found", results: [] })])],
+  ])("tells it one time for %s", async (_, response) => {
+    stubFetch(async () => json({ ...response, semantic_skipped: true }));
+    render(<QuoteChecker />);
+    await submit();
+    expect(await screen.findByText(en)).toBeVisible();
+    expect(pageStatus()).toHaveTextContent(en);
+  });
+
+  it("tells it in Hindi", async () => {
+    await i18n.changeLanguage("hi");
+    stubFetch(async () => json({ ...notFound, semantic_skipped: true }));
+    render(<QuoteChecker />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: QUOTE } });
+    await userEvent.click(screen.getByRole("button", { name: "जाँचें" }));
+    expect(await screen.findByText(hi)).toBeVisible();
+  });
+
+  it("does not tell it after a complete search", async () => {
+    stubFetch(async () => json(notFound));
+    render(<QuoteChecker />);
+    await submit();
+    await screen.findByRole("heading", { name: "Not found in editions searched" });
+    expect(screen.queryByText(/search by meaning/)).not.toBeInTheDocument();
   });
 });
 

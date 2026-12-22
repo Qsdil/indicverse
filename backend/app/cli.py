@@ -16,7 +16,7 @@ from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
 from app.modules.auth.totp import encrypt_secret
 from app.modules.releases.signing import generate_key
-from app.modules.search.embed import Embedder, EmbedError, get_embedder
+from app.modules.search.embed import Embedder, EmbedError, get_worker_embedder, load_model
 from app.modules.testing.quote_set import QuoteSetReport, run_quote_set
 from app.modules.testing.semantic import NoVectorsError, SemanticReport, measure_semantic
 from app.modules.texts.importer import import_texts
@@ -95,10 +95,10 @@ def measure_command(path: str, measure: Measure) -> int:
     """Run a measurement with the cases of a file. Print the report as JSON."""
     with open(path, encoding="utf-8") as handle:
         cases = json.load(handle)["cases"]
-    embedder = get_embedder()
+    embedder = get_worker_embedder()
     try:
         # The quote check ignores an error of the embedder. A measurement must not.
-        embedder.embed(["test"])
+        load_model()
         with Session(get_engine()) as session:
             report = measure(session, cases, embedder)
     except EmbedError as error:

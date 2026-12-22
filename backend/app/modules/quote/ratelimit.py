@@ -53,16 +53,23 @@ def _host_addresses(name: str, period: int) -> frozenset[Address]:
     return frozenset(_address(str(item[4][0])) for item in found)
 
 
+@lru_cache(maxsize=64)
+def _network(proxy: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """Give the network of a trusted proxy, or None if the value is a host name."""
+    try:
+        return ipaddress.ip_network(proxy, strict=False)
+    except ValueError:
+        return None
+
+
 def _is_trusted(address: Address) -> bool:
     for proxy in get_settings().trusted_proxies:
-        try:
-            network = ipaddress.ip_network(proxy, strict=False)
-        except ValueError:
+        network = _network(proxy)
+        if network is None:
             if address in _host_addresses(proxy, int(time.monotonic() // HOST_SECONDS)):
                 return True
-        else:
-            if address.version == network.version and address in network:
-                return True
+        elif address.version == network.version and address in network:
+            return True
     return False
 
 

@@ -44,7 +44,8 @@
     "part": "Your quote is a part of this verse.",
     "short": "Your quote is too short for a sure result.",
     "reference": "You typed {{typed}}. This verse is {{ref}}.",
-    "compared": "The check used only this part of your text:"
+    "compared": "The check used only this part of your text:",
+    "noMeaningSearch": "The search by meaning did not run, so this result can be incomplete."
   },
   "editions": { "searched": "Editions searched", "item": "{{title}} (year: {{year}})" },
   "comparison": {

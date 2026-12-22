@@ -1,6 +1,6 @@
 import hashlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,28 +46,44 @@ def public_translations(session: Session) -> Select[Translation]:
     )
 
 
-def _passage_ref(session: Session, passage_item_id: uuid.UUID) -> str | None:
-    return session.execute(
-        select(Passage.ref)
-        .where(Passage.item_id == passage_item_id)
-        .order_by(Passage.version)
-        .limit(1)
-    ).scalar_one_or_none()
+def _passage_refs(
+    session: Session, passage_item_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """Give the reference of each passage, from its first version."""
+    if not passage_item_ids:
+        return {}
+    rows = session.execute(
+        select(Passage.item_id, Passage.ref)
+        .where(Passage.item_id.in_(passage_item_ids))
+        .order_by(Passage.version.desc())
+    )
+    # A later row, with a lower version, replaces an earlier row.
+    return {item_id: ref for item_id, ref in rows}
 
 
-def content_sha256(session: Session, row: Passage | Translation) -> str:
-    """Hash the public fields of a text row (Ruling R16)."""
+def _hash_content(row: Passage | Translation, refs: dict[uuid.UUID, str]) -> str:
     content: dict[str, Any]
     if isinstance(row, Passage):
         content = {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
     else:
         content = {
-            "ref": _passage_ref(session, row.passage_item_id),
+            "ref": refs.get(row.passage_item_id),
             "language": row.language,
             "translator": row.translator,
             "text": row.text,
         }
     return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
+
+
+def _refs_of(session: Session, rows: Iterable[Passage | Translation]) -> dict[uuid.UUID, str]:
+    return _passage_refs(
+        session, {row.passage_item_id for row in rows if isinstance(row, Translation)}
+    )
+
+
+def content_sha256(session: Session, row: Passage | Translation) -> str:
+    """Hash the public fields of a text row (Ruling R16)."""
+    return _hash_content(row, _refs_of(session, [row]))
 
 
 def _check_independent(
@@ -161,13 +177,14 @@ def create_release(
             )
 
     at = datetime.now(UTC)
+    refs = _refs_of(session, [row for _, row, _ in selected])
     manifest = {
         "items": [
             {
                 "type": item_type,
                 "item_id": str(row.item_id),
                 "version": row.version,
-                "content_sha256": content_sha256(session, row),
+                "content_sha256": _hash_content(row, refs),
             }
             for item_type, row, _ in selected
         ],
@@ -222,6 +239,18 @@ def _release_problem(session: Session, release: Release) -> str | None:
         return "The signature does not match the manifest."
     if signing.manifest_sha256(manifest) != release.manifest_sha256:
         return "The hash does not match the manifest."
+    # Read the texts with one query for each table. One query for each text is too slow.
+    actual = {
+        (item_type, row.item_id, row.version): row
+        for item_type, model in TEXT_MODELS.items()
+        for row in session.execute(
+            select_text(model)
+            .where(model.release_id == release.id)
+            # Read the rows again. An old object in the session can be out of date.
+            .execution_options(populate_existing=True)
+        ).scalars()
+    }
+    refs = _refs_of(session, actual.values())
     expected = set()
     try:
         if manifest["releaser_id"] != str(release.releaser_id):
@@ -232,30 +261,19 @@ def _release_problem(session: Session, release: Release) -> str | None:
         if "note" in manifest and manifest["note"] != release.note:
             return "The note does not match the manifest."
         for item in manifest["items"]:
-            model = TEXT_MODELS[item["type"]]
-            if not isinstance(item["version"], int):
+            if item["type"] not in TEXT_MODELS or not isinstance(item["version"], int):
                 return "The manifest does not have the correct form."
-            row = session.execute(
-                select_text(model).where(
-                    model.item_id == uuid.UUID(item["item_id"]),
-                    model.version == item["version"],
-                    model.release_id == release.id,
-                )
-            ).scalar_one_or_none()
-            if row is None or content_sha256(session, row) != item["content_sha256"]:
+            key = (item["type"], uuid.UUID(item["item_id"]), item["version"])
+            row = actual.get(key)
+            if row is None or _hash_content(row, refs) != item["content_sha256"]:
                 return "A text does not match the manifest."
-            expected.add((item["type"], row.id))
+            expected.add(key)
     except (KeyError, TypeError, ValueError, AttributeError):
         return "The manifest does not have the correct form."
     # No other row can claim this release.
-    actual = {
-        (item_type, row_id)
-        for item_type, model in TEXT_MODELS.items()
-        for row_id in session.execute(
-            select(model.id).where(model.release_id == release.id)
-        ).scalars()
-    }
-    return None if actual == expected else "The release has a text that is not in the manifest."
+    return (
+        None if actual.keys() == expected else "The release has a text that is not in the manifest."
+    )
 
 
 def verify_all_releases(session: Session) -> list[uuid.UUID]:
@@ -308,7 +326,7 @@ def list_releases(session: Session) -> list[dict[str, Any]]:
 
 def list_candidates(session: Session) -> list[dict[str, Any]]:
     """List the approved items that are not released."""
-    result = []
+    found: list[tuple[str, Passage | Translation]] = []
     for item_type, model in TEXT_MODELS.items():
         rows = session.execute(
             select_text(model)
@@ -316,11 +334,14 @@ def list_candidates(session: Session) -> list[dict[str, Any]]:
             .order_by(model.created_at, model.id)
             .limit(LIST_LIMIT)
         ).scalars()
-        for row in rows:
-            ref = (
-                row.ref if isinstance(row, Passage) else _passage_ref(session, row.passage_item_id)
-            )
-            result.append(
-                {"type": item_type, "item_id": row.item_id, "version": row.version, "ref": ref}
-            )
-    return result
+        found += [(item_type, row) for row in rows]
+    refs = _refs_of(session, [row for _, row in found])
+    return [
+        {
+            "type": item_type,
+            "item_id": row.item_id,
+            "version": row.version,
+            "ref": row.ref if isinstance(row, Passage) else refs.get(row.passage_item_id),
+        }
+        for item_type, row in found
+    ]

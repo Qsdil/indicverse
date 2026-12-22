@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import DB_SESSION
-from app.errors import AppError
+from app.errors import NO_NUL, AppError
 from app.modules.audit.service import record
 from app.modules.auth.attempts import active_delay, clear_attempts, start_attempt
 from app.modules.auth.deps import COOKIE_NAME, current_user, user_roles
@@ -50,7 +50,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 class LoginIn(BaseModel):
-    email: str = Field(max_length=320)
+    email: str = Field(max_length=320, pattern=NO_NUL)
     password: str = Field(max_length=1024)
 
 

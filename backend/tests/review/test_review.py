@@ -409,12 +409,16 @@ def test_list_and_decision_also_show_the_verse(client, db, imported):
     assert answer["text"]["passage"]["text_dev"] == passage.text_dev
 
 
-def test_list_reads_the_verse_with_one_query_for_each_item(client, db, imported):
+def test_the_list_does_not_need_a_query_for_each_item(client, db, imported):
+    """m47: a list can have 200 items. Each text type and the decisions need one query."""
+    _, item = _item(db)
     headers = _login(client, db, "reviewer")
+    for note in ("first", "second"):
+        _decide(client, headers, item, "add_detail", note)
     statements = []
 
     def count(conn, cursor, statement, *rest):
-        if "FROM passages" in statement:
+        if any(f"FROM {name}" in statement for name in ("passages", "translations", "approvals")):
             statements.append(statement)
 
     connection = db.connection()
@@ -424,7 +428,13 @@ def test_list_reads_the_verse_with_one_query_for_each_item(client, db, imported)
     finally:
         event.remove(connection, "before_cursor_execute", count)
     assert len(items) == 6
-    assert len(statements) == 6
+    # The decisions, the verses to review, the translations, and the verses of the translations.
+    assert len(statements) == 4
+    for one in items:
+        assert one == client.get(f"/api/v1/review/{one['id']}", headers=headers).json()
+    notes = {one["id"]: [a["note"] for a in one["approvals"]] for one in items}
+    assert notes.pop(str(item.id)) == ["first", "second"]
+    assert list(notes.values()) == [[]] * 5
 
 
 def test_an_unknown_filter_gives_422(client, db, imported):

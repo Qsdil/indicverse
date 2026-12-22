@@ -379,8 +379,11 @@ export function QuoteChecker() {
     if (tooShort) return t("quote.tooShort");
     const verdict = t(`verdict.name.${response.verdict}`);
     const { parts, results } = response;
-    if (parts.length > 0) return t("quote.readyParts", { verdict, total: parts.length });
-    return t("quote.ready", { verdict, total: results.length });
+    const ready =
+      parts.length > 0
+        ? t("quote.readyParts", { verdict, total: parts.length })
+        : t("quote.ready", { verdict, total: results.length });
+    return response.semantic_skipped ? `${ready} ${t("note.noMeaningSearch")}` : ready;
   }
 
   return (
@@ -446,6 +449,7 @@ export function QuoteChecker() {
       <p role="status" className={tooShort ? "quote-notice" : "visually-hidden"}>
         {announcement()}
       </p>
+      {response?.semantic_skipped ? <p className="result-note">{t("note.noMeaningSearch")}</p> : null}
       {response && !tooShort ? <Results response={response} lang={lang} /> : null}
     </main>
   );

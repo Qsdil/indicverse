@@ -1,11 +1,14 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from anyio import to_thread
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import DB_SESSION, get_engine
 from app.errors import AppError, register_error_handlers
 from app.modules.audit.routes import router as audit_router
@@ -17,6 +20,10 @@ from app.modules.releases.routes import router as releases_router
 from app.modules.releases.service import verify_all_releases
 from app.modules.releases.signing import load_private_key
 from app.modules.review.routes import router as review_router
+from app.modules.search.embed import load_model
+from app.modules.search.keyindex import public_keys
+from app.modules.search.loader import ModelLoader
+from app.modules.texts.models import Passage, Translation
 from app.modules.texts.routes import router as texts_router
 from app.modules.users.routes import router as users_router
 
@@ -25,14 +32,24 @@ from app.modules.users.routes import router as users_router
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Fail closed: stop if the signing key is missing. Check all releases before requests."""
     load_private_key()
+    to_thread.current_default_thread_limiter().total_tokens = get_settings().api_threads
     with Session(get_engine()) as session:
         verify_all_releases(session)
         session.commit()
+        # Without this, the first request waits for the keys of all the texts.
+        for column in (Passage.key_slp1, Translation.key_norm):
+            public_keys(session, column)
+    loader = ModelLoader(load_model)
+    app.state.model_loader = loader
+    loader.start()
     yield
+    loader.stop()
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Jnana Graph", lifespan=lifespan)
+    app.state.request_slots = asyncio.Semaphore(get_settings().api_threads)
+    app.state.quote_slots = asyncio.Semaphore(max(1, get_settings().api_threads // 2))
     register_error_handlers(app)
     app.include_router(audit_router)
     app.include_router(auth_router)

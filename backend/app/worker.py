@@ -13,7 +13,7 @@ import app.modules.register.models  # noqa: F401
 from app.db import get_engine
 from app.modules.jobs.service import Handler, run_one
 from app.modules.releases.service import verify_all_releases
-from app.modules.search.embed import embed_items, get_embedder
+from app.modules.search.embed import embed_items, get_worker_embedder, load_model
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +24,8 @@ SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 
 def _embed_items(session: Session, payload: dict[str, Any]) -> None:
-    embed_items(session, payload, get_embedder())
+    load_model()
+    embed_items(session, payload, get_worker_embedder())
 
 
 HANDLERS: dict[str, Handler] = {"embed_items": _embed_items}

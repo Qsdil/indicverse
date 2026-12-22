@@ -8,6 +8,7 @@ different spelling of the same letters, for example an anusvara in place of a cl
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 from indic_transliteration import sanscript
 
@@ -140,8 +141,13 @@ def _slp1(run: str, script: str, keep_case: bool) -> list[str]:
     return out
 
 
+@lru_cache(maxsize=1024)
+def _without_mark(char: str) -> str:
+    return _remove_marks(char) or " "
+
+
 def _without_marks(text: str) -> str:
-    return "".join(_remove_marks(char) or " " for char in text)
+    return "".join(map(_without_mark, text))
 
 
 def _word_letters(word: str, script: str, keep_case: bool) -> list[str]:

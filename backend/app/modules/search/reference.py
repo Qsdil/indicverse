@@ -140,6 +140,8 @@ def strip_reference(session: Session, text: str) -> tuple[str, list[TypedRef]]:
     are a part of the quote. A text that is only a reference stays as it is. The second value has
     the references that the user typed.
     """
+    if not any(map(str.isdigit, text)):
+        return text, []
     aliases = _joined_aliases(session)
     typed = []
     rest = text
@@ -193,6 +195,8 @@ def _reference_end(text: str, position: int) -> int:
 
 def find_references(session: Session, text: str) -> list[tuple[int, int, TypedRef]]:
     """Find each reference in a text. Give its start, its end, and its meaning."""
+    if not any(map(str.isdigit, text)):
+        return []
     aliases = _joined_aliases(session)
     words = list(_WORD.finditer(text))
     ends = [word.end() for word in words]

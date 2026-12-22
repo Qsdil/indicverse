@@ -76,6 +76,8 @@ export interface QuotePart {
 }
 
 export interface QuoteCheckResponse {
+  /** The text needed the search by meaning, but this search did not run. */
+  semantic_skipped: boolean;
   verdict: Verdict;
   input_script: InputScript;
   editions_searched: EditionInfo[];

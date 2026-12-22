@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, tuple_
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
@@ -149,17 +151,18 @@ def _is_final(session: Session, item: ReviewItem) -> bool:
     return expert is not None
 
 
-def _verse(
-    session: Session, passage_item_id: uuid.UUID
-) -> tuple[str | None, dict[str, Any] | None]:
-    """Return the ref and the text of the verse of a translation.
+def _verses(
+    session: Session, passage_item_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str, dict[str, Any]]]:
+    """Return the ref and the text of the verse of each translation.
 
     Use the released version. If there is none, use the newest version that is not rejected.
     If all versions are rejected, use the newest version.
     """
     preference = case((Passage.status == "released", 0), (Passage.status == "rejected", 2), else_=1)
-    row = session.execute(
+    rows = session.execute(
         select(
+            Passage.item_id,
             Passage.ref,
             Passage.text_dev,
             Passage.iast,
@@ -168,77 +171,105 @@ def _verse(
             Edition.code,
         )
         .join(Edition, Edition.id == Passage.edition_id)
-        .where(Passage.item_id == passage_item_id)
-        .order_by(preference, Passage.version.desc())
-        .limit(1)
-    ).one_or_none()
-    if row is None:
-        return None, None
-    return row.ref, {
-        "text_dev": row.text_dev,
-        "iast": row.iast,
-        "version": row.version,
-        "status": row.status,
-        "edition_code": row.code,
+        .where(Passage.item_id.in_(passage_item_ids))
+        .ext(distinct_on(Passage.item_id))
+        .order_by(Passage.item_id, preference, Passage.version.desc())
+    )
+    return {
+        row.item_id: (
+            row.ref,
+            {
+                "text_dev": row.text_dev,
+                "iast": row.iast,
+                "version": row.version,
+                "status": row.status,
+                "edition_code": row.code,
+            },
+        )
+        for row in rows
     }
 
 
-def _text(session: Session, item: ReviewItem) -> dict[str, Any]:
-    if item.item_type == "passage":
-        verse = session.execute(
-            select(Passage).where(Passage.item_id == item.item_id, Passage.version == item.version)
-        ).scalar_one()
-        return {
+def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
+    """Return the text of each item, by the id of the review item."""
+
+    def rows_of[Row: (Passage, Translation)](
+        item_type: str, model: type[Row]
+    ) -> dict[uuid.UUID, Row]:
+        wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == item_type}
+        if not wanted:
+            return {}
+        rows = session.execute(
+            select(model).where(tuple_(model.item_id, model.version).in_(wanted))
+        ).scalars()
+        return {wanted[row.item_id, row.version]: row for row in rows}
+
+    out: dict[uuid.UUID, dict[str, Any]] = {
+        key: {
             "ref": verse.ref,
             "padas": verse.padas,
             "text_dev": verse.text_dev,
             "iast": verse.iast,
         }
-    row = session.execute(
-        select(Translation).where(
-            Translation.item_id == item.item_id, Translation.version == item.version
-        )
-    ).scalar_one()
-    ref, passage = _verse(session, row.passage_item_id)
-    return {
-        "ref": ref,
-        "language": row.language,
-        "translator": row.translator,
-        "text": row.text,
-        "passage": passage,
+        for key, verse in rows_of("passage", Passage).items()
     }
+    translations = rows_of("translation", Translation)
+    verses: dict[uuid.UUID, tuple[str, dict[str, Any]]] = {}
+    if translations:
+        verses = _verses(session, {row.passage_item_id for row in translations.values()})
+    for key, row in translations.items():
+        ref, passage = verses.get(row.passage_item_id, (None, None))
+        out[key] = {
+            "ref": ref,
+            "language": row.language,
+            "translator": row.translator,
+            "text": row.text,
+            "passage": passage,
+        }
+    return out
+
+
+def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str, Any]]:
+    """Return the items as dicts. Use a constant number of queries, for a list of any length."""
+    texts = _texts(session, items)
+    approvals: dict[uuid.UUID, list[dict[str, Any]]] = {item.id: [] for item in items}
+    rows = session.execute(
+        select(Approval)
+        .where(Approval.review_item_id.in_(approvals))
+        .order_by(Approval.at, Approval.id)
+    ).scalars()
+    for row in rows:
+        approvals[row.review_item_id].append(
+            {
+                "approver_id": row.approver_id,
+                "role": row.role,
+                "decision": row.decision,
+                "note": row.note,
+                "at": row.at,
+            }
+        )
+    return [
+        {
+            "text": texts[item.id],
+            "id": item.id,
+            "item_type": item.item_type,
+            "item_id": item.item_id,
+            "version": item.version,
+            "area": item.area,
+            "risk": item.risk,
+            "required_approvals": item.required_approvals,
+            "status": item.status,
+            "author_id": item.author_id,
+            "created_at": item.created_at,
+            "approvals": approvals[item.id],
+        }
+        for item in items
+    ]
 
 
 def present(session: Session, item: ReviewItem) -> dict[str, Any]:
     """Return the item as a dict. The text comes first."""
-    approvals = session.execute(
-        select(Approval)
-        .where(Approval.review_item_id == item.id)
-        .order_by(Approval.at, Approval.id)
-    ).scalars()
-    return {
-        "text": _text(session, item),
-        "id": item.id,
-        "item_type": item.item_type,
-        "item_id": item.item_id,
-        "version": item.version,
-        "area": item.area,
-        "risk": item.risk,
-        "required_approvals": item.required_approvals,
-        "status": item.status,
-        "author_id": item.author_id,
-        "created_at": item.created_at,
-        "approvals": [
-            {
-                "approver_id": a.approver_id,
-                "role": a.role,
-                "decision": a.decision,
-                "note": a.note,
-                "at": a.at,
-            }
-            for a in approvals
-        ],
-    }
+    return _present_all(session, [item])[0]
 
 
 def last_decisions(session: Session, item_type: str, item_id: uuid.UUID) -> dict[int, Approval]:
@@ -265,7 +296,7 @@ def list_items(session: Session, status: str | None, area: str | None) -> list[d
         query = query.where(ReviewItem.status == status)
     if area:
         query = query.where(ReviewItem.area == area)
-    return [present(session, item) for item in session.execute(query).scalars()]
+    return _present_all(session, session.execute(query).scalars().all())
 
 
 def get_item(session: Session, review_item_id: uuid.UUID) -> dict[str, Any]:

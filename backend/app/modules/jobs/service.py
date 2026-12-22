@@ -57,9 +57,12 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
     also if the process stops in the handler. The caller commits the result.
     The handler runs in a savepoint. If it fails, only its own work is rolled back.
     """
-    due = select(Job).where(Job.status == "queued").with_for_update(skip_locked=True)
+    queued = select(Job).where(Job.status == "queued")
     job = session.execute(
-        due.where(Job.run_after <= func.now()).order_by(Job.run_after, Job.id).limit(1)
+        queued.where(Job.run_after <= func.now())
+        .order_by(Job.run_after, Job.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
     ).scalar_one_or_none()
     if job is None:
         return None
@@ -75,8 +78,10 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
     _touch(job)
     job_id, attempts = job.id, job.attempts
     session.commit()
+    # A different worker can lock the row for a moment while it looks for a job. Wait for it.
+    # If this transaction skipped the row, the attempt would count with no run.
     job = session.execute(
-        due.where(Job.id == job_id, Job.attempts == attempts)
+        queued.where(Job.id == job_id, Job.attempts == attempts).with_for_update()
     ).scalar_one_or_none()
     if job is None:
         return None

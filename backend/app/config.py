@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 HOST_NAME = re.compile(r"(?=.*[A-Za-z])[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -21,7 +21,13 @@ class Settings(BaseSettings):
     signing_key_path: str
     ollama_url: str = "http://ollama:11434"
     embed_model: str = "bge-m3"
+    # A public request waits this time for the embedding service. Then the answer tells that the
+    # meaning search did not run.
+    public_embed_seconds: float = Field(default=3, gt=0)
     storage_dir: str = "/data/files"
+    # The number of requests that the api does at the same time. Each one has a thread and a
+    # database connection. The other requests wait for their turn.
+    api_threads: int = Field(default=20, ge=1)
     cookie_secure: bool = False
     # Comma-separated list of host names, addresses, and networks (CIDR).
     # Only these hosts can set X-Forwarded-For. docker-compose.yml sets the name of the service web.

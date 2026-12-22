@@ -7,7 +7,6 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
 
 from app.modules.quote.params import QuoteParams, get_params
 from app.modules.quote.service import check_quote
@@ -72,8 +71,7 @@ def test_partial_verse_found(db, published, embedder):
 
 
 def test_one_pada_with_ocr_error_is_close_or_found(db, published, embedder):
-    # Ruling R24: one pada with an error. Its trigram similarity to the verse is
-    # below 0.3, so only word_similarity makes it a candidate.
+    # Ruling R24: one pada with an error. Its trigram similarity to the verse is below 0.3.
     value = PADAS_2_47[2].replace("फ", "प")
     full_sim = db.execute(
         text("SELECT similarity(key_slp1, :k) FROM passages WHERE ref = 'BG 2.47'"),
@@ -219,18 +217,12 @@ def test_one_pada_with_two_wrong_letters_is_close(db, embedder):
     assert result.results[0].match_kind == "chars"
 
 
-def test_trigram_limit_ends_with_the_transaction(engine, embedder):
-    # A pooled connection must keep the database values after the commit.
-    with engine.connect() as connection:
-        session = Session(bind=connection)
-        _check(session, embedder, BG_2_47)
-        session.commit()
-        names = ("pg_trgm.word_similarity_threshold", "pg_trgm.similarity_threshold")
-        query = text("SELECT current_setting(:name)")
-        assert [connection.execute(query, {"name": n}).scalar_one() for n in names] == [
-            "0.6",
-            "0.3",
-        ]
+def test_a_short_text_with_two_wrong_letters_is_close(db, embedder):
+    """m86: the word similarity of Postgres is 0, but the character score is 75."""
+    publish_fixture(db, SAMPLE)
+    result = _check(db, embedder, "न तोत्र्य")  # The verse has न योत्स्य.
+    assert result.verdict == "close_match"
+    assert (result.results[0].passage.ref, result.results[0].score) == ("BG 2.9", 75)
 
 
 @pytest.mark.parametrize(
@@ -411,3 +403,36 @@ def test_the_compared_text_of_a_mixed_input(db, published, embedder):
         "abc कखग zzzz",  # nothing is located
     ):
         assert _check(db, embedder, value).compared_text is None, value
+
+
+def test_semantic_results_do_not_push_out_a_character_result(db, embedder):
+    """m166: three other verses with a near meaning must leave a place for the changed verse."""
+    publish_fixture(db, SAMPLE)
+    others = ["BG 2.1", "BG 2.2", "BG 2.3"]
+    value = BG_2_47.replace("फलेषु", "पलेषु")
+    vector = embedder.embed([value])[0]
+    for passage in db.execute(select(Passage).where(Passage.ref.in_(others))).scalars():
+        passage.embedding = vector
+    db.flush()
+    result = _check(db, embedder, value)
+    assert [(r.passage.ref, r.match_kind) for r in result.results] == [
+        ("BG 2.47", "chars"),
+        ("BG 2.1", "semantic"),
+        ("BG 2.2", "semantic"),
+    ]
+
+
+def test_the_result_tells_that_the_meaning_search_did_not_run(db, published, embedder):
+    """m140: a reader must not get an incomplete search as a complete one."""
+
+    class Broken:
+        def embed(self, texts):
+            raise EmbedError("timeout")
+
+    two = f"{BG_2_47}\n\nzzzz qqqq wwww"
+    for value in ("zzzz qqqq", BG_2_47.replace("फलेषु", "पलेषु"), two):
+        assert _check(db, Broken(), value).semantic_skipped is True, value
+        assert _check(db, embedder, value).semantic_skipped is False, value
+    # These texts do not need the meaning search.
+    for value in (BG_2_47, "abc"):
+        assert _check(db, Broken(), value).semantic_skipped is False, value

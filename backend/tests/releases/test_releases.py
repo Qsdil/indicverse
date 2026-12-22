@@ -8,7 +8,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from sqlalchemy import bindparam, select, text
+from sqlalchemy import bindparam, event, select, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.exc import IntegrityError
 
@@ -555,3 +555,28 @@ def test_the_releases_show_the_name_of_the_releaser(client, db, imported, review
     listed = client.get("/api/v1/releases").json()[0]
     for release in (created, listed):
         assert (release["releaser_id"], release["releaser_name"]) == (str(releaser.id), "Asha Rao")
+
+
+def test_the_check_of_a_release_does_not_need_a_query_for_each_text(
+    db, imported, reviewer, releaser
+):
+    """With 50,000 verses, one query for each text stopped the start of the api for minutes."""
+    passage = _passage(db)
+    translation = _translation(db, passage)
+    _approve(db, reviewer, "passage", passage)
+    _approve(db, reviewer, "translation", translation)
+    create_release(db, [_ref("passage", passage), _ref("translation", translation)], releaser, None)
+    db.expire_all()
+    statements = []
+    connection = db.connection()
+
+    def count(conn, cursor, statement, *rest):
+        statements.append(statement)
+
+    event.listen(connection, "before_cursor_execute", count)
+    try:
+        assert verify_all_releases(db) == []
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+    # The releases, the passages, the translations, and the references of the translations.
+    assert len(statements) == 4

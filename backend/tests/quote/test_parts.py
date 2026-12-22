@@ -9,6 +9,7 @@ import pytest
 from indic_transliteration import sanscript
 from sqlalchemy import event, update
 
+from app.modules.quote import parts
 from app.modules.quote.parts import MAX_PARTS, split
 from app.modules.quote.service import check_quote
 from app.modules.search.embed import EmbedError, FakeEmbedder
@@ -721,3 +722,35 @@ def test_each_part_has_its_compared_text(sample):
     result = check(sample, f"{V47}\nhello{HALF_48.replace('कुरु', 'कृरु')}")
     assert result.compared_text is None
     assert [p.compared_text for p in result.parts] == [None, HALF_48.replace("कुरु", "कृरु")]
+
+
+def test_the_translations_do_not_need_a_query_for_each_one(sample):
+    """m112: a short line can be in 200 translations. One query must read all their verses."""
+    statements = []
+
+    def note(conn, cursor, statement, *rest):
+        statements.append(statement)
+
+    connection = sample.connection()
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        check(sample, f"thou shouldst not\n\n{ENGLISH['BG 2.47']} zzzz")
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+    assert sum("thou shouldst not" in text.lower() for text in ENGLISH.values()) > 3
+    assert not [s for s in statements if "passages.item_id = " in s]
+
+
+def test_a_long_paste_parses_only_the_verses_that_can_be_in_it(sample, monkeypatch):
+    """m115: the parse of 50 verses for each part was the slowest step of the program."""
+    text = " ".join(line.replace("त", "प") for n in range(40, 46) for line in PADAS[f"BG 2.{n}"])
+    parsed = []
+    monkeypatch.setattr(
+        parts, "stored_letters", lambda line: parsed.append(line) or parse_letters(line)
+    )
+    result = check(sample, bare(f"{V47} {text}"))
+    assert shape(result)[0] == ("found", "BG 2.47")
+    verses = {ref for line in parsed for ref, padas in PADAS.items() if line in padas}
+    assert "BG 2.47" in verses
+    # Two verses of the paste have a line without the changed letter.
+    assert len(verses) <= 3

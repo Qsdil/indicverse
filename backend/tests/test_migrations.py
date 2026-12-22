@@ -185,3 +185,23 @@ def test_the_migration_keeps_a_limit_that_a_person_set(empty_database, value):
             query = "SELECT value, version, reason FROM adapt_params WHERE name = :name"
             row = connection.execute(text(query), {"name": "quote.semantic_min"}).one()
         assert tuple(row) == (value, 3, "selected")
+
+
+def test_the_meaning_index_goes_up_down_and_up(empty_database):
+    def indexes():
+        inspector = inspect(empty_database)
+        return {
+            index["name"]
+            for table in ("passages", "translations")
+            for index in inspector.get_indexes(table)
+            if "embedding" in index["name"]
+        }
+
+    both = {"passages_embedding_idx", "translations_embedding_idx"}
+    for target, command, expected in (
+        ("0020", "upgrade", both),
+        ("0019", "downgrade", set()),
+        ("0020", "upgrade", both),
+    ):
+        _alembic(empty_database, command, target)
+        assert indexes() == expected

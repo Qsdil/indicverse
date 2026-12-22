@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
 from app.modules.audit.service import canonical_json, record, verify_chain
@@ -96,3 +96,21 @@ def test_the_audit_shows_the_name_of_the_user(client, db):
         ("by-a-user", "Test superadmin"),
         ("by-the-system", None),
     ]
+
+
+def test_verify_chain_reads_the_rows_in_parts(db):
+    """The table has no limit. A check must not hold all the rows in memory."""
+    _record(db)
+    cursors = []
+
+    def note(connection, cursor, *rest):
+        cursors.append(type(cursor).__name__)
+
+    connection = db.connection()
+    event.listen(connection, "after_cursor_execute", note)
+    try:
+        assert verify_chain(db) is True
+    finally:
+        event.remove(connection, "after_cursor_execute", note)
+    # A server cursor gives some rows at a time. The usual cursor reads all the rows at once.
+    assert cursors == ["ServerCursor"]

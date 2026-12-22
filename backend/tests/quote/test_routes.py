@@ -7,13 +7,15 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.config import get_settings
 from app.modules.quote import ratelimit
 from app.modules.quote.ratelimit import check_rate, client_key
+from app.modules.quote.routes import build_response
+from app.modules.quote.service import check_quote
 from app.modules.search.embed import FakeEmbedder, get_embedder
 from app.modules.search.normalize import text_key
 from app.modules.texts.models import Translation
@@ -74,7 +76,9 @@ def test_check_found_shape(client, db, published):
         "input_too_short",
         "parts",
         "compared_text",
+        "semantic_skipped",
     }
+    assert body["semantic_skipped"] is False
     assert (body["parts"], body["compared_text"]) == ([], None)
     assert body["verdict"] == "found"
     assert body["input_script"] == "devanagari"
@@ -124,6 +128,35 @@ def test_check_found_shape(client, db, published):
 def test_translation_falls_back_to_english(client, db, published):
     body = post(client, {"text": BG_2_47, "ui_language": "hi"}).json()
     assert body["results"][0]["translation"]["language"] == "en"
+
+
+def test_the_response_does_not_need_queries_for_each_result(client, db, published):
+    """m79: a paste can have many parts, and each one can have some results."""
+    verses = json.loads(FIXTURE.read_text(encoding="utf-8"))["passages"]
+    values = [" ".join(verse["padas"]) for verse in verses]
+    assert len(values) == 3
+    connection = db.connection()
+
+    def count_of(value, ui_language):
+        result = check_quote(db, value, FakeEmbedder())
+        statements = []
+
+        def note(conn, cursor, statement, *rest):
+            statements.append(statement)
+
+        event.listen(connection, "before_cursor_execute", note)
+        try:
+            body = build_response(db, result, ui_language)
+        finally:
+            event.remove(connection, "before_cursor_execute", note)
+        found = [*body["results"], *(one for part in body["parts"] for one in part["results"])]
+        assert {one["translation"]["language"] for one in found} == {"en"}
+        assert {one["credits"]["approver"] for one in found} == {"Test reviewer"}
+        return len(found), len(statements)
+
+    # The editions with their sources, the translations, and the approvers.
+    assert count_of(values[0], "hi") == (1, 3)
+    assert count_of("\n\n".join(values), "hi") == (3, 3)
 
 
 def test_the_language_of_the_matched_translation(client, db, published):
@@ -577,3 +610,15 @@ def test_no_word_fake_in_responses(client, db, published):
     BODIES.append(client.get("/api/v1/passages/public/BG/9/9").text)
     assert BODIES
     assert "fake" not in json.dumps(BODIES).lower()
+
+
+def test_the_proxy_networks_are_parsed_one_time(private_proxies, monkeypatch):
+    request = request_with("10.0.0.1", "203.0.113.7")
+    client_key(request)
+    calls = []
+    real = ratelimit.ipaddress.ip_network
+    monkeypatch.setattr(
+        ratelimit.ipaddress, "ip_network", lambda *a, **k: calls.append(a) or real(*a, **k)
+    )
+    assert client_key(request) == client_key(request_with("203.0.113.7"))
+    assert calls == []

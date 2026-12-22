@@ -4,6 +4,9 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+# The pattern of a text that goes to the database. Postgres cannot store the character NUL.
+NO_NUL = r"^[^\x00]*$"
+
 
 class AppError(Exception):
     """An error that the API shows to the client as JSON."""

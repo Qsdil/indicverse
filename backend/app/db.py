@@ -1,9 +1,9 @@
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from functools import lru_cache
 from typing import Any
 
 import psycopg
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, ExceptionContext
 from sqlalchemy.exc import IntegrityError
@@ -43,7 +43,8 @@ def breaks_constraint(error: IntegrityError, name: str) -> bool:
 
 @lru_cache
 def get_engine() -> Engine:
-    return _make_engine()
+    """Give the usual engine. Each thread of the api can have one connection."""
+    return _make_engine(pool_size=get_settings().api_threads, max_overflow=0)
 
 
 @lru_cache
@@ -62,7 +63,24 @@ def if_request_fails(session: Session, undo: Callable[[], None]) -> None:
     session.info.setdefault("undo", []).append(undo)
 
 
-def get_session() -> Iterator[Session]:
+async def request_slot(request: Request) -> AsyncIterator[None]:
+    """Let a request wait until a thread and a connection are free for it (m152).
+
+    A request keeps its connection while it waits for its next thread. Without this limit, all the
+    threads can wait for a connection, and the requests with a connection then get no thread.
+    FastAPI reads the body before this step, so a slow client does not keep a slot.
+    """
+    async with request.app.state.request_slots:
+        yield
+
+
+async def quote_slot(request: Request) -> AsyncIterator[None]:
+    """Let the public quotes use only some of the slots. A login must not wait for them."""
+    async with request.app.state.quote_slots:
+        yield
+
+
+def get_session(slot: None = Depends(request_slot, scope="function")) -> Iterator[Session]:
     """Give one Session for one request. Commit on success, roll back on error."""
     with Session(get_engine()) as session:
         try:

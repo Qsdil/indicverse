@@ -130,7 +130,8 @@ def test_cli_prints_the_report_as_json(tmp_path, monkeypatch, capsys):
         json.dumps({"label": "sample", "cases": [case("a", "zzzz qqqq", "not_found", None)]}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(cli, "get_embedder", FakeEmbedder)
+    monkeypatch.setattr(cli, "load_model", lambda: None)
+    monkeypatch.setattr(cli, "get_worker_embedder", FakeEmbedder)
     assert cli.main(["run-quote-set", str(path)]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "total": 1,
@@ -254,11 +255,10 @@ def _set_file(tmp_path):
 def test_the_measurements_stop_without_the_embedder(tmp_path, monkeypatch, capsys, command):
     """m89: without the embedder, the result would look like a low quality."""
 
-    class Down:
-        def embed(self, texts):
-            raise EmbedError("The embedding service cannot be reached: down")
+    def down():
+        raise EmbedError("The embedding service cannot be reached: down")
 
-    monkeypatch.setattr(cli, "get_embedder", Down)
+    monkeypatch.setattr(cli, "load_model", down)
     assert cli.main([command, _set_file(tmp_path)]) == 1
     output = capsys.readouterr()
     assert output.out == ""
@@ -269,6 +269,7 @@ def test_the_measurements_stop_without_the_embedder(tmp_path, monkeypatch, capsy
 
 
 def test_measure_semantic_needs_the_vectors_of_the_texts(engine, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "get_embedder", FakeEmbedder)
+    monkeypatch.setattr(cli, "load_model", lambda: None)
+    monkeypatch.setattr(cli, "get_worker_embedder", FakeEmbedder)
     assert cli.main(["measure-semantic", _set_file(tmp_path)]) == 1
     assert capsys.readouterr().err == "The public texts have no embeddings. Wait for the worker.\n"

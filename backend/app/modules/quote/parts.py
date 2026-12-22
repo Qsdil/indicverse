@@ -142,7 +142,8 @@ class Matcher(Protocol):
     def containing(self, texts: list[UserText]) -> list[StoredText]:
         """Give the public texts that possibly contain one of the texts."""
 
-    def similar_verses(self, text: UserText) -> list[StoredText]: ...
+    def verses_in(self, text: UserText) -> list[StoredText]:
+        """Give the verses that possibly have a full line in the text."""
 
     def is_long(self, stored: StoredText, text: UserText) -> bool:
         """Tell if the text is long enough for the verdict "found"."""
@@ -342,7 +343,7 @@ class _Division:
                 continue
             if any(stored.span(text) for stored in self.stored):
                 continue
-            for verse in self.matcher.similar_verses(text):
+            for verse in self.matcher.verses_in(text):
                 cuts = _verse_cuts(text, verse)
                 more += [start + cut for cut in cuts]
                 if cuts and verse.passage_id not in known:

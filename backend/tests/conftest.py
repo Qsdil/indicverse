@@ -6,6 +6,8 @@ TEST_DATABASE_URL = os.environ.get(
 # Set the values before Settings loads. The code has no weak defaults for them.
 os.environ["JG_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("JG_SECRET_KEY", "test-secret-key-not-for-production")
+# No program listens at this port, so the model load at the start of the api fails immediately.
+os.environ.setdefault("JG_OLLAMA_URL", "http://127.0.0.1:9")
 
 import uuid
 from pathlib import Path

@@ -1,11 +1,16 @@
+import heapq
 import logging
 import uuid
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import combinations
-from typing import Literal
+from typing import Any, Literal
 
-from sqlalchemy import Select, func, literal, or_, select
-from sqlalchemy.orm import InstrumentedAttribute, Session
+from pgvector.sqlalchemy import HALFVEC, Vector
+from rapidfuzz import fuzz, process
+from rapidfuzz.distance import LCSseq
+from sqlalchemy import ARRAY, Select, Text, cast, func, literal, select, true
+from sqlalchemy.orm import InstrumentedAttribute, Session, aliased
 
 from app.modules.quote.compare import ComparisonRow, compare_rows
 from app.modules.quote.params import QuoteParams, get_params
@@ -23,6 +28,7 @@ from app.modules.quote.speakers import is_speaker_line, same_speaker
 from app.modules.register.models import Edition, Source
 from app.modules.releases.service import public_passages, public_translations
 from app.modules.search.embed import DIMENSIONS, Embedder
+from app.modules.search.keyindex import KeyIndex, fewest_equal, public_keys
 from app.modules.search.letters import Span, has_letter, plain_letters, word_span
 from app.modules.search.normalize import compared_part, detect_script
 from app.modules.search.reference import (
@@ -38,18 +44,29 @@ log = logging.getLogger(__name__)
 Verdict = Literal["found", "close_match", "not_found"]
 MatchKind = Literal["reference", "exact", "chars", "translation", "semantic"]
 
-EXACT_LIMIT = 20
-# Ruling R30: the SQL step must not remove a row that the character score accepts. A short
-# extract with wrong letters had a word similarity of 0.1 and a rank of 37 (10,000 verses).
-WORD_SIMILARITY_MIN = 0.1
+EXACT_LIMIT = 70
+# Ruling R30: no step before the character score must remove a text that this score accepts.
 FUZZY_LIMIT = 50
+# For a shorter key, almost each text has sufficient equal letters in sequence.
+LONG_KEY = 40
 SEMANTIC_LIMIT = 5
+# The number of near texts that the HNSW index gives. It is more than SEMANTIC_LIMIT, because a
+# text in a release that is not valid is not public.
+NEAR_LIMIT = 25
+# The number of texts that the search in the HNSW index keeps. With the usual value 40, the index
+# did not find 6 of 20 near texts. With 100, it did not find 2 (50,000 random vectors).
+EF_SEARCH = 100
 FOUND_LIMIT = 5
 CLOSE_LIMIT = 3
 # The number of stored texts that can contain the lines of one paste.
 CONTAINING_LIMIT = 200
+# A long text has many verses that can have a line in it. The parse removes the wrong ones.
+LINE_VERSES_LIMIT = 2000
 # The last nasal of a line can be a different letter in the stored key.
 NASALS = "mnMNYR"
+# The keys of two texts with the same letters have this similarity, or more. Only the last nasal
+# can be different.
+MIN_SAME_RATIO = 75
 # The highest score of a text that has a different letter or word.
 MAX_DIFFERENT_SCORE = 99.9
 
@@ -110,6 +127,8 @@ class QuoteResult:
     # The part of the text that the system compared with the Sanskrit text, if the text has also
     # letters of a different script. It is None if the system compared all the text.
     compared_text: str | None = None
+    # True if the text needed the meaning search, but the embedder gave no answer (Ruling R58).
+    semantic_skipped: bool = False
 
     @property
     def all_results(self) -> list[MatchResult]:
@@ -159,77 +178,127 @@ def _reference_passage(session: Session, text: str) -> Passage | None:
     ).scalar_one_or_none()
 
 
-def _exact_passages(session: Session, key: str) -> list[Passage]:
-    # contains() with autoescape escapes %, _ and the escape character. The GIN trigram
-    # index supports this LIKE.
-    return list(
-        session.execute(
-            public_passages(session)
-            .where(Passage.key_slp1.contains(key, autoescape=True))
-            .order_by(func.length(Passage.key_slp1), Passage.ref)
-            .limit(EXACT_LIMIT)
-        ).scalars()
-    )
+def scores(key: str, keys: Sequence[str], lowest: float) -> list[tuple[int, float]]:
+    """Give the number and the similarity of each stored key that has the lowest one, or more.
 
-
-def _set_trigram_limit(session: Session) -> None:
-    """Set the limit of the <% operator for the current transaction only."""
-    session.execute(
-        select(func.set_config("pg_trgm.word_similarity_threshold", str(WORD_SIMILARITY_MIN), True))
-    )
-
-
-def _fuzzy_rows[Row](
-    session: Session,
-    base: Select[Row],
-    column: InstrumentedAttribute[str],
-    key: str,
-    order_column: InstrumentedAttribute[str] | InstrumentedAttribute[uuid.UUID],
-) -> list[Row]:
-    """Return the top rows by trigram similarity. The GIN trigram index supports both tests.
-
-    word_similarity (<%) finds a part of a stored text (Ruling R24).
-    similarity (%) finds a stored text that is shorter than the input.
+    The similarity is that of parts.similarity.
     """
-    word_sim = func.word_similarity(key, column)
-    full_sim = func.similarity(column, key)
-    return list(
-        session.execute(
-            base.where(or_(literal(key).op("<%")(column), column.op("%")(key)))
-            .order_by(func.greatest(word_sim, full_sim).desc(), order_column)
-            .limit(FUZZY_LIMIT)
-        ).scalars()
-    )
+    numbers: Sequence[int] = range(len(keys))
+    if len(key) > LONG_KEY:
+        # partial_ratio is slow. The number of equal letters in sequence removes most keys first.
+        fewest = fewest_equal(len(key), lowest)
+        same = process.extract(key, keys, scorer=LCSseq.similarity, score_cutoff=fewest, limit=None)
+        numbers = [number for _, _, number in same]
+    out = []
+    for is_longer, scorer in ((True, fuzz.partial_ratio), (False, fuzz.ratio)):
+        group = [n for n in numbers if (len(key) <= len(keys[n])) == is_longer]
+        found = process.extract(
+            key, [keys[n] for n in group], scorer=scorer, score_cutoff=lowest, limit=None
+        )
+        out += [(group[index], score) for _, score, index in found]
+    return out
 
 
-def _passage_of(session: Session, translation: Translation) -> Passage | None:
-    return session.execute(
-        public_passages(session).where(Passage.item_id == translation.passage_item_id).limit(1)
-    ).scalar_one_or_none()
+class _Keys:
+    """Find the public texts by their keys. Use one object for one quote check.
+
+    The index in memory selects the texts. The index can be old, so each function reads the texts
+    again with a query that gives only public rows.
+    """
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+        self.indexes: dict[str, KeyIndex] = {}
+
+    def index(self, column: InstrumentedAttribute[str]) -> KeyIndex:
+        name = str(column)
+        if name not in self.indexes:
+            self.indexes[name] = public_keys(self.session, column)
+        return self.indexes[name]
+
+    def read[Row](
+        self, base: Select[Row], column: InstrumentedAttribute[str], ids: list[uuid.UUID]
+    ) -> list[Row]:
+        """Read the public texts with these ids, in the same sequence."""
+        if not ids:
+            return []
+        rows: Sequence[Any] = (
+            self.session.execute(base.where(column.class_.id.in_(ids))).scalars().all()
+        )
+        return sorted(rows, key=lambda row: ids.index(row.id))
+
+    def containing[Row](
+        self,
+        base: Select[Row],
+        column: InstrumentedAttribute[str],
+        keys: Iterable[str],
+        limit: int,
+    ) -> list[Row]:
+        """Give the texts that contain one of the keys. The shortest text is the first one."""
+        index = self.index(column)
+        found = list({row.id: row for key in keys for row in index.containing(key)}.values())
+        found.sort(key=lambda row: (len(row.key), row.place))
+        return self.read(base, column, [row.id for row in found[:limit]])
+
+    def near[Row](
+        self,
+        base: Select[Row],
+        column: InstrumentedAttribute[str],
+        key: str,
+        lowest: float,
+    ) -> list[Row]:
+        """Give the texts with the highest similarity, if it is not less than the limit."""
+        index = self.index(column)
+        rows = index.near(key, lowest)
+        scored = [
+            (-score, rows[number].place, rows[number].id)
+            for number, score in scores(key, [row.key for row in rows], lowest)
+        ]
+        return self.read(
+            base, column, [row_id for _, _, row_id in heapq.nsmallest(FUZZY_LIMIT, scored)]
+        )
+
+    def verses_in(self, letters: str) -> list[Passage]:
+        """Give the verses that possibly have a full line in the letters of a text."""
+        index = self.index(Passage.key_slp1)
+        found = sorted(index.with_line(letters), key=lambda row: row.place)
+        ids = [row.id for row in found[:LINE_VERSES_LIMIT]]
+        return self.read(public_passages(self.session), Passage.key_slp1, ids)
+
+
+def _passages_of(session: Session, translations: Iterable[Translation]) -> dict[uuid.UUID, Passage]:
+    """Give the public passage of each translation, by its item id."""
+    ids = {translation.passage_item_id for translation in translations}
+    if not ids:
+        return {}
+    rows = session.execute(public_passages(session).where(Passage.item_id.in_(ids))).scalars()
+    return {passage.item_id: passage for passage in rows}
 
 
 def _stored_verse(passage: Passage) -> StoredText:
     return StoredText(passage.item_id, passage.key_slp1, padas=tuple(passage.padas), row=passage)
 
 
-def _char_candidates(session: Session, user: UserText, params: QuoteParams) -> list[_Candidate]:
-    key = user.key
-    exact = _exact_passages(session, key)
-    fuzzy = _fuzzy_rows(session, public_passages(session), Passage.key_slp1, key, Passage.ref)
+def _without_last_nasal(key: str) -> str:
+    """Remove a nasal at the end. It can be a different letter in the stored key."""
+    return key[:-1] if key[-1:] in NASALS else key
+
+
+def _char_candidates(keys: _Keys, user: UserText, params: QuoteParams) -> list[_Candidate]:
+    session, key = keys.session, user.key
+    base = public_passages(session)
     long_enough = len(key) >= params.min_found_key_len
-    out = []
-    seen: set[uuid.UUID] = set()
-    for passage in exact + fuzzy:
-        if passage.id in seen:
-            continue
-        seen.add(passage.id)
+    # A text with the same letters always has the second similarity or more.
+    lowest = min(params.found_ratio, params.close_ratio, MIN_SAME_RATIO)
+
+    def candidate(passage: Passage) -> _Candidate | None:
         span = _stored_verse(passage).span(user)
         same = span is not None
         score = _score(key, passage.key_slp1, same)
         found = long_enough and score >= params.found_ratio
         close = len(key) >= params.min_close_key_len and score >= params.close_ratio
         if not (found or close):
-            continue
+            return None
         result = MatchResult(
             passage=passage,
             translation=None,
@@ -238,49 +307,70 @@ def _char_candidates(session: Session, user: UserText, params: QuoteParams) -> l
             comparison=compare_rows(user.text, passage.padas),
             span=span,
         )
-        out.append(_Candidate(result, found, close))
+        return _Candidate(result, found, close)
+
+    exact = keys.containing(base, Passage.key_slp1, [_without_last_nasal(key)], EXACT_LIMIT)
+    out = [one for passage in exact if (one := candidate(passage)) is not None]
+    if any(one.found for one in out):
+        # A result of the fuzzy search is not better than an exact one.
+        return out
+    seen = {passage.id for passage in exact}
+    for passage in keys.near(base, Passage.key_slp1, key, lowest):
+        if passage.id not in seen and (one := candidate(passage)) is not None:
+            out.append(one)
     return out
 
 
 def _translation_candidates(
-    session: Session, user: UserText, params: QuoteParams
+    keys: _Keys, user: UserText, params: QuoteParams, only_exact: bool
 ) -> list[_Candidate]:
+    """Find the translations that are near the text. With only_exact, find only the same words."""
     key = user.word_key
     if not key:
         return []
-    rows = _fuzzy_rows(
-        session, public_translations(session), Translation.key_norm, key, Translation.id
-    )
-    out = []
-    for translation in rows:
-        span = word_span(user.text, translation.text)
-        score = _score(key, translation.key_norm, span is not None)
-        found = score >= params.translation_found_ratio and len(key) >= params.translation_min_len
-        close = score >= params.close_ratio
-        if not (found or close):
-            continue
-        passage = _passage_of(session, translation)
-        if passage is None:
-            continue
-        result = MatchResult(passage, translation, score, "translation", [], span)
-        out.append(_Candidate(result, found, close))
-    return out
+    session = keys.session
+    base = public_translations(session)
+
+    def candidates(rows: list[Translation]) -> list[_Candidate]:
+        out = []
+        passages = _passages_of(session, rows)
+        for row in rows:
+            span = word_span(user.text, row.text)
+            score = _score(key, row.key_norm, span is not None)
+            found = (
+                score >= params.translation_found_ratio and len(key) >= params.translation_min_len
+            )
+            close = score >= params.close_ratio
+            passage = passages.get(row.passage_item_id)
+            if passage is None or not (found or close):
+                continue
+            result = MatchResult(passage, row, score, "translation", [], span)
+            out.append(_Candidate(result, found, close))
+        return out
+
+    exact = keys.containing(base, Translation.key_norm, [key], EXACT_LIMIT)
+    out = candidates(exact)
+    if only_exact or any(one.found for one in out):
+        return out
+    seen = {row.id for row in exact}
+    lowest = min(params.translation_found_ratio, params.close_ratio)
+    fuzzy = keys.near(base, Translation.key_norm, key, lowest)
+    return out + candidates([row for row in fuzzy if row.id not in seen])
 
 
-def _embed(texts: list[str], embedder: Embedder) -> list[list[float] | None]:
-    """Get the vectors of all the texts in one batch. An error gives no vectors."""
+def _embed(texts: list[str], embedder: Embedder) -> list[list[float]] | None:
+    """Get the vectors of all the texts in one batch. An error gives None."""
     if not texts:
         return []
-    nothing: list[list[float] | None] = [None] * len(texts)
     try:
         vectors = embedder.embed(texts)
     except Exception as error:
         log.warning("Semantic step skipped: the embedder failed: %s", error)
-        return nothing
+        return None
     if len(vectors) != len(texts) or any(len(vector) != DIMENSIONS for vector in vectors):
         log.warning("Semantic step skipped: the embedder gave a wrong vector.")
-        return nothing
-    return list(vectors)
+        return None
+    return vectors
 
 
 @dataclass(frozen=True)
@@ -292,44 +382,111 @@ class NearText:
     similarity: float
 
 
-def nearest_texts(session: Session, vector: list[float]) -> list[NearText]:
-    """Find the public passages and translations that are the nearest to a vector."""
-    out = []
-    for model, base in (
-        (Passage, public_passages(session)),
-        (Translation, public_translations(session)),
-    ):
-        distance = model.embedding.cosine_distance(vector)
-        rows = session.execute(
-            base.add_columns((1 - distance).label("similarity"))
-            .where(model.embedding.is_not(None))
-            .order_by(distance, model.id)
-            .limit(SEMANTIC_LIMIT)
-        ).all()
-        for row, nearness in rows:
-            translation = None if model is Passage else row
-            passage = row if translation is None else _passage_of(session, translation)
-            if passage is not None:
-                out.append(NearText(passage, translation, nearness))
-    return out
+def _nearest_ids(
+    keys: _Keys,
+    column: InstrumentedAttribute[str],
+    base: Select[Any],
+    vectors: list[list[float]],
+    lowest: float,
+) -> list[list[tuple[float, uuid.UUID]]]:
+    """Give the similarity and the id of the nearest public texts of each vector.
+
+    A small table gets a full search. In a large table, the HNSW index gives some near texts. The
+    index uses numbers with less precision. The full vectors of these texts then give the order.
+    """
+    session, model = keys.session, column.class_
+    texts = func.unnest(cast([str(vector) for vector in vectors], ARRAY(Text)))
+    text = texts.table_valued("vector", with_ordinality="number").render_derived()
+    full, half = Vector(DIMENSIONS), HALFVEC(DIMENSIONS)
+    # Postgres reads the numbers of each text one time, and not one time for each comparison.
+    wanted = (
+        select(
+            text.c.number,
+            cast(text.c.vector, full).label("full"),
+            cast(text.c.vector, half).label("half"),
+        )
+        .cte("wanted")
+        .prefix_with("MATERIALIZED")
+    )
+    similarity = 1 - model.embedding.cosine_distance(wanted.c.full)
+    query = (
+        base.with_only_columns(wanted.c.number, similarity, model.id)
+        .join(wanted, true())
+        .where(model.embedding.is_not(None), similarity >= lowest)
+    )
+    if keys.index(column).is_large:
+        session.execute(select(func.set_config("hnsw.ef_search", str(EF_SEARCH), True)))
+        stored = aliased(model)
+        near = (
+            select(stored.id)
+            # The index has only the released texts. A parameter here can hide this from Postgres.
+            .where(stored.status == literal("released", literal_execute=True))
+            .where(stored.embedding.is_not(None))
+            .order_by(
+                cast(stored.embedding, half).cosine_distance(wanted.c.half),
+            )
+            .limit(NEAR_LIMIT)
+            .lateral("near")
+        )
+        query = query.join(near, near.c.id == model.id)
+    found: list[list[tuple[float, uuid.UUID]]] = [[] for _ in vectors]
+    for number, nearness, row_id in session.execute(query):
+        found[number - 1].append((nearness, row_id))
+    return [sorted(one, key=lambda row: (-row[0], row[1]))[:SEMANTIC_LIMIT] for one in found]
 
 
-def _semantic_candidates(
-    session: Session, vector: list[float] | None, params: QuoteParams
-) -> list[_Candidate]:
-    """Find rows near the input meaning. A semantic hit can only give close_match."""
-    if vector is None:
+def nearest_texts(
+    session: Session,
+    vectors: list[list[float]],
+    lowest: float = -1.0,
+    keys: _Keys | None = None,
+) -> list[list[NearText]]:
+    """Find the public passages and translations that are the nearest to each vector."""
+    if not vectors:
         return []
+    keys = keys or _Keys(session)
+    verses = _nearest_ids(keys, Passage.key_slp1, public_passages(session), vectors, lowest)
+    others = _nearest_ids(keys, Translation.key_norm, public_translations(session), vectors, lowest)
+    passages = {
+        row.id: row
+        for row in keys.read(
+            public_passages(session), Passage.key_slp1, [i for one in verses for _, i in one]
+        )
+    }
+    translations = {
+        row.id: row
+        for row in keys.read(
+            public_translations(session),
+            Translation.key_norm,
+            [i for one in others for _, i in one],
+        )
+    }
+    of_item = _passages_of(session, translations.values())
+    return [
+        [
+            *(NearText(passages[i], None, nearness) for nearness, i in near if i in passages),
+            *(
+                NearText(of_item[row.passage_item_id], row, nearness)
+                for nearness, i in others[number]
+                if (row := translations.get(i)) and row.passage_item_id in of_item
+            ),
+        ]
+        for number, near in enumerate(verses)
+    ]
+
+
+def _semantic_candidates(near: Iterable[NearText], params: QuoteParams) -> list[_Candidate]:
+    """Use the texts near the input meaning. A semantic hit can only give close_match."""
     return [
         # Use the same 0-100 scale as the character scores.
         _Candidate(
-            MatchResult(near.passage, near.translation, near.similarity * 100, "semantic", []),
+            MatchResult(one.passage, one.translation, one.similarity * 100, "semantic", []),
             found=False,
             close=True,
         )
-        for near in nearest_texts(session, vector)
+        for one in near
         # A value that is not a number is not more than the limit.
-        if near.similarity >= params.semantic_min
+        if one.similarity >= params.semantic_min
     ]
 
 
@@ -368,8 +525,9 @@ class _Check:
         return not self.found and not self.too_short
 
 
-def _check_text(session: Session, text: str, params: QuoteParams) -> _Check:
+def _check_text(keys: _Keys, text: str, params: QuoteParams) -> _Check:
     """Check one text with the strict rules."""
+    session = keys.session
     passage = _reference_passage(session, text)
     # The reference is not a part of the quote. Each other word is.
     text, typed = strip_reference(session, text)
@@ -382,8 +540,8 @@ def _check_text(session: Session, text: str, params: QuoteParams) -> _Check:
         # A short key is part of too many verses. Do no further steps (Ruling R26).
         check.too_short = True
         return check
-    check.candidates = _char_candidates(session, user, params)
-    check.candidates += _translation_candidates(session, user, params)
+    check.candidates = _char_candidates(keys, user, params)
+    check.candidates += _translation_candidates(keys, user, params, only_exact=bool(check.found))
     return check
 
 
@@ -400,9 +558,17 @@ def _best_per_passage(
     def wrong(result: MatchResult) -> list[TypedRef]:
         return [one for one in typed if not _agrees(session, result.passage, one)]
 
+    # A result of the letters comes before a result of the meaning. The two scores have no
+    # common scale, and only the first one has a comparison (m166).
     # Some verses have the same words. The verse that the user typed is the first one.
     ordered = sorted(
-        best.values(), key=lambda r: (-r.score, len(wrong(r)) if typed else 0, r.passage.ref)
+        best.values(),
+        key=lambda r: (
+            r.match_kind == "semantic",
+            -r.score,
+            len(wrong(r)) if typed else 0,
+            r.passage.ref,
+        ),
     )
     if not ordered or not wrong(ordered[0]):
         return ordered[:limit]
@@ -413,7 +579,7 @@ def _best_per_passage(
 
 
 def _finish(
-    session: Session, check: _Check, vector: list[float] | None, params: QuoteParams
+    session: Session, check: _Check, near: list[NearText], params: QuoteParams
 ) -> tuple[Verdict, list[MatchResult]]:
     if check.reference is not None:
         return "found", [check.reference]
@@ -424,7 +590,7 @@ def _finish(
     located = {result.passage.item_id for result in close}
     close += [
         c.result
-        for c in _semantic_candidates(session, vector, params)
+        for c in _semantic_candidates(near, params)
         if c.result.passage.item_id not in located
     ]
     if close:
@@ -447,48 +613,38 @@ class _DatabaseMatcher:
 
     def __init__(self, session: Session, params: QuoteParams) -> None:
         self.session = session
+        self.keys = _Keys(session)
         self.params = params
         self.close_ratio = params.close_ratio
         self.checks: dict[str, _Check] = {}
 
     def check(self, text: str) -> _Check:
         if text not in self.checks:
-            self.checks[text] = _check_text(self.session, text, self.params)
+            self.checks[text] = _check_text(self.keys, text, self.params)
         return self.checks[text]
 
     def containing(self, texts: list[UserText]) -> list[StoredText]:
         session, size = self.session, self.params.min_close_key_len
-        keys = {text.key[:-1] if text.key[-1:] in NASALS else text.key for text in texts}
-        tests = [
-            Passage.key_slp1.contains(key, autoescape=True)
-            for key in sorted(keys)
-            if len(key) >= size
-        ]
-        out = []
-        if tests:
-            query = public_passages(session).where(or_(*tests)).order_by(Passage.ref)
-            rows = session.execute(query.limit(CONTAINING_LIMIT)).scalars()
-            out += [_stored_verse(passage) for passage in rows]
-        tests = [
-            Translation.key_norm.contains(key, autoescape=True)
-            for key in sorted({text.word_key for text in texts})
-            if len(key) >= size
-        ]
-        if tests:
-            translations = public_translations(session).where(or_(*tests)).order_by(Translation.id)
-            for row in session.execute(translations.limit(CONTAINING_LIMIT)).scalars():
-                passage = _passage_of(session, row)
-                if passage is not None:
-                    out.append(
-                        StoredText(passage.item_id, row.key_norm, translation=row.text, row=passage)
-                    )
+        keys = {key for text in texts if len(key := _without_last_nasal(text.key)) >= size}
+        verses = self.keys.containing(
+            public_passages(session), Passage.key_slp1, keys, CONTAINING_LIMIT
+        )
+        out = [_stored_verse(passage) for passage in verses]
+        keys = {text.word_key for text in texts if len(text.word_key) >= size}
+        found = self.keys.containing(
+            public_translations(session), Translation.key_norm, keys, CONTAINING_LIMIT
+        )
+        passages = _passages_of(session, found)
+        for row in found:
+            passage = passages.get(row.passage_item_id)
+            if passage is not None:
+                out.append(
+                    StoredText(passage.item_id, row.key_norm, translation=row.text, row=passage)
+                )
         return out
 
-    def similar_verses(self, text: UserText) -> list[StoredText]:
-        rows = _fuzzy_rows(
-            self.session, public_passages(self.session), Passage.key_slp1, text.key, Passage.ref
-        )
-        return [_stored_verse(passage) for passage in rows]
+    def verses_in(self, text: UserText) -> list[StoredText]:
+        return [_stored_verse(verse) for verse in self.keys.verses_in(text.readings[0].base)]
 
     def is_long(self, stored: StoredText, text: UserText) -> bool:
         if stored.translation is None:
@@ -653,9 +809,11 @@ def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
 
     First check the full text. If it is not found, check each part of it (Ruling R44).
     """
+    # The usual value 4 is for a hard disk. With it, Postgres can read all the rows and not
+    # an index. The setting ends with the transaction.
+    session.execute(select(func.set_config("random_page_cost", "1.1", True)))
     editions = _editions_searched(session)
     params = get_params(session)
-    _set_trigram_limit(session)
     matcher = _DatabaseMatcher(session, params)
     original, text = text, plain_letters(text)
     full = matcher.check(text)
@@ -666,7 +824,7 @@ def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
             # A heading at the start or at the end does not divide the text.
             full = matcher.check(text)
     if full.found:
-        verdict, results = _finish(session, full, None, params)
+        verdict, results = _finish(session, full, [], params)
         return QuoteResult(verdict, full.script, results, editions)
 
     opened = open_quote(text)
@@ -679,9 +837,10 @@ def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
     if not any(check is not None and check.is_located for check in checks):
         # Without a located part, the full text is possibly near one verse.
         waiting += [full] if full.needs_vector else []
-    vectors = dict(
-        zip(map(id, waiting), _embed([c.text.strip() for c in waiting], embedder), strict=True)
-    )
+    embedded = _embed([check.text.strip() for check in waiting], embedder)
+    skipped = embedded is None
+    found = nearest_texts(session, embedded or [], params.semantic_min, matcher.keys)
+    near = dict(zip(map(id, waiting), found, strict=not skipped))
 
     parts: list[QuotePart] = []
     # A speaker line needs the part after it, so start at the end.
@@ -692,20 +851,24 @@ def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
                 session, shown, opened[limit.start : limit.end], parts[0] if parts else None
             )
         else:
-            verdict, results = _finish(session, check, vectors.get(id(check)), params)
+            verdict, results = _finish(session, check, near.get(id(check), []), params)
             compared = _compared_text(check, results)
             part = QuotePart(shown, verdict, check.script, results, check.too_short, compared)
         parts.insert(0, part)
     if parts:
         verdict = _summary(parts, limits)
         if verdict != "not_found":
-            return QuoteResult(verdict, full.script, [], editions, parts=parts)
+            return QuoteResult(
+                verdict, full.script, [], editions, parts=parts, semantic_skipped=skipped
+            )
 
-    verdict, results = _finish(session, full, vectors.get(id(full)), params)
+    verdict, results = _finish(session, full, near.get(id(full), []), params)
     # If no part was long enough for a check, the user must type a longer text.
     is_short = full.too_short and all(part.input_too_short for part in parts)
     if parts and verdict == "not_found" and not is_short:
-        return QuoteResult(verdict, full.script, [], editions, parts=parts)
+        return QuoteResult(
+            verdict, full.script, [], editions, parts=parts, semantic_skipped=skipped
+        )
     return QuoteResult(
         verdict,
         full.script,
@@ -713,4 +876,5 @@ def check_quote(session: Session, text: str, embedder: Embedder) -> QuoteResult:
         editions,
         full.too_short,
         compared_text=_compared_text(full, results),
+        semantic_skipped=skipped,
     )

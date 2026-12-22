@@ -1,8 +1,10 @@
 import hashlib
 import logging
 import math
+import ssl
 import struct
 import uuid
+from functools import lru_cache
 from typing import Any, Protocol
 
 import httpx
@@ -16,6 +18,11 @@ log = logging.getLogger(__name__)
 
 DIMENSIONS = 1024
 BATCH_SIZE = 16
+# The time limit of the worker and of the commands for one batch.
+WORKER_SECONDS = 60
+# A slow computer can need some minutes to load the model. Ollama stops the load if the client
+# goes away. This limit only prevents a program that waits with no end.
+LOAD_SECONDS = 1800
 
 
 class EmbedError(Exception):
@@ -31,9 +38,19 @@ def _is_vector(values: list[Any]) -> bool:
     return all(type(v) in (int, float) and math.isfinite(v) for v in values) and any(values)
 
 
+@lru_cache
+def _certificates() -> ssl.SSLContext:
+    """Read the certificates one time. A new client reads them again, and this is slow."""
+    return httpx.create_ssl_context()
+
+
 class OllamaEmbedder:
     def __init__(
-        self, url: str, model: str, client: httpx.Client | None = None, timeout: float = 60
+        self,
+        url: str,
+        model: str,
+        client: httpx.Client | None = None,
+        timeout: float = WORKER_SECONDS,
     ):
         self.url = url.rstrip("/")
         self.model = model
@@ -48,7 +65,7 @@ class OllamaEmbedder:
             if self.client is not None:
                 response = self.client.post(f"{self.url}/api/embed", json=body)
             else:
-                with httpx.Client(timeout=self.timeout) as client:
+                with httpx.Client(timeout=self.timeout, verify=_certificates()) as client:
                     response = client.post(f"{self.url}/api/embed", json=body)
         except (httpx.HTTPError, httpx.InvalidURL) as error:
             raise EmbedError(f"The embedding service cannot be reached: {error}") from error
@@ -87,10 +104,24 @@ class FakeEmbedder:
         return [v / length for v in values]
 
 
-def get_embedder() -> Embedder:
-    """Give the embedder from the settings. This is a FastAPI dependency."""
+def _ollama(timeout: float) -> OllamaEmbedder:
     settings = get_settings()
-    return OllamaEmbedder(settings.ollama_url, settings.embed_model)
+    return OllamaEmbedder(settings.ollama_url, settings.embed_model, timeout=timeout)
+
+
+def get_embedder() -> Embedder:
+    """Give the embedder of a public request. This is a FastAPI dependency."""
+    return _ollama(get_settings().public_embed_seconds)
+
+
+def get_worker_embedder() -> Embedder:
+    """Give the embedder of the worker and of the commands. First call load_model."""
+    return _ollama(WORKER_SECONDS)
+
+
+def load_model() -> None:
+    """Load the model into the memory of Ollama. If it is there, this needs only a moment."""
+    _ollama(LOAD_SECONDS).embed(["test"])
 
 
 def _load(
