@@ -147,6 +147,32 @@ The two commands need the embedding model. They stop with a message if it is not
 - An upload must have a `Content-Length` header. A chunked upload gets the status 411.
   Only a chunked upload of 8 KB or less can pass, because nginx finds its length first.
 
+## Add the text of a file
+
+The developer or a SuperAdmin does these steps.
+
+1. On the Register page, add the edition. If the public can see the page images, select
+   "Show the page images".
+2. On the Register page, upload the file of the edition.
+3. On the Intake page, select the edition. Wait until the status of the file is "Done".
+
+For an e-text or a PDF with text, select "Show the verses". Select the verses and the area.
+Then select "Send to review". In a text file, a mark such as `॥ 2.47 ॥` ends each verse.
+
+A scan has no text. The worker reads each page with two OCR engines. Then do steps 1 to 4 for
+each page, and steps 5 and 6 one time:
+
+1. On the Intake page, select "Show the verses" for the file.
+2. Write the page number. Then open the page text editor.
+3. Compare the two OCR results with the image. Correct the text, and save it.
+4. A reviewer approves the page text on the Review page.
+5. On the Intake page, select the edition and "Show the verses" again. Write the first page and
+   the last page. Then select "Read these pages".
+6. Select the verses and the area. Then select "Send to review".
+
+After this, a reviewer approves the verses and a SuperAdmin releases them.
+The SuperAdmin must not be the author or an approver of a verse.
+
 ## HTTPS
 
 1. Put `fullchain.pem` and `privkey.pem` in one directory outside this repository.
@@ -329,7 +355,10 @@ They use a separate system on port 8090. They do not use your data or your `.env
 
    ```bash
    (cd e2e && npm ci && npx playwright install chromium)
+   (cd web && npm ci)
    ```
+
+   The scan test needs `python3`. It draws a page with a font from `web/node_modules`.
 
 2. Build the images from the current code. Then run the tests.
 

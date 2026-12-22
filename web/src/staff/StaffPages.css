@@ -828,6 +828,8 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  /* A long word can break into two lines. */
+  text-align: start;
   cursor: pointer;
 }
 

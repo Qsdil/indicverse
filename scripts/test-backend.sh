@@ -13,14 +13,14 @@ base="${url_a%%\?*}"
 url_b="${base}_b${url_a#"$base"}"
 name_b="${base##*/}_b"
 
-# Part B has the files in this list. Each other test file goes to part A, so no test is lost.
-# The list gives the two parts almost the same time. Change it if one part becomes slow.
-part_b=" tests/quote/test_match.py tests/quote/test_parts.py "
+# Part B has the files and the folders in this list. Each other test file goes to part A, so no
+# test is lost. The list gives the two parts almost the same time. Change it if one part becomes slow.
+part_b=" tests/quote/test_match.py tests/quote/test_parts.py tests/search tests/ocr tests/texts "
 
 a=()
 b=()
 while IFS= read -r file; do
-  if [[ "$part_b" == *" $file "* ]]; then b+=("$file"); else a+=("$file"); fi
+  if [[ "$part_b" == *" $file "* || "$part_b" == *" ${file%/*} "* ]]; then b+=("$file"); else a+=("$file"); fi
 done < <(find tests \( -name 'test_*.py' -o -name '*_test.py' \) | sort)
 
 uv run python - "$url_a" "$name_b" <<'PY' || exit 1
