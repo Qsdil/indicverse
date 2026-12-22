@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from "react-router";
 import { AuditPage } from "./AuditPage";
 import { IntakePage } from "./IntakePage";
 import { LoginPage } from "./LoginPage";
+import { PageTextPage } from "./PageTextPage";
 import { PageTitle } from "./PageTitle";
 import { RegisterPage } from "./RegisterPage";
 import { ReleasesPage } from "./ReleasesPage";
@@ -51,6 +52,8 @@ export function StaffRoutes() {
           <Route path="register" element={<GuardedPage page="register" />} />
           <Route path="intake" element={<GuardedPage page="intake" />} />
           <Route path="review" element={<GuardedPage page="review" />} />
+          {/* Each staff role can read and save the text of a page. */}
+          <Route path="pages/:pageId/text" element={<PageTextPage />} />
           <Route path="releases" element={<GuardedPage page="releases" />} />
           <Route path="audit" element={<GuardedPage page="audit" />} />
           <Route path="users" element={<GuardedPage page="users" />} />

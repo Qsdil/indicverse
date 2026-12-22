@@ -71,6 +71,8 @@ def parse_lines(
                 pending = []
                 continue
             chapter, verse = int(marker[1]), int(marker[2])
+            # The issues from this point are about this verse.
+            known = len(result.issues)
             padas = _padas(pending, result)
             first = _first_line(pending, number)
             if _has_blank_between(pending) or (cut_start and padas):
@@ -87,6 +89,7 @@ def parse_lines(
                 pages=_pages(pending, number, pages) if pages else [],
             )
             if padas:
+                passage.add_codes([issue.code for issue in result.issues[known:]])
                 result.add(passage, number)
             else:
                 result.issues.append(ParseIssue(number, "empty_verse", marker[0]))

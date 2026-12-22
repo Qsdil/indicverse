@@ -1,16 +1,17 @@
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, get_args
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
 ReviewStatus = Literal["open", "approved", "rejected", "replaced"]
 
-ITEM_TYPES = ("passage", "translation", "commentary", "page_text")
+ItemType = Literal["passage", "translation", "commentary", "page_text"]
+ITEM_TYPES = get_args(ItemType)
 DECISIONS = ("approve", "reject", "add_detail", "ask_expert")
 
 
@@ -31,6 +32,8 @@ class ReviewItem(Base):
     required_approvals: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(20), default="open")
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    # The codes of the parser issues of an imported verse, for example "check_text".
+    issue_codes: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

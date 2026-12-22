@@ -31,6 +31,7 @@ const file = (id: string, changes: object = {}) => ({
   intake_status: "done",
   intake_error: null,
   ocr_problems: [],
+  ocr_active: false,
   ...changes,
 });
 
@@ -51,6 +52,8 @@ const PREVIEW = {
   ocr_pages: [],
 };
 
+let router: ReturnType<typeof renderAt>;
+
 async function open(answers: Record<string, Answer | Answer[]> = {}) {
   const api = stubApi({
     me: withRoles("developer"),
@@ -59,7 +62,7 @@ async function open(answers: Record<string, Answer | Answer[]> = {}) {
     [PARSE]: { body: PREVIEW },
     ...answers,
   });
-  renderAt("/staff/intake");
+  router = renderAt("/staff/intake");
   await screen.findByRole("option", { name: "BG-GP: Gita Press edition" });
   await userEvent.selectOptions(screen.getByLabelText("Edition"), "e1");
   return api;
@@ -119,6 +122,23 @@ describe("IntakePage files", () => {
     expect(await screen.findByText("Running")).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(await screen.findByText("Done")).toBeInTheDocument();
+    const count = api.count(FILES);
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(api.count(FILES)).toBe(count);
+  });
+
+  it("reads the files again while an OCR job waits or runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const active = file("f1", { kind: "scan", page_count: 2, ocr_active: true });
+    const failed = file("f1", {
+      kind: "scan",
+      page_count: 2,
+      ocr_problems: [{ page_id: "p1", page_number: 1, status: "failed", error: "Too slow." }],
+    });
+    const api = await open({ [FILES]: [{ body: [active] }, { body: [active] }, { body: [failed] }] });
+    await screen.findByRole("table", { name: "Files" });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(await screen.findByText("Too slow.")).toBeInTheDocument();
     const count = api.count(FILES);
     await act(() => vi.advanceTimersByTimeAsync(30000));
     expect(api.count(FILES)).toBe(count);
@@ -193,6 +213,24 @@ describe("IntakePage preview", () => {
     expect(screen.getByRole("checkbox", { name: "Select BG 2.47" })).not.toBeChecked();
   });
 
+  it("selects and clears all verses that can be sent", async () => {
+    const issues = [{ line: 1, code: "over_limit", text: "BG 2.47" }];
+    await open({ [PARSE]: { body: { ...PREVIEW, issues } } });
+    await showVerses();
+    const all = await screen.findByRole("checkbox", { name: "Select all" });
+    await userEvent.click(all);
+    expect(all).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select BG 2.48" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select BG 2.49" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select BG 2.47" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select BG 2.49" }));
+    expect(all).not.toBeChecked();
+    expect((all as HTMLInputElement).indeterminate).toBe(true);
+    await userEvent.click(all);
+    await userEvent.click(all);
+    expect(screen.getByRole("checkbox", { name: "Select BG 2.48" })).not.toBeChecked();
+  });
+
   it("does not let the user select a verse that is over an import limit", async () => {
     const issues = [{ line: 1, code: "over_limit", text: "BG 2.47" }];
     await open({ [PARSE]: { body: { ...PREVIEW, issues } } });
@@ -229,7 +267,9 @@ describe("IntakePage preview", () => {
         unapproved,
         { body: { passages: [passage("BG 1.1", { page_number: 2 })], issues: [] } },
       ],
-      "POST /api/v1/files/f1/passages": { body: { passages: 1, issues: [] } },
+      "POST /api/v1/files/f1/passages": {
+        body: { passages: 1, issues: [{ line: 4, code: "check_text", text: "cut verse" }] },
+      },
     });
     await showVerses();
     expect(api.count(PARSE)).toBe(0);
@@ -248,6 +288,20 @@ describe("IntakePage preview", () => {
       area: "gita_yoga",
       refs: ["BG 1.1"],
     });
+    const found = screen.getByRole("table", { name: "Issues of the sent pages" });
+    expect(found).toHaveTextContent("cut verse");
+    expect(found).toHaveTextContent("Compare this text with the source.");
+  });
+
+  it("opens the page text editor of a page", async () => {
+    await open({
+      [FILES]: { body: [file("f1", { kind: "scan", page_count: 3 })] },
+      "/api/v1/files/f1/pages": { body: [{ id: "pg1", number: 1 }, { id: "pg2", number: 2 }] },
+    });
+    await showVerses();
+    await userEvent.type(screen.getByLabelText("Page number"), "2");
+    await click("Open the page text editor");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/staff/pages/pg2/text"));
   });
 
   it("names the pages that need OCR", async () => {

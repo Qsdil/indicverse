@@ -64,7 +64,7 @@ describe("ReleasesPage", () => {
   });
 
   it.each([
-    [409, "passage_not_released", /Release the verse of each translation/],
+    [409, "passage_not_released", /Release the verse of each translation and commentary/],
     [409, "not_approved", /is not approved now/],
     [409, "older_version", /same or a newer version/],
     [422, "invalid_items", /one version of each item/],

@@ -10,6 +10,7 @@ from app.modules.intake.models import Page
 from app.modules.jobs.models import Job
 from app.modules.jobs.service import enqueue, run_one
 from app.modules.ocr.service import start_ocr
+from app.modules.review.models import ReviewItem
 from app.modules.texts.models import Passage
 from app.worker import HANDLERS
 from tests.conftest import login_as, make_user
@@ -173,3 +174,17 @@ def test_the_file_list_shows_the_pages_with_a_failed_ocr(db, client, add):
         },
     ]
     assert (second["id"], second["ocr_problems"]) == (str(other.id), [])
+
+
+def test_the_file_import_saves_the_issue_codes(db, client, add):
+    """Ruling P48. The reviewer must see that a verse can be cut."""
+    file = add("क ।\n\nख ॥ १.१ ॥\nग ॥ १.२ ॥".encode(), "text/plain")
+    _work(db)
+    headers = login_as(client, make_user(db, "developer", totp=True))
+    body = {"area": "gita_yoga", "refs": ["T 1.1", "T 1.2"]}
+    response = client.post(f"/api/v1/files/{file.id}/import-parsed", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    query = select(Passage.ref, ReviewItem.issue_codes).join(
+        ReviewItem, ReviewItem.item_id == Passage.item_id
+    )
+    assert dict(db.execute(query).all()) == {"T 1.1": ["check_text"], "T 1.2": []}

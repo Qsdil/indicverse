@@ -151,6 +151,21 @@ def latest_runs(session: Session, page_id: uuid.UUID) -> dict[str, OcrRun]:
     return {run.slot: run for run in runs.scalars()}
 
 
+def active_files(session: Session, file_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Give each of these files that has an OCR job that waits or runs."""
+    query = (
+        select(Page.file_id)
+        .join(Job, Job.payload["page_id"].astext == sql_cast(Page.id, String))
+        .where(
+            Job.type == "ocr_page",
+            Job.status.in_(("queued", "running")),
+            Page.file_id.in_(file_ids),
+        )
+        .distinct()
+    )
+    return set(session.execute(query).scalars())
+
+
 def problem_pages(session: Session, file_ids: list[uuid.UUID]) -> list[tuple[Page, Job]]:
     """Give each page of these files that has a problem with its last OCR job.
 

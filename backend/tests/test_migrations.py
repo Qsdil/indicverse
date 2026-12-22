@@ -426,9 +426,35 @@ def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head)
     _alembic(engine, "upgrade", old_head)
     assert state() == ([old_head], old_head == "0034", old_head == "0020")
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0035"], True, True)
+    assert state() == (["0036"], True, True)
     # A downgrade below the join removes only the join. The two old heads stay.
     _alembic(engine, "downgrade", old_head)
     assert state() == (["0020", "0034"], True, True)
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0035"], True, True)
+    assert state() == (["0036"], True, True)
+
+
+def test_the_issue_codes_column_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0035")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO review_items (id, item_type, item_id, version, area, risk,"
+                " required_approvals, status, author_id, created_at) SELECT gen_random_uuid(),"
+                " 'passage', gen_random_uuid(), 1, 'gita_yoga', 'normal', 1, 'open', id, now()"
+                " FROM users"
+            )
+        )
+
+    def columns():
+        return {column["name"] for column in inspect(engine).get_columns("review_items")}
+
+    _alembic(engine, "upgrade", "0036")
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT issue_codes FROM review_items")).scalar_one() == []
+    _alembic(engine, "downgrade", "0035")
+    assert "issue_codes" not in columns()
+    _alembic(engine, "upgrade", "head")
+    assert "issue_codes" in columns()

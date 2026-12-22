@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { ApiError } from "../api/client";
 import { Loading } from "../components/Loading";
 import { RefHandle } from "../components/RefHandle";
-import { formText, SelectField, TextField } from "./Fields";
+import { CheckField, formText, SelectField, TextField } from "./Fields";
 import { useAction, useLoad } from "./hooks";
 import { Badge, DataTable, DoneText, ErrorText, Part, sectionTitle, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
@@ -27,11 +28,15 @@ interface IntakeFile {
   intake_status: "queued" | "running" | "done" | "failed";
   intake_error: string | null;
   ocr_problems: OcrProblem[];
+  /** An OCR job of the file waits or runs. */
+  ocr_active: boolean;
 }
+
+type Issue = { line: number; code: string; text: string };
 
 interface Preview {
   passages: { ref: string; padas: string[]; page_number: number | null }[];
-  issues: { line: number; code: string; text: string }[];
+  issues: Issue[];
   ocr_pages?: number[];
 }
 
@@ -166,6 +171,34 @@ function OcrProblems({ file, canWrite, onDone }: OcrProblemsProps) {
   );
 }
 
+/** The issues that the parser found, with their line numbers. */
+function IssueTable({ title, issues }: { title: string; issues: Issue[] }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <h3>{title}</h3>
+      <DataTable
+        title={title}
+        columns={[t("staff.intake.line"), t("staff.intake.issue"), t("staff.intake.text")]}
+      >
+        {issues.map((issue, index) => (
+          <tr key={index}>
+            <th scope="row" className="staff-number">
+              {issue.line}
+            </th>
+            <td className="staff-issue">
+              <Badge kind="pending">
+                {t(`staff.intake.issues.${issue.code}`, { defaultValue: issue.code })}
+              </Badge>
+            </td>
+            <td translate="no">{issue.text}</td>
+          </tr>
+        ))}
+      </DataTable>
+    </>
+  );
+}
+
 interface PassageListProps {
   fileId: string;
   path: string;
@@ -182,7 +215,7 @@ function PassageList({ fileId, path, range, canWrite }: PassageListProps) {
   const action = useAction(IMPORT_ERRORS);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [refused, setRefused] = useState("");
-  const [sent, setSent] = useState<number | null>(null);
+  const [sent, setSent] = useState<{ passages: number; issues?: Issue[] } | null>(null);
   const { data, error, reload } = preview;
 
   if (error !== undefined) {
@@ -213,6 +246,13 @@ function PassageList({ fileId, path, range, canWrite }: PassageListProps) {
     setSelected(next);
   }
 
+  const selectable = data.passages.map(({ ref }) => ref).filter((ref) => !overLimit.has(ref));
+  const allSelected = selectable.length > 0 && selectable.every((ref) => selected.has(ref));
+
+  function selectAll(on: boolean) {
+    setSelected(new Set(on ? selectable : []));
+  }
+
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const area = formText(new FormData(event.currentTarget), "area");
@@ -225,12 +265,13 @@ function PassageList({ fileId, path, range, canWrite }: PassageListProps) {
     }
     void action.run(async () => {
       try {
-        const answer = await request<{ passages: number }>(
+        // Only the answer of a range of pages has issues.
+        const answer = await request<{ passages: number; issues?: Issue[] }>(
           `/api/v1/files/${fileId}/${range ? "passages" : "import-parsed"}`,
           { method: "POST", body: JSON.stringify({ ...range, area, refs }) },
         );
         setSelected(new Set());
-        setSent(answer.passages);
+        setSent(answer);
       } catch (cause) {
         if (cause instanceof ApiError) {
           setRefused((cause.body as { ref?: string } | null)?.ref ?? "");
@@ -245,33 +286,24 @@ function PassageList({ fileId, path, range, canWrite }: PassageListProps) {
     <>
       {pages.length > 0 ? <p>{t("staff.intake.ocrPages", { pages: pages.join(", ") })}</p> : null}
       {data.issues.length > 0 ? (
-        <>
-          <h3>{t("staff.intake.issuesTitle")}</h3>
-          <DataTable
-            title={t("staff.intake.issuesTitle")}
-            columns={[t("staff.intake.line"), t("staff.intake.issue"), t("staff.intake.text")]}
-          >
-            {data.issues.map((issue, index) => (
-              <tr key={index}>
-                <th scope="row" className="staff-number">
-                  {issue.line}
-                </th>
-                <td className="staff-issue">
-                  <Badge kind="pending">
-                    {t(`staff.intake.issues.${issue.code}`, { defaultValue: issue.code })}
-                  </Badge>
-                </td>
-                <td translate="no">{issue.text}</td>
-              </tr>
-            ))}
-          </DataTable>
-        </>
+        <IssueTable title={t("staff.intake.issuesTitle")} issues={data.issues} />
       ) : null}
       {data.passages.length === 0 ? (
         <p>{t("staff.intake.noVerses")}</p>
       ) : (
         <form className="staff-send" onSubmit={send}>
           <h3>{t("staff.intake.verses")}</h3>
+          {canWrite ? (
+            <CheckField
+              label={t("staff.intake.selectAll")}
+              checked={allSelected}
+              disabled={selectable.length === 0}
+              ref={(box) => {
+                if (box) box.indeterminate = !allSelected && selected.size > 0;
+              }}
+              onChange={(event) => selectAll(event.target.checked)}
+            />
+          ) : null}
           <DataTable
             title={t("staff.intake.verses")}
             columns={[t("staff.intake.ref"), t("staff.intake.text"), t("staff.intake.page")]}
@@ -319,12 +351,61 @@ function PassageList({ fileId, path, range, canWrite }: PassageListProps) {
               <button type="submit" className="button-primary" aria-busy={action.busy}>
                 {t("staff.intake.send")}
               </button>
-              <DoneText>{sent === null ? null : t("staff.intake.sent", { total: sent })}</DoneText>
+              <DoneText>
+                {sent === null ? null : t("staff.intake.sent", { total: sent.passages })}
+              </DoneText>
+              {sent?.issues?.length ? (
+                <IssueTable title={t("staff.intake.sentIssues")} issues={sent.issues} />
+              ) : null}
             </>
           ) : null}
         </form>
       )}
     </>
+  );
+}
+
+/** Open the text editor of one page of a file. */
+function OpenPage({ file }: { file: IntakeFile }) {
+  const { t } = useTranslation();
+  const request = useStaffRequest();
+  const navigate = useNavigate();
+  const action = useAction();
+  const [missing, setMissing] = useState<number | null>(null);
+
+  function open(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const number = Number(formText(new FormData(event.currentTarget), "page"));
+    setMissing(null);
+    void action.run(async () => {
+      const pages = await request<{ id: string; number: number }[]>(`/api/v1/files/${file.id}/pages`);
+      const page = pages.find((other) => other.number === number);
+      if (page) await navigate(`/staff/pages/${page.id}/text`);
+      else setMissing(number);
+    });
+  }
+
+  return (
+    <form className="staff-filters" onSubmit={open}>
+      <TextField
+        label={t("staff.intake.pageNumber")}
+        name="page"
+        type="number"
+        required
+        min={1}
+        max={file.page_count ?? undefined}
+      />
+      <button type="submit" className="button-secondary" aria-busy={action.busy}>
+        {t("staff.review.openEditor")}
+      </button>
+      <ErrorText>
+        {missing !== null
+          ? t("staff.intake.errors.page_not_found", { number: missing })
+          : action.error
+            ? t(action.error)
+            : null}
+      </ErrorText>
+    </form>
   );
 }
 
@@ -381,6 +462,7 @@ function VersePreview({ file, canWrite }: { file: IntakeFile; canWrite: boolean 
           </button>
         </form>
       ) : null}
+      {file.page_count ? <OpenPage file={file} /> : null}
       {path ? (
         <PassageList
           key={reads}
@@ -408,7 +490,8 @@ function EditionFiles({ edition }: { edition: string }) {
   // Read the status again only while a job has a file to do.
   useEffect(() => {
     const working = data?.some(
-      ({ intake_status }) => intake_status === "queued" || intake_status === "running",
+      ({ intake_status, ocr_active }) =>
+        ocr_active || intake_status === "queued" || intake_status === "running",
     );
     if (!working) return;
     const timer = setTimeout(reload, POLL_MS);

@@ -35,6 +35,7 @@ const EMPTY_LISTS: Record<string, Answer> = {
   "/api/v1/sources": { body: [] },
   "/api/v1/editions": { body: [] },
   "/api/v1/review?status=open": { body: [] },
+  "/api/v1/review/counts": { body: {} },
 };
 
 /**

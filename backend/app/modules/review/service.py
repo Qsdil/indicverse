@@ -22,7 +22,7 @@ from app.modules.texts.models import (
     select_text,
 )
 
-LIST_LIMIT = 200
+LIST_LIMIT = 50
 
 
 def open_item(
@@ -331,6 +331,7 @@ def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str
             "required_approvals": item.required_approvals,
             "status": item.status,
             "author_id": item.author_id,
+            "issues": item.issue_codes,
             "created_at": item.created_at,
             "approvals": approvals[item.id],
         }
@@ -359,15 +360,33 @@ def last_decisions(session: Session, item_type: str, item_id: uuid.UUID) -> dict
     return {version: approval for version, approval in rows}
 
 
-def list_items(session: Session, status: str | None, area: str | None) -> list[dict[str, Any]]:
-    query = (
-        select(ReviewItem).order_by(ReviewItem.created_at.desc(), ReviewItem.id).limit(LIST_LIMIT)
-    )
+def list_items(
+    session: Session,
+    status: str | None,
+    area: str | None,
+    item_type: str | None = None,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    query = select(ReviewItem).order_by(ReviewItem.created_at.desc(), ReviewItem.id)
+    query = query.offset(offset).limit(LIST_LIMIT)
     if status:
         query = query.where(ReviewItem.status == status)
     if area:
         query = query.where(ReviewItem.area == area)
+    if item_type:
+        query = query.where(ReviewItem.item_type == item_type)
     return _present_all(session, session.execute(query).scalars().all())
+
+
+def count_items(session: Session) -> dict[str, dict[str, int]]:
+    """Return the number of items for each status and each item type."""
+    query = select(ReviewItem.status, ReviewItem.item_type, func.count()).group_by(
+        ReviewItem.status, ReviewItem.item_type
+    )
+    counts: dict[str, dict[str, int]] = {}
+    for status, item_type, number in session.execute(query):
+        counts.setdefault(status, {})[item_type] = number
+    return counts
 
 
 def get_item(session: Session, review_item_id: uuid.UUID) -> dict[str, Any]:

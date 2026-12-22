@@ -46,6 +46,7 @@ function item(n: number, changes: object = {}) {
     author_id: "author",
     created_at: "2026-12-01T10:00:00Z",
     approvals: [],
+    issues: [],
     ...changes,
   };
 }
@@ -134,7 +135,7 @@ describe("ReviewPage", () => {
     open({ [LIST]: { body: [translation(null)] } });
     const panel = await detail();
     expect(
-      within(panel).getByText("The source verse of this translation does not exist."),
+      within(panel).getByText("The source verse of this text does not exist."),
     ).toBeInTheDocument();
     expect(within(panel).getByText("Let right deeds")).toBeInTheDocument();
   });

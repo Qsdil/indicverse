@@ -182,6 +182,8 @@ def _read_group(group: _Node, source_code: str, result: ParseResult) -> None:
         result.issues.append(ParseIssue(group.line, "bad_reference", f"{name} {shown}".strip()))
         return
     chapter, verse = int(numbers[0]), int(numbers[1])
+    # The issues from this point are about this verse.
+    known = len(result.issues)
     padas: list[str] = []
     for text, flag in line_texts:
         if _has_letters(text):
@@ -195,12 +197,14 @@ def _read_group(group: _Node, source_code: str, result: ParseResult) -> None:
         result.issues.append(ParseIssue(group.line, "empty_verse", f"{name} {shown}".strip()))
         return
     passage = ParsedPassage(f"{source_code} {chapter}.{verse}", chapter, verse, padas)
+    passage.add_codes([issue.code for issue in result.issues[known:]])
     result.add(passage, group.line)
     # A person must decide about text that is not a line, and about other readings.
     if loose_text:
         result.issues.append(ParseIssue(group.line, "check_text", loose_text))
     if readings:
         result.issues.append(ParseIssue(group.line, "check_text", padas[0]))
+    passage.add_codes([issue.code for issue in result.issues[known:]])
 
 
 def _scan(group: _Node) -> tuple[list[_Node], list[str], list[_Node]]:

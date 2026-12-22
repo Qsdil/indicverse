@@ -1,18 +1,29 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { RefHandle } from "../components/RefHandle";
 import { readSaved, save } from "../storage";
 import { CheckField, NoteField, SelectField } from "./Fields";
 import { useAction, useLoad } from "./hooks";
 import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
-import { permission, STATE_ICONS, textKey, type Decision, type ReviewItem } from "./review";
+import {
+  ITEM_TYPES,
+  permission,
+  STATE_ICONS,
+  textKey,
+  type Decision,
+  type ItemType,
+  type ReviewCounts,
+  type ReviewItem,
+} from "./review";
 import { ReviewHistory } from "./ReviewHistory";
 import { hasCode, useStaffRequest, useStaffUser } from "./session";
 import { useTextInView } from "./useTextInView";
 
-const FILTERS = ["open", "approved", "rejected", "all"];
+const FILTERS = ["open", "approved", "rejected", "replaced", "all"];
+// The same number as LIST_LIMIT in backend/app/modules/review/service.py.
+const PAGE_SIZE = 50;
 const SHORTCUTS: Partial<Record<Decision, string>> = { approve: "a", reject: "r" };
 const SHORTCUTS_KEY = "jg.shortcuts";
 const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
@@ -22,8 +33,40 @@ interface SourceTextProps {
   ref: RefObject<HTMLDivElement | null>;
 }
 
-function SourceText({ item, ref }: SourceTextProps) {
+function VerseOf({ passage }: { passage: Extract<ReviewItem, { item_type: "translation" }>["text"]["passage"] }) {
   const { t } = useTranslation();
+  if (!passage) return <p>{t("staff.review.noVerse")}</p>;
+  return (
+    <>
+      <p className="staff-verse" lang="sa">
+        {passage.text_dev}
+      </p>
+      <p className="staff-verse" lang="sa-Latn">
+        {passage.iast}
+      </p>
+      <p className="staff-meta">
+        <span>
+          {t("staff.review.verseOf", { edition: passage.edition_code, version: passage.version })}
+        </span>
+        <Badge kind={STATE_ICONS[passage.status] ?? "plain"}>
+          {t(`staff.states.${passage.status}`)}
+        </Badge>
+      </p>
+    </>
+  );
+}
+
+/** The name of a language in the user language. */
+function languageName(code: string, ui: string): string {
+  try {
+    return new Intl.DisplayNames(ui, { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+function SourceText({ item, ref }: SourceTextProps) {
+  const { t, i18n } = useTranslation();
   if (item.item_type === "passage") {
     return (
       <div className="staff-source" ref={ref}>
@@ -38,40 +81,51 @@ function SourceText({ item, ref }: SourceTextProps) {
       </div>
     );
   }
-  const { passage } = item.text;
+  if (item.item_type === "page_text") {
+    return (
+      <div className="staff-source" ref={ref}>
+        <p className="staff-verse staff-page-text" lang="sa">
+          {item.text.text}
+        </p>
+        <Link className="staff-link" to={`/staff/pages/${item.text.page_id}/text`}>
+          {t("staff.review.openEditor")}
+        </Link>
+      </div>
+    );
+  }
   return (
     <div className="staff-source" ref={ref}>
-      {passage ? (
-        <>
-          <p className="staff-verse" lang="sa">
-            {passage.text_dev}
-          </p>
-          <p className="staff-verse" lang="sa-Latn">
-            {passage.iast}
-          </p>
-          <p className="staff-meta">
-            <span>
-              {t("staff.review.verseOf", {
-                edition: passage.edition_code,
-                version: passage.version,
-              })}
-            </span>
-            <Badge kind={STATE_ICONS[passage.status] ?? "plain"}>
-              {t(`staff.states.${passage.status}`)}
-            </Badge>
-          </p>
-        </>
-      ) : (
-        <p>{t("staff.review.noVerse")}</p>
-      )}
+      <VerseOf passage={item.text.passage} />
       <p className="staff-translation" lang={item.text.language}>
         {item.text.text}
       </p>
-      <p className="staff-muted">
-        {t("staff.review.translator")} <Stated value={item.text.translator} />
-      </p>
+      {item.item_type === "translation" ? (
+        <p className="staff-muted">
+          {t("staff.review.translator")} <Stated value={item.text.translator} />
+        </p>
+      ) : (
+        <p className="staff-muted">
+          {t("staff.review.commentator")} <Stated value={item.text.commentator} /> ·{" "}
+          {t("staff.review.school")} <Stated value={item.text.school} /> ·{" "}
+          {t("staff.review.language")} {languageName(item.text.language, i18n.language)}
+        </p>
+      )}
     </div>
   );
+}
+
+/** The name of an item: its reference, or the page of the file for a page text. */
+function useItemName() {
+  const { t } = useTranslation();
+  return (item: ReviewItem) =>
+    item.item_type === "page_text"
+      ? t("staff.review.pageOf", { name: item.text.file_name, number: item.text.page_number })
+      : (item.text.ref ?? t("notStated"));
+}
+
+function ItemName({ item }: { item: ReviewItem }) {
+  const name = useItemName()(item);
+  return item.item_type === "page_text" ? <strong translate="no">{name}</strong> : <RefHandle code={name} />;
 }
 
 function Decisions({ item }: { item: ReviewItem }) {
@@ -109,7 +163,7 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
   const noteField = useRef<HTMLTextAreaElement>(null);
   const [needsNote, setNeedsNote] = useState(false);
   const { allowed, why } = permission(useStaffUser(), item);
-  const ref = item.text.ref ?? t("notStated");
+  const ref = useItemName()(item);
   const approvers = item.approvals.filter(({ decision }) => decision === "approve");
   const count = new Set(approvers.map(({ approver_id }) => approver_id)).size;
 
@@ -132,7 +186,7 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
   return (
     <section className="staff-detail" aria-label={ref}>
       <h2 ref={heading} tabIndex={-1}>
-        <RefHandle code={ref} />{" "}
+        <ItemName item={item} />{" "}
         <span className="staff-detail-type">
           {t("staff.typeVersion", { type: t(`staff.types.${item.item_type}`), version: item.version })}
         </span>
@@ -146,6 +200,15 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
           {t("staff.review.added")} <DateTime value={item.created_at} />
         </span>
       </div>
+      {item.issues?.length ? (
+        <ul className="staff-plain-list" aria-label={t("staff.intake.issuesTitle")}>
+          {item.issues.map((code) => (
+            <li key={code}>
+              <Badge kind="pending">{t(`staff.review.issues.${code}`, { defaultValue: code })}</Badge>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {item.risk === "high" ? <p>{t("staff.review.highRisk")}</p> : null}
       <Decisions item={item} />
       {why ? <p>{t(why)}</p> : null}
@@ -188,10 +251,43 @@ export function ReviewPage() {
   const { t } = useTranslation();
   const me = useStaffUser();
   const request = useStaffRequest();
+  const itemName = useItemName();
   const [search, setSearch] = useSearchParams();
   const wanted = search.get("status") ?? "open";
   const filter = FILTERS.includes(wanted) ? wanted : "open";
-  const list = useLoad<ReviewItem[]>(`/api/v1/review${filter === "all" ? "" : `?status=${filter}`}`);
+  const type = ITEM_TYPES.find((value) => value === search.get("type")) ?? "";
+  const offset = Math.max(0, Math.floor(Number(search.get("offset")) || 0));
+  const query = new URLSearchParams();
+  if (filter !== "all") query.set("status", filter);
+  if (type) query.set("item_type", type);
+  if (offset) query.set("offset", String(offset));
+  const list = useLoad<ReviewItem[]>(`/api/v1/review${query.size ? `?${query}` : ""}`);
+  // Without the counts, the filter and the list still work.
+  const counts = useLoad<ReviewCounts>("/api/v1/review/counts");
+  const count = (status: string, itemType: ItemType | "") => {
+    const statuses = status === "all" ? Object.keys(counts.data ?? {}) : [status];
+    const types: readonly ItemType[] = itemType ? [itemType] : ITEM_TYPES;
+    return statuses.reduce(
+      (sum, one) => sum + types.reduce((part, of) => part + (counts.data?.[one]?.[of] ?? 0), 0),
+      0,
+    );
+  };
+  const pages = counts.data ? Math.ceil(count(filter, type) / PAGE_SIZE) : 0;
+  const option = (value: ItemType | "") => {
+    const name = value ? t(`staff.types.${value}`) : t("staff.review.allTypes");
+    return { value, text: counts.data ? `${name} (${count("open", value)})` : name };
+  };
+
+  function show(changes: Record<string, string>) {
+    setSearch((old) => {
+      old.delete("item");
+      for (const [name, value] of Object.entries(changes)) {
+        if (value) old.set(name, value);
+        else old.delete(name);
+      }
+      return old;
+    });
+  }
   const id = search.get("item");
   const listed = list.data?.find((item) => item.id === id);
   // A link can open an item that is not in this list.
@@ -240,7 +336,7 @@ export function ReviewPage() {
 
   function decide(target: ReviewItem, decision: Decision) {
     if (action.busy) return;
-    setDecidedRef(target.text.ref ?? t("notStated"));
+    setDecidedRef(itemName(target));
     setDone(false);
     setScrolled(false);
     const path = `/api/v1/review/${target.id}`;
@@ -249,6 +345,7 @@ export function ReviewPage() {
         const note = notes[target.id]?.trim() || null;
         const body = JSON.stringify({ decision, note });
         replace(await request<ReviewItem>(`${path}/decision`, { method: "POST", body }));
+        counts.reload();
       } catch (error) {
         if (hasCode(error, "not_open") || hasCode(error, "already_decided")) {
           // The page has old data. If the new read fails, the first error is the important one.
@@ -305,8 +402,14 @@ export function ReviewPage() {
           <SelectField
             label={t("staff.review.show")}
             value={filter}
-            onChange={(event) => setSearch({ status: event.target.value })}
+            onChange={(event) => show({ status: event.target.value, offset: "" })}
             options={FILTERS.map((value) => ({ value, text: t(`staff.review.filters.${value}`) }))}
+          />
+          <SelectField
+            label={t("staff.review.type")}
+            value={type}
+            onChange={(event) => show({ type: event.target.value, offset: "" })}
+            options={[option(""), ...ITEM_TYPES.map(option)]}
           />
           <CheckField
             label={t("staff.review.shortcuts")}
@@ -334,7 +437,7 @@ export function ReviewPage() {
                           aria-current={other.id === item?.id ? "true" : undefined}
                           onClick={() => select(other.id)}
                         >
-                          <RefHandle code={other.text.ref ?? t("notStated")} />
+                          <ItemName item={other} />
                           <span>
                             {t("staff.typeVersion", {
                               type: t(`staff.types.${other.item_type}`),
@@ -352,6 +455,32 @@ export function ReviewPage() {
               )
             }
           </Part>
+          {pages > 1 || offset > 0 ? (
+            <nav className="staff-actions" aria-label={t("staff.review.pages")}>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={offset === 0}
+                onClick={() => show({ offset: String(Math.max(0, offset - PAGE_SIZE) || "") })}
+              >
+                {t("staff.review.previousPage")}
+              </button>
+              <span className="staff-number">
+                {t("staff.review.pageNumber", {
+                  page: Math.floor(offset / PAGE_SIZE) + 1,
+                  total: Math.max(pages, Math.floor(offset / PAGE_SIZE) + 1),
+                })}
+              </span>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={offset + PAGE_SIZE >= pages * PAGE_SIZE}
+                onClick={() => show({ offset: String(offset + PAGE_SIZE) })}
+              >
+                {t("staff.review.nextPage")}
+              </button>
+            </nav>
+          ) : null}
         </div>
         <div>
           <DoneText>

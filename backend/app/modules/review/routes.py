@@ -1,7 +1,7 @@
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from app.db import DB_SESSION
 from app.modules.auth.deps import require_roles
 from app.modules.auth.models import Area, User
 from app.modules.review import service
-from app.modules.review.models import ReviewStatus
+from app.modules.review.models import ItemType, ReviewStatus
 
 router = APIRouter(prefix="/api/v1/review", tags=["review"])
 staff = Depends(require_roles("reviewer", "expert", "developer", "superadmin"))
@@ -24,10 +24,17 @@ class DecisionBody(BaseModel):
 def list_route(
     status: ReviewStatus | None = None,
     area: Area | None = None,
+    item_type: ItemType | None = None,
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: User = staff,
     session: Session = DB_SESSION,
 ) -> list[dict[str, Any]]:
-    return service.list_items(session, status, area)
+    return service.list_items(session, status, area, item_type, offset)
+
+
+@router.get("/counts", response_model=None)
+def counts_route(actor: User = staff, session: Session = DB_SESSION) -> dict[str, dict[str, int]]:
+    return service.count_items(session)
 
 
 @router.get("/{review_item_id}", response_model=None)

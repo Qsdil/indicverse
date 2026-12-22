@@ -27,27 +27,31 @@ def _true_origin(session: Session, page: Page, text: str, origin: TextOrigin) ->
     return origin if text == source else "edited"
 
 
-def _close_draft(session: Session, draft: TextVersion) -> str | None:
-    """Replace an open draft and its review item. Return the risk of the review item.
+def _close_latest(session: Session, latest: TextVersion) -> tuple[str, ReviewItem | None]:
+    """Give the risk of the next version. Replace the latest version if it is an open draft.
 
-    Return None if a decision closed the draft before this call.
+    Return also the review item that this call replaced, or None.
     """
     item = session.execute(
         select(ReviewItem)
         .where(
             ReviewItem.item_type == "page_text",
-            ReviewItem.item_id == draft.item_id,
-            ReviewItem.version == draft.version,
+            ReviewItem.item_id == latest.item_id,
+            ReviewItem.version == latest.version,
         )
         # A decision holds the same lock. After the wait, read the result of the decision.
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one()
+    if item.status == "approved":
+        # An expert agreed, or no person asked for one.
+        return "normal", None
     if item.status != "open":
-        return None
+        # A new version must not remove the request for an expert, also after a rejection.
+        return item.risk, None
     item.status = "replaced"
-    draft.status = "replaced"
-    return item.risk
+    latest.status = "replaced"
+    return item.risk, item
 
 
 def save_page_text(
@@ -78,7 +82,7 @@ def save_page_text(
     ).scalar_one_or_none()
     if base_version != (latest and latest.version):
         raise AppError(409, "stale_version", "A newer version of the text of this page exists.")
-    risk = _close_draft(session, latest) if latest and latest.status == "draft" else None
+    risk, replaced = _close_latest(session, latest) if latest else ("normal", None)
     row = TextVersion(
         item_id=latest.item_id if latest else uuid.uuid4(),
         page_id=page_id,
@@ -103,15 +107,25 @@ def save_page_text(
         version=row.version,
         area=area,
         author_id=actor.id,
-        # A new version must not remove the request for an expert.
-        risk=risk or "normal",
+        risk=risk,
     )
     held = {role for role, _ in user_roles(session, actor)}
     order = ("superadmin", "expert", "reviewer", "developer")
+    role = next((name for name in order if name in held), None)
+    if replaced is not None:
+        record(
+            session,
+            actor_id=actor.id,
+            actor_role=role,
+            action="review.replace",
+            target_type="review_item",
+            target_id=str(replaced.id),
+            after={"status": replaced.status, "new_version": row.version},
+        )
     record(
         session,
         actor_id=actor.id,
-        actor_role=next((role for role in order if role in held), None),
+        actor_role=role,
         action="texts.page_save",
         target_type="page",
         target_id=str(page_id),

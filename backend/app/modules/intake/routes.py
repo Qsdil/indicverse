@@ -16,7 +16,7 @@ from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import Area, User
 from app.modules.intake import service
 from app.modules.intake.models import Page
-from app.modules.ocr.service import problem_pages
+from app.modules.ocr.service import active_files, problem_pages
 from app.modules.register.models import Edition, SourceFile
 from app.modules.register.routes import FileOut
 from app.modules.texts.segment import segment_pages
@@ -37,6 +37,8 @@ class OcrProblemOut(BaseModel):
 class IntakeFileOut(FileOut):
     # Only the list of the files fills this field.
     ocr_problems: list[OcrProblemOut] = []
+    # An OCR job of the file waits or runs. Only the list of the files fills this field.
+    ocr_active: bool = False
     intake_status: str
     intake_error: str | None
     kind: str | None
@@ -111,7 +113,35 @@ def list_files(
                 page_id=page.id, page_number=page.number, status=job.status, error=job.error
             )
         )
+    for file_id in active_files(session, list(by_id)):
+        by_id[file_id].ocr_active = True
     return files
+
+
+class PageDetailOut(BaseModel):
+    """The data of one page for the page text editor."""
+
+    id: uuid.UUID
+    number: int
+    file_name: str
+    text_layer: str | None
+    has_clean_image: bool
+
+
+@router.get("/pages/{page_id}", response_model=PageDetailOut)
+def get_page(
+    page_id: uuid.UUID, actor: User = staff, session: Session = DB_SESSION
+) -> PageDetailOut:
+    page = session.get(Page, page_id)
+    if page is None:
+        raise AppError(404, "not_found", "The page does not exist.")
+    return PageDetailOut(
+        id=page.id,
+        number=page.number,
+        file_name=_get_file(session, page.file_id).file_name,
+        text_layer=page.text_layer,
+        has_clean_image=page.clean_image_path is not None,
+    )
 
 
 @router.get("/files/{file_id}/pages", response_model=list[PageOut])

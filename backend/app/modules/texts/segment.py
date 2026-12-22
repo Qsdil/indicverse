@@ -11,6 +11,7 @@ from app.modules.intake.parsers import ParseResult
 from app.modules.intake.parsers.models import ParseIssue
 from app.modules.intake.parsers.plain import ends_in_verse, parse_lines, split_lines
 from app.modules.register.models import Edition, Source, SourceFile
+from app.modules.review.models import ReviewItem
 from app.modules.search.letters import has_letter
 from app.modules.texts.importer import MAX_PADA_LENGTH, MAX_PADAS, import_texts, over_limit
 from app.modules.texts.models import PassagePage
@@ -103,6 +104,17 @@ def segment_pages(
     return add_limit_issues(result)
 
 
+def _save_issue_codes(session: Session, codes: dict[uuid.UUID, list[str]]) -> None:
+    """Keep the issues of each new verse on its review item. The reviewer sees them there."""
+    if not codes:
+        return
+    items = session.execute(
+        select(ReviewItem).where(ReviewItem.item_type == "passage", ReviewItem.item_id.in_(codes))
+    ).scalars()
+    for item in items:
+        item.issue_codes = codes[item.item_id]
+
+
 def import_passages(
     session: Session,
     file: SourceFile,
@@ -137,6 +149,9 @@ def import_passages(
     ]
     data = {"edition_code": edition.code, "area": area, "passages": passages}
     item_ids = import_texts(session, data, actor, role).item_ids
+    _save_issue_codes(
+        session, {item_ids[ref]: found[ref].issue_codes for ref in wanted if found[ref].issue_codes}
+    )
     page_ids = _page_ids(session, file.id)
     session.add_all(
         PassagePage(passage_item_id=item_ids[ref], page_id=page_ids[number], position=position)

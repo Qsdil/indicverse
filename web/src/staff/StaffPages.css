@@ -85,7 +85,14 @@
   color: var(--danger);
 }
 
-.button-secondary:hover,
+.button-secondary:disabled {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.button-secondary:enabled:hover,
 .button-danger:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -622,4 +629,114 @@
 
 .staff-send input:disabled {
   cursor: not-allowed;
+}
+
+/* Review: a page text keeps its lines. */
+.staff-page-text {
+  white-space: pre-wrap;
+}
+
+/* Page text editor: the image is above the lines, and at their left side from 1024px. */
+.staff-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-5);
+  margin-top: var(--staff-space-4);
+}
+
+.staff-editor-image,
+.staff-editor-text,
+.staff-image {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--staff-space-3);
+  min-width: 0;
+}
+
+.staff-image-box {
+  max-height: 80vh;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scrollbar-color: var(--ink-muted) transparent;
+}
+
+.staff-image-box img {
+  display: block;
+  height: auto;
+}
+
+.staff-diff {
+  max-height: 60vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  list-style: none;
+}
+
+.staff-diff li {
+  display: grid;
+  gap: var(--staff-space-1);
+  padding: var(--staff-space-2) var(--staff-space-3);
+}
+
+.staff-diff li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.staff-crop {
+  width: 100%;
+  height: 40px;
+}
+
+.staff-reading {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--staff-space-3);
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.staff-text-field {
+  max-width: none;
+}
+
+.staff-field textarea.staff-verse {
+  font-family: var(--font-verse);
+  font-size: var(--verse-size-staff);
+  line-height: var(--verse-line-height);
+}
+
+.staff-conflict,
+.staff-leave {
+  display: grid;
+  gap: var(--staff-space-2);
+  justify-self: stretch;
+  padding: var(--staff-space-3) var(--staff-space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.staff-conflict p {
+  margin: 0;
+}
+
+.staff-leave {
+  position: sticky;
+  top: var(--staff-space-3);
+  z-index: 1;
+  margin-top: var(--staff-space-3);
+}
+
+@media (min-width: 1024px) {
+  .staff-editor {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
 }
