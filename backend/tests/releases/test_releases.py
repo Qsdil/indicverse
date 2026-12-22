@@ -18,12 +18,15 @@ from app.errors import AppError
 from app.main import create_app
 from app.modules.audit.models import AuditEntry
 from app.modules.audit.service import canonical_json
+from app.modules.auth.models import User
 from app.modules.jobs.models import Job
 from app.modules.register.models import Edition, Source
 from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.releases.service import (
+    _passage_refs,
     create_release,
+    list_candidates,
     public_passages,
     public_translations,
     verify_all_releases,
@@ -69,7 +72,7 @@ def releaser(db):
 @pytest.fixture
 def imported(db, edition, author):
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    import_texts(db, data, author)
+    import_texts(db, data, author, "developer")
 
 
 def _passage(db, ref="BG 2.47", version=1):
@@ -264,6 +267,85 @@ def test_content_tamper_is_excluded(db, imported, reviewer, releaser):
     assert _public_translation_ids(db) == set()
 
 
+def test_the_refs_of_many_passages_use_one_query_parameter(db):
+    """Postgres accepts 65,535 parameters. A release can have more texts than this (Minor 4)."""
+    assert _passage_refs(db, {uuid.uuid4() for _ in range(70_000)}) == {}
+
+
+def test_the_refs_of_known_passages_are_found(db, imported):
+    passage = _passage(db)
+    assert _passage_refs(db, {passage.item_id, uuid.uuid4()}) == {passage.item_id: "BG 2.47"}
+
+
+def test_a_changed_manifest_hash_alone_invalidates_the_release(db, imported, reviewer, releaser):
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    release = create_release(db, [_ref("passage", passage)], releaser, None)
+    db.execute(
+        text("UPDATE releases SET manifest_sha256 = repeat('0', 64) WHERE id = :id"),
+        {"id": release.id},
+    )
+    db.expire_all()
+    assert verify_all_releases(db) == [release.id]
+    assert _invalid_reason(db) == "The hash does not match the manifest."
+    assert _public_passage_ids(db) == set()
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "null",
+        "[1]",
+        '[{"type": "passage"}]',
+        '[{"type": "passage", "version": "1", "item_id": "x"}]',
+    ],
+)
+def test_a_signed_manifest_with_a_wrong_form_invalidates_the_release(
+    db, imported, reviewer, releaser, items
+):
+    """m122: the signature is correct, but the structure is not."""
+    passage = _passage(db)
+    _approve(db, reviewer, "passage", passage)
+    release = create_release(db, [_ref("passage", passage)], releaser, None)
+    manifest = {**release.manifest, "items": json.loads(items)}
+    release.manifest = manifest
+    release.manifest_sha256 = signing.manifest_sha256(manifest)
+    release.signature = signing.sign(manifest)
+    db.flush()
+    db.expire_all()
+    assert verify_all_releases(db) == [release.id]
+    assert _invalid_reason(db) == "The manifest does not have the correct form."
+
+
+def test_the_check_at_the_start_stays_after_the_commit(engine, monkeypatch):
+    """A release that fails at the start stays not valid after the commit (m56)."""
+    from sqlalchemy.orm import Session
+
+    from app.modules.releases import service
+
+    with Session(engine) as session:
+        release = Release(
+            manifest={"items": []},
+            manifest_sha256="0" * 64,
+            signature="not a signature",
+            releaser_id=make_user(session, "superadmin", totp=True).id,
+        )
+        session.add(release)
+        session.commit()
+        release_id, user_id = release.id, release.releaser_id
+    monkeypatch.setattr(service, "record", lambda *args, **kwargs: None)
+    try:
+        with TestClient(create_app()):
+            pass
+        with Session(engine) as session:
+            assert session.get(Release, release_id).valid is False
+    finally:
+        with Session(engine) as session:
+            session.delete(session.get(Release, release_id))
+            session.delete(session.get(User, user_id))
+            session.commit()
+
+
 def test_row_outside_manifest_invalidates_release(db, imported, reviewer, releaser):
     passage = _passage(db)
     _approve(db, reviewer, "passage", passage)
@@ -404,6 +486,19 @@ def test_older_version_rejected(db, imported, reviewer, releaser):
     db.refresh(v2)
     assert v2.status == "approved"
     assert _public_passage_ids(db) == {(v1.item_id, 3)}
+
+
+def test_the_candidates_do_not_list_a_version_older_than_the_released_one(
+    db, imported, reviewer, releaser
+):
+    v1, v2, other_reviewer = _release_two_versions(db, reviewer, releaser)
+    v3 = edit_passage(db, v1.item_id, ["तृतीय पाद ।", "अन्त्य ॥"], other_reviewer, "reviewer")
+    _approve(db, reviewer, "passage", v3)
+    assert {row["version"] for row in list_candidates(db)} == {2, 3}
+    create_release(db, [_ref("passage", v3)], releaser, None)
+    db.refresh(v2)
+    assert v2.status == "approved"
+    assert list_candidates(db) == []
 
 
 def test_create_release_reads_the_current_status(db, imported, reviewer, releaser):
@@ -578,5 +673,5 @@ def test_the_check_of_a_release_does_not_need_a_query_for_each_text(
         assert verify_all_releases(db) == []
     finally:
         event.remove(connection, "before_cursor_execute", count)
-    # The releases, the passages, the translations, and the references of the translations.
-    assert len(statements) == 4
+    # The releases, one query for each of the three text tables, and the references of the notes.
+    assert len(statements) == 5

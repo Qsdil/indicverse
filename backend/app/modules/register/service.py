@@ -19,7 +19,8 @@ from app.db import Base, if_request_fails
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import User
-from app.modules.register.models import Edition, Source, SourceFile
+from app.modules.intake.service import start_intake
+from app.modules.register.models import Edition, Source, SourceFile, file_path
 from app.modules.search.reference import alias_key
 
 MAX_FILE_BYTES = 200 * 1024 * 1024
@@ -116,11 +117,6 @@ def _duplicate(existing_id: uuid.UUID) -> AppError:
         "A file with the same content exists.",
         extra={"existing_file_id": str(existing_id)},
     )
-
-
-def file_path(row: SourceFile, storage_dir: str) -> Path:
-    """Give the place of a stored file. The path of a row from before 0017 can be absolute."""
-    return Path(storage_dir) / row.storage_path
 
 
 @contextmanager
@@ -233,6 +229,7 @@ def add_file(
             os.replace(tmp, final)
     finally:
         tmp.unlink(missing_ok=True)
+    start_intake(session, row)
     record(
         session,
         actor_id=actor.id,

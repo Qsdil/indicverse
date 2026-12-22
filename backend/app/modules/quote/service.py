@@ -46,6 +46,10 @@ MatchKind = Literal["reference", "exact", "chars", "translation", "semantic"]
 
 EXACT_LIMIT = 70
 # Ruling R30: no step before the character score must remove a text that this score accepts.
+# The limit comes from a measurement (Task 14). In a table of 10,092 verses, 100 extracts of one
+# pada had the true verse at the rank 37 or better, and none had a rank above 50. In a check of
+# 1,226 extracts of the sample verses, no true verse was lost. Task 70 changed the search to the
+# letters in sequence. The quote set still locates 30 of 30 with the same limit.
 FUZZY_LIMIT = 50
 # For a shorter key, almost each text has sufficient equal letters in sequence.
 LONG_KEY = 40

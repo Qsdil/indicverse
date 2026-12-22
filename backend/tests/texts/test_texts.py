@@ -52,7 +52,7 @@ def _import(client, headers, data):
 def test_import_creates_draft_rows(client, db, edition, dev, data):
     response = _import(client, dev, data)
     assert response.status_code == 200, response.text
-    assert response.json() == {"passages": 3, "translations": 3}
+    assert response.json() == {"passages": 3, "translations": 3, "commentaries": 0}
     rows = db.execute(select(Passage)).scalars().all()
     assert len(rows) == 3
     assert {r.status for r in rows} == {"draft"}
@@ -81,6 +81,32 @@ def test_import_unknown_ref_rolls_back(client, db, edition, dev, data):
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "unknown_ref"
     assert db.execute(select(Passage)).first() is None
+
+
+def test_an_import_that_fails_after_the_rows_are_written_leaves_no_row(
+    db, edition, dev, data, monkeypatch
+):
+    """All the rows of an import are in one transaction. A late error removes all of them (m40)."""
+    from app.modules.texts import importer
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the audit write failed")
+
+    monkeypatch.setattr(importer, "record", broken)
+    actor = make_user(db, "developer", totp=True)
+    with pytest.raises(RuntimeError), db.begin_nested():
+        importer.import_texts(db, data, actor, "developer")
+    assert db.execute(select(Passage)).first() is None
+    assert db.execute(select(Translation)).first() is None
+    assert db.execute(select(ReviewItem).where(ReviewItem.author_id == actor.id)).first() is None
+
+
+def test_a_rejected_passage_keeps_its_ref(client, db, edition, dev, data):
+    """The ref of a rejected passage is not free. The author edits the passage (m39)."""
+    _import(client, dev, data)
+    db.execute(text("UPDATE passages SET status = 'rejected'"))
+    response = _import(client, dev, data)
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "ref_exists")
 
 
 def test_import_twice_gives_ref_exists(client, edition, dev, data):
@@ -138,7 +164,14 @@ def test_edit_creates_new_version(client, db, edition, dev, data):
     assert new.ref == "BG 2.47" and new.chapter == 2 and new.verse == 47
     assert new.text_dev == "कर्मण्येवाधिकारस्ते मा फलेषु"
     assert new.edition_id == first.edition_id
-    assert db.execute(select(AuditEntry).where(AuditEntry.action == "texts.passage_edit")).first()
+    entry = db.execute(
+        select(AuditEntry).where(AuditEntry.action == "texts.passage_edit")
+    ).scalar_one()
+    assert (entry.actor_role, entry.reason) == ("reviewer", "fix")
+    review = db.execute(
+        select(ReviewItem).where(ReviewItem.item_id == first.item_id, ReviewItem.version == 2)
+    ).scalar_one()
+    assert (review.status, review.item_type, review.area) == ("open", "passage", "gita_yoga")
 
 
 def test_edit_twice_gives_draft_exists(client, db, edition, dev, data):

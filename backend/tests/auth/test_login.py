@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.config import get_settings
 from app.modules.audit.models import AuditEntry
@@ -42,6 +42,27 @@ def test_login_wrong_password(client, db):
     assert "auth.login_failed" in _actions(db)
 
 
+@pytest.mark.parametrize("email_exists", [True, False])
+def test_a_failed_login_reads_the_user_one_time(client, db, email_exists):
+    """m19: the audit entry of a failure uses the user of the password check."""
+    user = make_user(db, "reader")
+    statements = []
+
+    def count(conn, cursor, statement, *rest):
+        if "FROM users" in statement:
+            statements.append(statement)
+
+    connection = db.connection()
+    event.listen(connection, "before_cursor_execute", count)
+    try:
+        email = user.email if email_exists else "nobody@example.org"
+        response = client.post("/api/v1/auth/login", json={"email": email, "password": "wrong"})
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+    assert response.status_code == 401
+    assert len(statements) == 1
+
+
 def test_login_unknown_email_and_inactive_user(client, db):
     response = client.post("/api/v1/auth/login", json={"email": "no@x.org", "password": "x"})
     assert response.status_code == 401
@@ -61,6 +82,14 @@ def test_csrf_required_on_post(client, db):
     response = client.post("/api/v1/auth/logout")
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "csrf"
+
+
+def test_a_wrong_csrf_token_is_refused(client, db):
+    login_as(client, make_user(db, "reader"))
+    response = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": "wrong-token"})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "csrf"
+    assert client.get("/api/v1/auth/me").status_code == 200
 
 
 def test_logout_ends_session(client, db):
@@ -164,6 +193,11 @@ def _assert_secure_delete(response):
     assert header.startswith('jg_session=""') and "max-age=0" in header
     assert "httponly" in header and "samesite=strict" in header
     assert "; secure" in header
+
+
+def test_the_login_cookie_has_the_secure_flag(client, db, secure_cookie):
+    response = _login(client, make_user(db, "reader"))
+    assert "; secure" in response.headers["set-cookie"].lower()
 
 
 def test_logout_deletes_the_cookie_with_the_same_flags(client, db, secure_cookie):

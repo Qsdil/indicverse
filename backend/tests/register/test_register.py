@@ -140,6 +140,34 @@ def test_upload_magic_mismatch_rejected(db, client, storage):
     assert list(storage.rglob("*")) == []
 
 
+@pytest.mark.parametrize(
+    ("data", "mime"),
+    [
+        (b"\x89PNG\r\n\x1a\nbody", "image/png"),
+        (b"\xff\xd8\xff\xe0body", "image/jpeg"),
+        (b"II*\x00body", "image/tiff"),
+        (b"MM\x00*body", "image/tiff"),
+    ],
+)
+def test_an_image_with_the_right_start_is_stored(db, client, storage, data, mime):
+    headers = _dev(db, client)
+    edition = _edition(client, headers)
+    response = _upload(client, headers, edition["id"], data, "a.img", mime)
+    assert response.status_code == 201, response.text
+    assert response.json()["size"] == len(data)
+
+
+def test_a_file_that_is_too_large_in_a_later_chunk_is_rejected(db, client, storage, monkeypatch):
+    monkeypatch.setattr(service, "CHUNK", 8)
+    monkeypatch.setattr(service, "MAX_FILE_BYTES", 20)
+    headers = _dev(db, client)
+    edition = _edition(client, headers)
+    # The first chunk is small enough. The limit is crossed in the third chunk.
+    response = _upload(client, headers, edition["id"], PDF)
+    assert response.status_code == 413
+    assert list(storage.rglob("*")) == []
+
+
 def test_upload_too_large_rejected(db, client, storage, monkeypatch):
     monkeypatch.setattr(service, "MAX_FILE_BYTES", 10)
     headers = _dev(db, client)

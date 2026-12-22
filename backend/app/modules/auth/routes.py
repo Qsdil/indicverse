@@ -4,7 +4,6 @@ import pyotp
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -19,7 +18,6 @@ from app.modules.auth.service import (
     authenticate,
     email_digest,
     next_step,
-    normalize_email,
 )
 from app.modules.auth.sessions import (
     SESSION_LIFETIME,
@@ -80,12 +78,9 @@ def login(body: LoginIn, request: Request, session: Session = DB_SESSION) -> JSO
     wait = start_attempt(attempt_key)
     if wait:
         return rate_limited_response(wait=wait)
-    user = authenticate(session, body.email, body.password)
+    known, user = authenticate(session, body.email, body.password)
     # A deactivation can end between the password check and the lock. Then the login fails also.
     if user is None or not lock_user(session, user):
-        known = session.execute(
-            select(User).where(User.email == normalize_email(body.email))
-        ).scalar_one_or_none()
         target_id = str(known.id) if known else email_digest(body.email)
         # Return the error. Do not raise it. A raised error rolls back the audit row.
         record(

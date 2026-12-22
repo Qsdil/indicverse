@@ -7,4 +7,6 @@
 !app
 !migrations
 !seed
+# Only the target "test" uses the tests.
+!tests
 **/__pycache__

@@ -16,8 +16,32 @@ MAX_ATTEMPTS = 10
 RETRY_SECONDS = 30
 MAX_RETRY_SECONDS = 3600
 ERROR_LIMIT = 2000
+# The worker takes a job of these types only if no other job is due. A long book has many of them.
+LOW_PRIORITY = ("ocr_page",)
 
 Handler = Callable[[Session, dict[str, Any]], None]
+FAILURE_HOOKS: dict[str, Handler] = {}
+
+
+class JobFailed(Exception):
+    """The handler cannot complete the job, but the work before this error is good.
+
+    The job gets the status "failed", and the work stays. With retry, the job uses its other
+    attempts first. Each of them starts again without the work of the last one.
+    """
+
+    def __init__(self, reason: str, *, retry: bool = False) -> None:
+        super().__init__(reason)
+        self.retry = retry
+
+
+def on_failure(type: str, hook: Handler) -> None:
+    """Call hook with the payload of each job of this type that gets the status "failed".
+
+    The work of the handler is already rolled back, except after JobFailed.
+    The hook must accept a duplicate job.
+    """
+    FAILURE_HOOKS[type] = hook
 
 
 def _touch(job: Job) -> None:
@@ -40,12 +64,23 @@ def _retry_time(attempts: int) -> ColumnElement[datetime]:
     return func.clock_timestamp() + timedelta(seconds=seconds)
 
 
+def _message(error: Exception) -> str:
+    name = "" if isinstance(error, JobFailed) else f"{type(error).__name__}: "
+    return f"{name}{error}".replace("\x00", "")[:ERROR_LIMIT]
+
+
 def _finish(session: Session, job: Job, status: str, error: str | None = None) -> Job:
     job.status = status
     if error is not None:
         job.error = error
     _touch(job)
     session.flush()
+    if status == "failed" and job.type in FAILURE_HOOKS:
+        try:
+            with session.begin_nested():
+                FAILURE_HOOKS[job.type](session, job.payload)
+        except Exception:
+            log.exception("The failure hook of a job failed")
     session.refresh(job)
     return job
 
@@ -53,14 +88,17 @@ def _finish(session: Session, job: Job, status: str, error: str | None = None) -
 def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
     """Run one due job. Return the job, or None if no job is due.
 
+    The oldest job is the first one, but the types in LOW_PRIORITY wait for all the other types.
+
     The function commits the number of the attempt before the handler starts. So an attempt counts
     also if the process stops in the handler. The caller commits the result.
-    The handler runs in a savepoint. If it fails, only its own work is rolled back.
+    The handler runs in a savepoint. If it fails, only its own work is rolled back. The error
+    JobFailed can keep this work.
     """
     queued = select(Job).where(Job.status == "queued")
     job = session.execute(
         queued.where(Job.run_after <= func.now())
-        .order_by(Job.run_after, Job.id)
+        .order_by(Job.type.in_(LOW_PRIORITY), Job.run_after, Job.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     ).scalar_one_or_none()
@@ -85,14 +123,21 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
     ).scalar_one_or_none()
     if job is None:
         return None
+    failed = None
     try:
         with session.begin_nested():
-            handler(session, job.payload)
+            try:
+                handler(session, job.payload)
+            except JobFailed as error:
+                if error.retry and attempts < MAX_ATTEMPTS:
+                    raise
+                log.exception("Job %s failed", job_id)
+                failed = _message(error)
     except Exception as error:
         log.exception("Job %s failed", job_id)
         job = session.get_one(Job, job_id)
         job.run_after = _retry_time(attempts)
-        message = f"{type(error).__name__}: {error}".replace("\x00", "")
         status = "failed" if attempts >= MAX_ATTEMPTS else "queued"
-        return _finish(session, job, status, message[:ERROR_LIMIT])
-    return _finish(session, session.get_one(Job, job_id), "done")
+        return _finish(session, job, status, _message(error))
+    status = "done" if failed is None else "failed"
+    return _finish(session, session.get_one(Job, job_id), status, failed)

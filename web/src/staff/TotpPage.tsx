@@ -170,7 +170,7 @@ function EnrolStep(props: StepProps) {
     if (started.current) return;
     started.current = true;
     void enrol();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- The effect must run one time. The started flag guards it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- The effect must run one time. The started flag guards it. The function enrol changes in each render, and it uses the request function and the state setters. A run after each change would make a new secret each time.
   }, []);
 
   if (state.status === "loading") return <Loading />;

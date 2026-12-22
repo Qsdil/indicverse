@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Replace the data in the database with a backup from the backups volume.
 #   scripts/restore.sh jnana-20261219-101500.dump
-# If an error occurs, the database keeps its old data.
+# If an error occurs before the change of the two names, the database keeps its old data.
+# If only the deletion of the old database jnana_old fails, the restore is complete. The script
+# then ends with an error. Delete jnana_old by hand: docker compose exec db dropdb -U jg jnana_old
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

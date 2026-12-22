@@ -9,11 +9,14 @@ dependencies = [
     "fastapi>=0.168.3",
     "httpx>=0.29.0",
     "indic-transliteration>=2.7.4",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyotp>=2.12.5",
+    "pypdfium2>=5.15.2",
     "python-multipart>=0.0.36",
     "rapidfuzz>=4.0.1",
     "segno>=1.6.6",
@@ -33,6 +36,7 @@ dev = [
 testpaths = ["tests"]
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 pythonpath = ["."]
+markers = ["tesseract: the test needs the program tesseract. It runs in the Docker target test."]
 
 [tool.ruff]
 line-length = 100
@@ -49,8 +53,8 @@ strict = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-# This library has no type data and no stub package.
-module = "indic_transliteration.*"
+# These libraries have no type data and no stub package.
+module = ["indic_transliteration.*", "pypdfium2.*"]
 ignore_missing_imports = true
 
 [tool.coverage.run]

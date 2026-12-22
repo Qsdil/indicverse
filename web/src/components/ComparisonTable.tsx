@@ -45,7 +45,6 @@ function hasDifference(rows: ComparisonRow[]): boolean {
   return rows.some((row) => row.user.some(isDifferent) || row.stored.some(isDifferent));
 }
 
-// The roles are explicit because "display: block" on a phone removes the table semantics.
 export function ComparisonTable({ rows, editionTitle, inputScript }: ComparisonTableProps) {
   const { t } = useTranslation();
   const userTitle = t("comparison.user");
@@ -54,7 +53,7 @@ export function ComparisonTable({ rows, editionTitle, inputScript }: ComparisonT
     <div>
       {/* The CSS uses display: block. Some browsers then drop the table roles. The explicit roles keep them. */}
       <table className="comparison" role="table">
-        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- See the comment above. */}
+        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- The role of thead is redundant in HTML, but a browser can drop it with display: block. */}
         <thead role="rowgroup">
           <tr role="row">
             <th role="columnheader" scope="col">
@@ -65,15 +64,15 @@ export function ComparisonTable({ rows, editionTitle, inputScript }: ComparisonT
             </th>
           </tr>
         </thead>
-        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- See the comment above. */}
+        {/* eslint-disable-next-line jsx-a11y/no-redundant-roles -- The role of tbody is redundant in HTML, but a browser can drop it with display: block. */}
         <tbody role="rowgroup">
           {rows.map((row) => (
             <tr key={row.pada_index} role="row">
-              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- See the comment above. */}
+              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- The linter takes td as an interactive cell of a grid. This cell holds only text, and the role cell keeps its table meaning with display: block. */}
               <td role="cell" data-label={userTitle} lang={INPUT_LANG[inputScript]}>
                 <Tokens tokens={row.user} />
               </td>
-              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- See the comment above. */}
+              {/* eslint-disable-next-line jsx-a11y/no-interactive-element-to-noninteractive-role -- Same reason as for the first cell. The stored text is Sanskrit, so the cell has lang sa. */}
               <td role="cell" data-label={storedTitle} lang="sa">
                 <Tokens tokens={row.stored} />
               </td>

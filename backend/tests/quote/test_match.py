@@ -436,3 +436,44 @@ def test_the_result_tells_that_the_meaning_search_did_not_run(db, published, emb
     # These texts do not need the meaning search.
     for value in (BG_2_47, "abc"):
         assert _check(db, Broken(), value).semantic_skipped is False, value
+
+
+def test_the_comparison_is_made_only_for_a_result(db, published, embedder, monkeypatch):
+    """m73: a candidate that the score does not accept needs no comparison rows."""
+    from app.modules.quote import service
+
+    calls = []
+    real = service.compare_rows
+    monkeypatch.setattr(service, "compare_rows", lambda *args: calls.append(args) or real(*args))
+    result = _check(db, embedder, "completely different words about weather today")
+    assert (result.verdict, result.results) == ("not_found", [])
+    assert calls == []
+    result = _check(db, embedder, BG_2_47)
+    assert [match.passage.ref for match in result.results] == ["BG 2.47"]
+    assert len(calls) == 1
+
+
+def test_a_passage_in_a_release_that_is_not_valid_is_not_found(db, published, embedder):
+    """m74: the public check does not use a passage of a release with valid = false."""
+    assert _check(db, embedder, BG_2_47).verdict == "found"
+    db.execute(text("UPDATE releases SET valid = false"))
+    db.expire_all()
+    result = _check(db, embedder, BG_2_47)
+    assert (result.verdict, result.results) == ("not_found", [])
+
+
+def test_a_translation_that_is_not_released_is_not_a_result(db, published, embedder):
+    """m74: the text of a translation that is a draft is not a public result."""
+    query = select(Translation).where(Translation.language == "en")
+    translation = db.execute(query).scalars().first()
+    result = _check(db, embedder, translation.text)
+    assert [match.translation.id for match in result.all_results][0] == translation.id
+    assert result.verdict == "found"
+    db.execute(
+        text("UPDATE translations SET status = 'draft' WHERE id = :id"), {"id": translation.id}
+    )
+    db.expire_all()
+    result = _check(db, embedder, translation.text)
+    # Other translations are similar, so a close match is possible. The draft is not in it.
+    assert result.verdict != "found"
+    assert translation.id not in {m.translation.id for m in result.all_results if m.translation}

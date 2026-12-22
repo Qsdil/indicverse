@@ -24,8 +24,7 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(20), default="queued")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
-    run_after: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), default=_now
-    )
+    # Only the database sets the default, so one clock decides when a job is due.
+    run_after: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

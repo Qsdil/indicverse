@@ -37,6 +37,8 @@ def small_pool(monkeypatch):
 
     engines = (app_db.get_engine, app_db.get_counter_engine)
     for get in engines:
+        if get.cache_info().currsize:
+            get().dispose()
         get.cache_clear()
     monkeypatch.setattr(app_db, "create_engine", small_engine)
     monkeypatch.setattr(get_settings(), "api_threads", POOL_SIZE)

@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 # SQLAlchemy needs the tables that the foreign keys of the texts use.
 import app.modules.register.models  # noqa: F401
 from app.db import get_engine
+from app.modules.intake.service import run_intake
 from app.modules.jobs.service import Handler, run_one
+from app.modules.ocr.service import run_ocr
 from app.modules.releases.service import verify_all_releases
 from app.modules.search.embed import embed_items, get_worker_embedder, load_model
 
@@ -28,7 +30,11 @@ def _embed_items(session: Session, payload: dict[str, Any]) -> None:
     embed_items(session, payload, get_worker_embedder())
 
 
-HANDLERS: dict[str, Handler] = {"embed_items": _embed_items}
+HANDLERS: dict[str, Handler] = {
+    "embed_items": _embed_items,
+    "intake_file": run_intake,
+    "ocr_page": run_ocr,
+}
 
 
 def session_factory() -> AbstractContextManager[Session]:

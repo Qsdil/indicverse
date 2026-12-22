@@ -4,6 +4,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
@@ -15,12 +16,14 @@ from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
 from app.modules.auth.totp import encrypt_secret
+from app.modules.ocr.benchmark import BenchmarkError, run_benchmark
 from app.modules.releases.signing import generate_key
 from app.modules.search.embed import Embedder, EmbedError, get_worker_embedder, load_model
 from app.modules.testing.quote_set import QuoteSetReport, run_quote_set
 from app.modules.testing.semantic import NoVectorsError, SemanticReport, measure_semantic
-from app.modules.texts.importer import import_texts
+from app.modules.texts.importer import import_texts, writer_role
 from app.modules.users.service import validate_roles
+from app.modules.words import service as words_service
 
 MIN_PASSWORD_LENGTH = 12
 
@@ -85,9 +88,58 @@ def import_texts_command(path: str, actor_email: str) -> int:
         if actor is None:
             print("The actor user does not exist.", file=sys.stderr)
             return 1
-        result = import_texts(session, data, actor)
+        role = writer_role(session, actor)
+        if role is None:
+            print("The actor needs the role developer or superadmin.", file=sys.stderr)
+            return 1
+        result = import_texts(session, data, actor, role)
         session.commit()
         print(f"Imported {result.passages} passages and {result.translations} translations.")
+    return 0
+
+
+def import_dictionary_command(
+    path: str, code: str, title: str, licence_note: str, actor_email: str
+) -> int:
+    try:
+        # Examine the size before the read.
+        if Path(path).stat().st_size > words_service.MAX_FILE_BYTES:
+            print("The file is too large.", file=sys.stderr)
+            return 1
+        data = Path(path).read_bytes()
+    except OSError as error:
+        print(f"The file cannot be read. {error.strerror}", file=sys.stderr)
+        return 1
+    with Session(get_engine()) as session:
+        actor = session.execute(
+            select(User).where(User.email == normalize_email(actor_email))
+        ).scalar_one_or_none()
+        if actor is None:
+            print("The actor user does not exist.", file=sys.stderr)
+            return 1
+        if not actor.is_active:
+            print("The actor user is not active.", file=sys.stderr)
+            return 1
+        role = writer_role(session, actor)
+        if role is None:
+            print("The actor needs the role developer or superadmin.", file=sys.stderr)
+            return 1
+        try:
+            count = words_service.import_dictionary(
+                session,
+                data,
+                code=code,
+                title=title,
+                licence_note=licence_note,
+                actor=actor,
+                role=role,
+            )
+        except AppError as error:
+            session.rollback()
+            print(error.message, file=sys.stderr)
+            return 1
+        session.commit()
+        print(f"Imported {count} entries into the dictionary {code}.")
     return 0
 
 
@@ -108,6 +160,26 @@ def measure_command(path: str, measure: Measure) -> int:
         print("The public texts have no embeddings. Wait for the worker.", file=sys.stderr)
         return 1
     print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+    skipped = getattr(report, "semantic_skipped", 0)
+    if skipped:
+        # The result looks like a low quality, but the cause is the embedder.
+        print(
+            f"The embedder stopped during the run for {skipped} cases. The result is not complete.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def ocr_benchmark_command(directory: str) -> int:
+    """Measure the two OCR engines of the settings. Print the report as JSON."""
+    settings = get_settings()
+    try:
+        report = run_benchmark(Path(directory), [settings.ocr_engine_a, settings.ocr_engine_b])
+    except BenchmarkError as error:
+        print(f"The benchmark stops. {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -137,12 +209,25 @@ def main(argv: list[str] | None = None) -> int:
     imp = sub.add_parser("import-texts")
     imp.add_argument("file")
     imp.add_argument("--actor-email", required=True)
+    dictionary = sub.add_parser("import-dictionary")
+    dictionary.add_argument("file")
+    dictionary.add_argument("--code", required=True)
+    dictionary.add_argument("--title", required=True)
+    dictionary.add_argument("--licence-note", required=True)
+    dictionary.add_argument("--actor", required=True, help="the email of the actor")
     sub.add_parser("gen-signing-key")
+    sub.add_parser("ocr-benchmark").add_argument("directory")
     for name in MEASUREMENTS:
         sub.add_parser(name).add_argument("file")
     args = parser.parse_args(argv)
     if args.command == "gen-signing-key":
         return gen_signing_key()
+    if args.command == "ocr-benchmark":
+        return ocr_benchmark_command(args.directory)
+    if args.command == "import-dictionary":
+        return import_dictionary_command(
+            args.file, args.code, args.title, args.licence_note, args.actor
+        )
     if args.command == "import-texts":
         return import_texts_command(args.file, args.actor_email)
     if args.command in MEASUREMENTS:

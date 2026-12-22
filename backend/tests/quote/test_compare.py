@@ -144,3 +144,10 @@ def test_a_wrong_word_before_a_part_quote_marks_no_far_stored_word():
 def test_a_stored_word_that_the_user_left_out_is_a_difference():
     rows = compare_rows("कर्मण्येवाधिकारस्ते मा कदाचन", PADAS)
     assert _different(rows) == ([], ["फलेषु"])
+
+
+def test_iast_words_that_split_a_joined_stored_word_stay_in_its_row():
+    """m75: the user splits the sandhi. The words stay in the row of the stored word."""
+    rows = compare_rows("karmaṇy eva adhikāras te mā phaleṣu kadācana", PADAS[:2])
+    assert [t.text for t in rows[0].user] == ["karmaṇy", "eva", "adhikāras", "te"]
+    assert [t.text for t in rows[1].user] == ["mā", "phaleṣu", "kadācana"]

@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import (
     ARRAY,
@@ -69,3 +70,12 @@ class SourceFile(Base):
     storage_path: Mapped[str] = mapped_column(Text)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    intake_status: Mapped[str] = mapped_column(String(20), default="queued")
+    intake_error: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str | None] = mapped_column(String(20))
+    page_count: Mapped[int | None] = mapped_column(Integer)
+
+
+def file_path(row: SourceFile, storage_dir: str) -> Path:
+    """Give the place of a stored file. The path of a row from before 0017 can be absolute."""
+    return Path(storage_dir) / row.storage_path

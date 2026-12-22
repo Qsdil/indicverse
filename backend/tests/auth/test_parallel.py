@@ -129,6 +129,23 @@ def test_the_second_of_two_parallel_codes_gives_401(engine, commit_user, monkeyp
     assert _sessions(engine, user_id) == 1
 
 
+def test_a_wrong_code_stays_counted_with_the_real_get_session(engine, commit_user):
+    """The other tests use the session of the test. Here the route commits in its own session."""
+    user_id, email = commit_user(
+        "reviewer", "mathematics", totp_secret_enc=encrypt_secret("A" * 32)
+    )
+    client = _client()
+    token = _login(client, email).json()["csrf_token"]
+    headers = {"X-CSRF-Token": token}
+    answer = client.post(f"{BASE}/totp/verify", json={"code": "000000"}, headers=headers)
+    assert answer.status_code == 400
+    with Session(engine) as session:
+        failures = session.execute(
+            select(UserSession.totp_failures).where(UserSession.user_id == user_id)
+        ).scalar_one()
+    assert failures == 1
+
+
 def test_one_code_works_in_one_of_two_transactions(engine, commit_user):
     secret = pyotp.random_base32()
     user_id, _ = commit_user("reviewer", "mathematics")
@@ -177,9 +194,9 @@ def test_a_login_during_a_deactivation_gives_no_session(engine, commit_user, mon
             session.commit()
 
     def deactivate_after_the_check(*args):
-        user = check(*args)
+        known, user = check(*args)
         change(users.deactivate_user)
-        return user
+        return known, user
 
     monkeypatch.setattr(routes, "authenticate", deactivate_after_the_check)
     answer = _login(client, email)

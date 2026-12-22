@@ -62,6 +62,56 @@ def test_superadmin_creates_user_with_two_roles(db, client):
     assert entry.target_id == body["id"]
 
 
+def test_the_create_and_the_roles_change_entries_have_one_shape(db, client, monkeypatch):
+    """The two entries write the roles in the same way (m27)."""
+    from app.modules.audit import service as audit
+
+    written = {}
+
+    def spy(session, **values):
+        written[values["action"]] = values
+        return audit.record(session, **values)
+
+    monkeypatch.setattr("app.modules.auth.service.record", spy)
+    monkeypatch.setattr("app.modules.users.service.record", spy)
+    _, headers = _admin(db, client)
+    created = client.post("/api/v1/users", json=NEW_USER, headers=headers).json()
+    roles = [{"role": "reader", "area": None}]
+    client.put(f"/api/v1/users/{created['id']}/roles", json={"roles": roles}, headers=headers)
+    assert written["user.create"]["after"] == {
+        "email": "new.person@example.org",
+        "roles": [
+            {"role": "expert", "area": "gita_yoga"},
+            {"role": "reviewer", "area": "gita_yoga"},
+        ],
+    }
+    assert written["user.roles_change"]["after"] == {"roles": roles}
+
+
+UNKNOWN = "00000000-0000-0000-0000-000000000000"
+SUPERADMIN_ROUTES = [
+    ("GET", "/api/v1/users", None),
+    ("POST", "/api/v1/users", NEW_USER),
+    ("PUT", f"/api/v1/users/{UNKNOWN}/roles", {"roles": [{"role": "reader", "area": None}]}),
+    ("POST", f"/api/v1/users/{UNKNOWN}/deactivate", {}),
+    ("POST", f"/api/v1/users/{UNKNOWN}/activate", {}),
+    ("GET", "/api/v1/api-keys", None),
+    ("POST", "/api/v1/api-keys", {"name": "key"}),
+    ("POST", f"/api/v1/api-keys/{UNKNOWN}/revoke", {}),
+]
+# The audit log also lets the developer read it, so its test is in tests/auth/test_roles.py.
+
+
+@pytest.mark.parametrize(("method", "url", "body"), SUPERADMIN_ROUTES)
+@pytest.mark.parametrize("role", ["developer", "reviewer", "reader"])
+def test_each_route_of_the_superadmin_refuses_the_other_roles(db, client, method, url, body, role):
+    """m26: a different staff role, with its TOTP check done, gets 403 on each of these routes."""
+    area = None if role == "reader" else "gita_yoga"
+    headers = login_as(client, make_user(db, role, area=area, totp=True))
+    response = client.request(method, url, json=body, headers=headers)
+    assert (response.status_code, response.json()["error"]["code"]) == (403, "forbidden")
+
+
 def test_non_superadmin_cannot_create_user(db, client):
     user = make_user(db, "developer", area="gita_yoga", totp=True)
     headers = login_as(client, user)

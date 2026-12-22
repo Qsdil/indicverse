@@ -41,6 +41,16 @@ def test_parse_sanskrit_keeps_the_source_lines():
     }
 
 
+def test_parse_sanskrit_keeps_the_hyphen_at_a_pada_break():
+    """The source has a hyphen at some pada breaks, for example in BG 2.6 (m91)."""
+    text = SANSKRIT.replace("ते मे युक्ततमा मताः", "ते मे युक्ततमा- मताः")
+    assert parse_sanskrit(text, 12)[2] == [
+        "श्रीभगवानुवाच",
+        "मय्यावेश्य मनो ये मां ।",
+        "ते मे युक्ततमा- मताः ॥",
+    ]
+
+
 def test_parse_sanskrit_stops_at_a_missing_verse():
     with pytest.raises(ParseError, match="BG 12.2"):
         parse_sanskrit(SANSKRIT.replace("॥१२- २॥", "॥१२- ३॥"), 12)

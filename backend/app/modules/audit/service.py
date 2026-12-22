@@ -125,22 +125,26 @@ def verify_chain(session: Session) -> bool:
     rows = session.execute(
         select(AuditEntry).order_by(AuditEntry.id).execution_options(yield_per=VERIFY_ROWS)
     )
-    for row in rows.scalars():
-        if row.prev_hash != expected_prev:
-            return False
-        recomputed = _row_hash(
-            row.prev_hash,
-            at=row.at,
-            actor_id=row.actor_id,
-            actor_role=row.actor_role,
-            action=row.action,
-            target_type=row.target_type,
-            target_id=row.target_id,
-            reason=row.reason,
-            before_hash=row.before_hash,
-            after_hash=row.after_hash,
-        )
-        if recomputed != row.row_hash:
-            return False
-        expected_prev = row.row_hash
+    try:
+        for row in rows.scalars():
+            if row.prev_hash != expected_prev:
+                return False
+            recomputed = _row_hash(
+                row.prev_hash,
+                at=row.at,
+                actor_id=row.actor_id,
+                actor_role=row.actor_role,
+                action=row.action,
+                target_type=row.target_type,
+                target_id=row.target_id,
+                reason=row.reason,
+                before_hash=row.before_hash,
+                after_hash=row.after_hash,
+            )
+            if recomputed != row.row_hash:
+                return False
+            expected_prev = row.row_hash
+    finally:
+        # A stop before the last row leaves the cursor of the database open.
+        rows.close()
     return True

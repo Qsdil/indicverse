@@ -1,3 +1,4 @@
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pyotp
@@ -102,6 +103,41 @@ def test_code_must_be_six_digits(client, db):
     assert response.status_code == 422
 
 
+def test_confirm_before_enroll_gives_409(client, db):
+    headers = _login(client, make_user(db, "reviewer", "mathematics"))
+    response = client.post(f"{BASE}/totp/confirm", json={"code": "123456"}, headers=headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "not_enrolled"
+
+
+def test_five_wrong_codes_close_session_on_verify(client, db):
+    user = make_user(db, "reviewer", "mathematics", totp=True)
+    user.totp_secret_enc = encrypt_secret(pyotp.random_base32())
+    db.flush()
+    headers = _login(client, user)
+    answers = [
+        client.post(f"{BASE}/totp/verify", json={"code": "000000"}, headers=headers)
+        for _ in range(5)
+    ]
+    assert [answer.status_code for answer in answers] == [400, 400, 400, 400, 401]
+    assert answers[-1].json()["error"]["code"] == "session_closed"
+    assert client.get(f"{BASE}/me").status_code == 401
+
+
+def test_a_right_code_sets_the_failure_count_to_0(client, db):
+    secret = pyotp.random_base32()
+    user = make_user(db, "reviewer", "mathematics", totp=True)
+    user.totp_secret_enc = encrypt_secret(secret)
+    db.flush()
+    headers = _login(client, user)
+    for _ in range(2):
+        client.post(f"{BASE}/totp/verify", json={"code": "000000"}, headers=headers)
+    assert db.execute(select(UserSession.totp_failures)).scalar_one() == 2
+    right = {"code": pyotp.TOTP(secret).now()}
+    assert client.post(f"{BASE}/totp/verify", json=right, headers=headers).status_code == 200
+    assert db.execute(select(UserSession.totp_failures)).scalar_one() == 0
+
+
 def test_five_wrong_codes_close_session(client, db):
     headers = _login(client, make_user(db, "reviewer", "mathematics"))
     _enroll(client, headers)
@@ -169,7 +205,7 @@ def test_failure_count_survives_overlapping_transactions(engine):
 
     with Session(engine) as setup:
         user = User(
-            email="overlap-test@example.org",
+            email=f"overlap-{uuid.uuid4().hex}@example.org",
             display_name="Overlap",
             password_hash=hash_password(TEST_PASSWORD),
         )

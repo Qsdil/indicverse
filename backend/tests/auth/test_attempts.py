@@ -147,7 +147,10 @@ def test_the_addresses_of_one_ipv6_network_are_one_client(client, db):
 
 
 def test_an_ipv4_address_in_ipv6_form_is_one_client(client, db):
-    """The IPv4 addresses in the form ::ffff:a.b.c.d are not one network."""
+    """An address ::ffff:a.b.c.d is the same client as the IPv4 address a.b.c.d.
+
+    It does not join a network with other addresses, as the addresses of one IPv6 /64 network do.
+    """
     user = make_user(db, "reader")
     for _ in range(5):
         _login(_client_at(client, "::ffff:203.0.113.1"), user.email, "wrong")

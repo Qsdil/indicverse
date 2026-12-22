@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     # database connection. The other requests wait for their turn.
     api_threads: int = Field(default=20, ge=1)
     cookie_secure: bool = False
+    # The two OCR engines. Write each one as module:name.
+    ocr_engine_a: str = "app.modules.ocr.engines:tesseract_a"
+    ocr_engine_b: str = "app.modules.ocr.engines:tesseract_b"
+    # The class that analyzes the words of a text. Write it as module:name.
+    word_analyzer: str = "app.modules.words.analyzer:DictionaryAnalyzer"
     # Comma-separated list of host names, addresses, and networks (CIDR).
     # Only these hosts can set X-Forwarded-For. docker-compose.yml sets the name of the service web.
     # Do not trust a full private network: its clients could set their address.

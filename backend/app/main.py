@@ -13,6 +13,8 @@ from app.db import DB_SESSION, get_engine
 from app.errors import AppError, register_error_handlers
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
+from app.modules.intake.routes import router as intake_router
+from app.modules.ocr.routes import router as ocr_router
 from app.modules.quote.routes import router as quote_router
 from app.modules.register.routes import router as register_router
 from app.modules.register.routes import upload_router as upload_router
@@ -26,6 +28,7 @@ from app.modules.search.loader import ModelLoader
 from app.modules.texts.models import Passage, Translation
 from app.modules.texts.routes import router as texts_router
 from app.modules.users.routes import router as users_router
+from app.modules.words.routes import router as words_router
 
 
 @asynccontextmanager
@@ -53,6 +56,8 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     app.include_router(audit_router)
     app.include_router(auth_router)
+    app.include_router(intake_router)
+    app.include_router(ocr_router)
     app.include_router(quote_router)
     app.include_router(register_router)
     app.include_router(releases_router)
@@ -60,6 +65,7 @@ def create_app() -> FastAPI:
     app.include_router(texts_router)
     app.include_router(upload_router)
     app.include_router(users_router)
+    app.include_router(words_router)
 
     @app.get("/api/health")
     def health(session: Session = DB_SESSION) -> dict[str, str]:

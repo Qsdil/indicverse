@@ -94,7 +94,12 @@ def to_key(s: str) -> str:
 
 
 def text_key(s: str) -> str:
-    """Make the match key of an English or Hindi text."""
+    """Make the match key of an English or Hindi text.
+
+    The marks of the Latin letters are removed, so "café" and "cafe" have one key. The same rule
+    removes a mark of each script that is not Devanagari. The texts of the project are English and
+    Hindi, so this has no effect now. A translation in a different Indic script needs its own rule.
+    """
     out = []
     for char in unicodedata.normalize("NFC", s).lower():
         if _DEVANAGARI.match(char):

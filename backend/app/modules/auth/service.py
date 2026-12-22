@@ -22,15 +22,19 @@ def email_digest(email: str) -> str:
     return hashlib.sha256(normalize_email(email).encode("utf-8")).hexdigest()
 
 
-def authenticate(session: Session, email: str, password: str) -> User | None:
-    """Return the user if the password is correct. Use one code path for each failure."""
-    user = session.execute(
+def authenticate(session: Session, email: str, password: str) -> tuple[User | None, User | None]:
+    """Give the user of the email, and the user again if the password is correct and active.
+
+    Use one code path for each failure. The first value lets the caller write the audit entry of a
+    failure without a second query.
+    """
+    known = session.execute(
         select(User).where(User.email == normalize_email(email))
     ).scalar_one_or_none()
-    valid = verify_password(password, user.password_hash if user else DUMMY_HASH)
-    if user is None or not valid or not user.is_active:
-        return None
-    return user
+    valid = verify_password(password, known.password_hash if known else DUMMY_HASH)
+    if known is None or not valid or not known.is_active:
+        return known, None
+    return known, known
 
 
 def next_step(user: User, roles: list[str]) -> str:
@@ -42,6 +46,11 @@ def next_step(user: User, roles: list[str]) -> str:
 def audit_role(roles: list[str]) -> str | None:
     """Give the role with the most rights. The audit log shows one role for each action."""
     return max(roles, key=ROLES.index, default=None)
+
+
+def role_list(roles: list[tuple[str, str | None]]) -> list[dict[str, Any]]:
+    """Give the roles in a fixed order, for an audit entry."""
+    return [{"role": role, "area": area} for role, area in sorted(roles, key=str)]
 
 
 def create_user(
@@ -71,9 +80,11 @@ def create_user(
     for extra_role, extra_area in more_roles or []:
         session.add(UserRole(user_id=user.id, role=extra_role, area=extra_area))
     session.flush()
-    after: dict[str, Any] = {"email": email, "role": role, "area": area}
-    if more_roles:
-        after["more_roles"] = [{"role": r, "area": a} for r, a in more_roles]
+    # The entry has the same form as the entry of a roles change.
+    after: dict[str, Any] = {
+        "email": email,
+        "roles": role_list([(role, area), *(more_roles or [])]),
+    }
     record(
         session,
         actor_id=actor_id,

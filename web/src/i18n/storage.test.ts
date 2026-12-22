@@ -24,6 +24,14 @@ describe("language storage", () => {
     expect(document.documentElement.lang).toBe("hi");
   });
 
+  it("does not save the default language", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    localStorage.clear();
+    await import("./index");
+    expect(setItem).not.toHaveBeenCalled();
+    expect(localStorage.getItem("jg.lang")).toBeNull();
+  });
+
   it("ignores a saved value that is not en or hi", async () => {
     localStorage.setItem("jg.lang", "fr");
     const { detectLanguage } = await import("./index");

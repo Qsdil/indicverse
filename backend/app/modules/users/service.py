@@ -3,7 +3,6 @@ import secrets
 import string
 import uuid
 from datetime import UTC, datetime
-from typing import Any
 
 from fastapi import Request
 from sqlalchemy import delete, select
@@ -14,6 +13,7 @@ from app.db import DB_SESSION, breaks_constraint
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.models import AREAS, ROLES, User, UserRole, UserSession
+from app.modules.auth.service import role_list
 from app.modules.users.models import ApiKey
 
 API_KEY_HEADER = "X-API-Key"
@@ -37,10 +37,6 @@ def validate_roles(roles: list[tuple[str, str | None]]) -> None:
             raise AppError(422, "invalid_role", f"The role {role} has no area.")
     if len(set(roles)) != len(roles):
         raise AppError(422, "invalid_role", "A role and area pair occurs two times.")
-
-
-def _role_list(roles: list[tuple[str, str | None]]) -> list[dict[str, Any]]:
-    return [{"role": role, "area": area} for role, area in sorted(roles, key=str)]
 
 
 def replace_roles(
@@ -70,8 +66,8 @@ def replace_roles(
         target_type="user",
         target_id=str(user.id),
         reason=reason,
-        before={"roles": _role_list([(r, a) for r, a in old])},
-        after={"roles": _role_list(roles)},
+        before={"roles": role_list([(r, a) for r, a in old])},
+        after={"roles": role_list(roles)},
     )
 
 

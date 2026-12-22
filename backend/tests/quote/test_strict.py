@@ -154,3 +154,5 @@ def test_a_long_run_of_marks_is_not_slow(sample, first, mark, last):
     short, long = (first + mark * (size - 2) + last for size in (250, 1000))
     short_time, long_time = _cpu_seconds(sample, [short, long])
     assert long_time < 32 * short_time
+    # A slow pattern can also be slow for a short text, so the ratio alone is not sufficient.
+    assert long_time < 0.5

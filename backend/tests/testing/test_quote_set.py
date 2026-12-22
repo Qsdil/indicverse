@@ -124,6 +124,35 @@ def test_run_quote_set_with_no_real_quote(db):
     assert (report.real_quotes, report.located_rate) == (0, 0.0)
 
 
+class _StoppedEmbedder:
+    def embed(self, texts):
+        raise EmbedError("The embedding service cannot be reached: stopped")
+
+
+def test_run_quote_set_counts_the_cases_that_the_embedder_could_not_check(db, published):
+    cases = [case("meaning", "the soul is never born", "not_found", None)]
+    report = run_quote_set(db, cases, _StoppedEmbedder())
+    assert report.semantic_skipped == 1
+    assert [failure["reasons"] for failure in report.failures] == [["semantic_skipped"]]
+
+
+def test_the_command_stops_with_an_error_if_the_embedder_stops_in_the_run(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(cli, "load_model", lambda: None)
+    monkeypatch.setattr(cli, "get_worker_embedder", _StoppedEmbedder)
+    path = tmp_path / "set.json"
+    cases = [case("meaning", "the soul is never born", "not_found", None)]
+    path.write_text(json.dumps({"label": "sample", "cases": cases}), encoding="utf-8")
+    assert cli.main(["run-quote-set", str(path)]) == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out)["semantic_skipped"] == 1
+    assert (
+        output.err
+        == "The embedder stopped during the run for 1 cases. The result is not complete.\n"
+    )
+
+
 def test_cli_prints_the_report_as_json(tmp_path, monkeypatch, capsys):
     path = tmp_path / "set.json"
     path.write_text(
@@ -139,6 +168,7 @@ def test_cli_prints_the_report_as_json(tmp_path, monkeypatch, capsys):
         "located": 0,
         "real_quotes": 0,
         "located_rate": 0.0,
+        "semantic_skipped": 0,
         "failures": [],
     }
 

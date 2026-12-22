@@ -8,9 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-ReviewStatus = Literal["open", "approved", "rejected"]
+ReviewStatus = Literal["open", "approved", "rejected", "replaced"]
 
-ITEM_TYPES = ("passage", "translation")
+ITEM_TYPES = ("passage", "translation", "commentary", "page_text")
 DECISIONS = ("approve", "reject", "add_detail", "ask_expert")
 
 

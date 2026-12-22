@@ -4,8 +4,9 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, any_, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.orm import Session, aliased
 
 from app.errors import AppError
 from app.modules.audit.service import canonical_json, record
@@ -14,7 +15,14 @@ from app.modules.jobs import service as jobs
 from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
+from app.modules.texts.models import (
+    TEXT_MODELS,
+    Commentary,
+    Passage,
+    PublicText,
+    Translation,
+    select_text,
+)
 
 LIST_LIMIT = 200
 
@@ -28,22 +36,30 @@ def public_passages(session: Session) -> Select[Passage]:
     )
 
 
-def public_translations(session: Session) -> Select[Translation]:
-    """Select the public translations. Their passage item must also be public."""
+def _public_notes[Row: (Translation, Commentary)](model: type[Row]) -> Select[Row]:
+    """Select the public texts about a passage. Their passage item must also be public."""
     public_passage_items = (
         select(Passage.item_id)
         .join(Release, Release.id == Passage.release_id)
         .where(Passage.status == "released", Release.valid.is_(True))
     )
     return (
-        select(Translation)
-        .join(Release, Release.id == Translation.release_id)
+        select(model)
+        .join(Release, Release.id == model.release_id)
         .where(
-            Translation.status == "released",
+            model.status == "released",
             Release.valid.is_(True),
-            Translation.passage_item_id.in_(public_passage_items),
+            model.passage_item_id.in_(public_passage_items),
         )
     )
+
+
+def public_translations(session: Session) -> Select[Translation]:
+    return _public_notes(Translation)
+
+
+def public_commentaries(session: Session) -> Select[Commentary]:
+    return _public_notes(Commentary)
 
 
 def _passage_refs(
@@ -54,17 +70,26 @@ def _passage_refs(
         return {}
     rows = session.execute(
         select(Passage.item_id, Passage.ref)
-        .where(Passage.item_id.in_(passage_item_ids))
+        # One array parameter. With IN, each id is one parameter, and Postgres accepts 65,535.
+        .where(Passage.item_id == any_(literal(list(passage_item_ids), ARRAY(UUID(as_uuid=True)))))
         .order_by(Passage.version.desc())
     )
     # A later row, with a lower version, replaces an earlier row.
     return {item_id: ref for item_id, ref in rows}
 
 
-def _hash_content(row: Passage | Translation, refs: dict[uuid.UUID, str]) -> str:
+def _hash_content(row: PublicText, refs: dict[uuid.UUID, str]) -> str:
     content: dict[str, Any]
     if isinstance(row, Passage):
         content = {"ref": row.ref, "padas": row.padas, "text_dev": row.text_dev}
+    elif isinstance(row, Commentary):
+        content = {
+            "ref": refs.get(row.passage_item_id),
+            "commentator": row.commentator,
+            "school": row.school,
+            "language": row.language,
+            "text": row.text,
+        }
     else:
         content = {
             "ref": refs.get(row.passage_item_id),
@@ -75,20 +100,18 @@ def _hash_content(row: Passage | Translation, refs: dict[uuid.UUID, str]) -> str
     return hashlib.sha256(canonical_json(content).encode("utf-8")).hexdigest()
 
 
-def _refs_of(session: Session, rows: Iterable[Passage | Translation]) -> dict[uuid.UUID, str]:
+def _refs_of(session: Session, rows: Iterable[PublicText]) -> dict[uuid.UUID, str]:
     return _passage_refs(
-        session, {row.passage_item_id for row in rows if isinstance(row, Translation)}
+        session, {row.passage_item_id for row in rows if not isinstance(row, Passage)}
     )
 
 
-def content_sha256(session: Session, row: Passage | Translation) -> str:
+def content_sha256(session: Session, row: PublicText) -> str:
     """Hash the public fields of a text row (Ruling R16)."""
     return _hash_content(row, _refs_of(session, [row]))
 
 
-def _check_independent(
-    session: Session, item_type: str, row: Passage | Translation, releaser: User
-) -> None:
+def _check_independent(session: Session, item_type: str, row: PublicText, releaser: User) -> None:
     review = session.execute(
         select(ReviewItem).where(
             ReviewItem.item_type == item_type,
@@ -113,9 +136,7 @@ def _check_independent(
         )
 
 
-def _lock_versions(
-    session: Session, item_type: str, item_id: uuid.UUID
-) -> list[Passage | Translation]:
+def _lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list[PublicText]:
     model = TEXT_MODELS[item_type]
     return list(
         session.execute(
@@ -166,14 +187,16 @@ def create_release(
 
     passages_here = {row.item_id for item_type, row, _ in selected if item_type == "passage"}
     for _, row, _ in selected:
-        if not isinstance(row, Translation) or row.passage_item_id in passages_here:
+        if isinstance(row, Passage) or row.passage_item_id in passages_here:
             continue
         public = session.execute(
             public_passages(session).where(Passage.item_id == row.passage_item_id).limit(1)
         ).first()
         if public is None:
             raise AppError(
-                409, "passage_not_released", "The passage of a translation is not released."
+                409,
+                "passage_not_released",
+                "The passage of a translation or a commentary is not released.",
             )
 
     at = datetime.now(UTC)
@@ -215,11 +238,15 @@ def create_release(
         row.release_id = release.id
     session.flush()
 
-    jobs.enqueue(
-        session,
-        "embed_items",
-        {"items": [[t, str(row.item_id), row.version] for t, row, _ in selected]},
-    )
+    # No code reads the embedding of a commentary. A long commentary could stop the job, and then
+    # the passages of the release would get no embedding.
+    to_embed = [
+        [item_type, str(row.item_id), row.version]
+        for item_type, row, _ in selected
+        if item_type != "commentary"
+    ]
+    if to_embed:
+        jobs.enqueue(session, "embed_items", {"items": to_embed})
     record(
         session,
         actor_id=releaser.id,
@@ -232,13 +259,59 @@ def create_release(
     return release
 
 
-def _release_problem(session: Session, release: Release) -> str | None:
-    """Return the cause if the release is not correct, else None."""
+def _manifest_problem(release: Release) -> str | None:
+    """Return the cause if the signed data and the release do not agree, else None."""
     manifest = release.manifest
     if not signing.verify(manifest, release.signature):
         return "The signature does not match the manifest."
     if signing.manifest_sha256(manifest) != release.manifest_sha256:
         return "The hash does not match the manifest."
+    try:
+        if manifest["releaser_id"] != str(release.releaser_id):
+            return "The releaser does not match the manifest."
+        if datetime.fromisoformat(manifest["at"]) != release.at:
+            return "The date does not match the manifest."
+    except (KeyError, TypeError, ValueError):
+        return "The manifest does not have the correct form."
+    # The releases of the earlier versions have no note in the manifest.
+    if "note" in manifest and manifest["note"] != release.note:
+        return "The note does not match the manifest."
+    return None
+
+
+def signed_passages(session: Session, passages: Collection[Passage]) -> set[uuid.UUID]:
+    """Give the row ids of the passages whose text agrees with a signed manifest.
+
+    The column `valid` has the result of the last full check, at the start of the program. This
+    function examines the signatures now. It uses one query.
+    """
+    if not passages:
+        return set()
+    releases = session.execute(
+        select(Release).where(
+            Release.id.in_({row.release_id for row in passages}), Release.valid.is_(True)
+        )
+    ).scalars()
+    signed = {
+        (release.id, item["item_id"], item["version"], item["content_sha256"])
+        for release in releases
+        if _manifest_problem(release) is None
+        for item in release.manifest["items"]
+        if item["type"] == "passage"
+    }
+    return {
+        row.id
+        for row in passages
+        if (row.release_id, str(row.item_id), row.version, content_sha256(session, row)) in signed
+    }
+
+
+def _release_problem(session: Session, release: Release) -> str | None:
+    """Return the cause if the release is not correct, else None."""
+    problem = _manifest_problem(release)
+    if problem is not None:
+        return problem
+    manifest = release.manifest
     # Read the texts with one query for each table. One query for each text is too slow.
     actual = {
         (item_type, row.item_id, row.version): row
@@ -253,13 +326,6 @@ def _release_problem(session: Session, release: Release) -> str | None:
     refs = _refs_of(session, actual.values())
     expected = set()
     try:
-        if manifest["releaser_id"] != str(release.releaser_id):
-            return "The releaser does not match the manifest."
-        if datetime.fromisoformat(manifest["at"]) != release.at:
-            return "The date does not match the manifest."
-        # The releases of the earlier versions have no note in the manifest.
-        if "note" in manifest and manifest["note"] != release.note:
-            return "The note does not match the manifest."
         for item in manifest["items"]:
             if item["type"] not in TEXT_MODELS or not isinstance(item["version"], int):
                 return "The manifest does not have the correct form."
@@ -326,11 +392,19 @@ def list_releases(session: Session) -> list[dict[str, Any]]:
 
 def list_candidates(session: Session) -> list[dict[str, Any]]:
     """List the approved items that are not released."""
-    found: list[tuple[str, Passage | Translation]] = []
+    found: list[tuple[str, PublicText]] = []
     for item_type, model in TEXT_MODELS.items():
+        # A version that is older than a released version can stay approved. It cannot be released.
+        released = aliased(model)
+        newer = (
+            select(released.id)
+            .where(released.item_id == model.item_id, released.status == "released")
+            .where(released.version >= model.version)
+            .exists()
+        )
         rows = session.execute(
             select_text(model)
-            .where(model.status == "approved")
+            .where(model.status == "approved", ~newer)
             .order_by(model.created_at, model.id)
             .limit(LIST_LIMIT)
         ).scalars()

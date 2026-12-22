@@ -10,9 +10,17 @@ from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
-from app.modules.register.models import Edition
+from app.modules.intake.models import Page
+from app.modules.register.models import Edition, SourceFile
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
+from app.modules.texts.models import (
+    REVIEW_MODELS,
+    Commentary,
+    Passage,
+    TextVersion,
+    Translation,
+    select_text,
+)
 
 LIST_LIMIT = 200
 
@@ -68,11 +76,29 @@ def _lock(session: Session, review_item_id: uuid.UUID) -> ReviewItem:
 
 
 def _set_text_status(session: Session, item: ReviewItem, status: str) -> None:
-    model = TEXT_MODELS[item.item_type]
+    model = REVIEW_MODELS[item.item_type]
     row = session.execute(
         select_text(model).where(model.item_id == item.item_id, model.version == item.version)
     ).scalar_one()
     row.status = status
+
+
+def _authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+    """Return the persons who cannot decide on the item because they made its text.
+
+    A page text also has the authors of each version after the last approved version.
+    """
+    authors = {item.author_id}
+    if item.item_type == "page_text":
+        older = (TextVersion.item_id == item.item_id, TextVersion.version < item.version)
+        approved = select(func.coalesce(func.max(TextVersion.version), 0)).where(
+            *older, TextVersion.status == "approved"
+        )
+        query = select(TextVersion.created_by).where(
+            *older, TextVersion.version > approved.scalar_subquery()
+        )
+        authors.update(session.execute(query).scalars())
+    return authors
 
 
 def decide(
@@ -83,7 +109,7 @@ def decide(
     note: str | None,
 ) -> ReviewItem:
     item = _lock(session, review_item_id)
-    if item.author_id == approver.id:
+    if approver.id in _authors(session, item):
         raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
     role = _approver_role(session, approver, item.area)
     if role is None:
@@ -154,7 +180,7 @@ def _is_final(session: Session, item: ReviewItem) -> bool:
 def _verses(
     session: Session, passage_item_ids: set[uuid.UUID]
 ) -> dict[uuid.UUID, tuple[str, dict[str, Any]]]:
-    """Return the ref and the text of the verse of each translation.
+    """Return the ref and the text of the verse of each translation or commentary.
 
     Use the released version. If there is none, use the newest version that is not rejected.
     If all versions are rejected, use the newest version.
@@ -190,10 +216,41 @@ def _verses(
     }
 
 
+def _page_texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
+    wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == "page_text"}
+    if not wanted:
+        return {}
+    rows = session.execute(
+        select(
+            TextVersion.item_id,
+            TextVersion.version,
+            TextVersion.text,
+            TextVersion.origin,
+            Page.id,
+            Page.number,
+            SourceFile.file_name,
+        )
+        .join(Page, Page.id == TextVersion.page_id)
+        .join(SourceFile, SourceFile.id == Page.file_id)
+        .where(tuple_(TextVersion.item_id, TextVersion.version).in_(wanted))
+    )
+    return {
+        wanted[row.item_id, row.version]: {
+            "ref": None,
+            "text": row.text,
+            "origin": row.origin,
+            "page_id": row.id,
+            "page_number": row.number,
+            "file_name": row.file_name,
+        }
+        for row in rows
+    }
+
+
 def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
     """Return the text of each item, by the id of the review item."""
 
-    def rows_of[Row: (Passage, Translation)](
+    def rows_of[Row: (Passage, Translation, Commentary)](
         item_type: str, model: type[Row]
     ) -> dict[uuid.UUID, Row]:
         wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == item_type}
@@ -213,10 +270,14 @@ def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dic
         }
         for key, verse in rows_of("passage", Passage).items()
     }
+    out.update(_page_texts(session, items))
     translations = rows_of("translation", Translation)
+    commentaries = rows_of("commentary", Commentary)
+    passage_item_ids = {row.passage_item_id for row in translations.values()}
+    passage_item_ids |= {row.passage_item_id for row in commentaries.values()}
     verses: dict[uuid.UUID, tuple[str, dict[str, Any]]] = {}
-    if translations:
-        verses = _verses(session, {row.passage_item_id for row in translations.values()})
+    if passage_item_ids:
+        verses = _verses(session, passage_item_ids)
     for key, row in translations.items():
         ref, passage = verses.get(row.passage_item_id, (None, None))
         out[key] = {
@@ -224,6 +285,16 @@ def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dic
             "language": row.language,
             "translator": row.translator,
             "text": row.text,
+            "passage": passage,
+        }
+    for key, commentary in commentaries.items():
+        ref, passage = verses.get(commentary.passage_item_id, (None, None))
+        out[key] = {
+            "ref": ref,
+            "commentator": commentary.commentator,
+            "school": commentary.school,
+            "language": commentary.language,
+            "text": commentary.text,
             "passage": passage,
         }
     return out

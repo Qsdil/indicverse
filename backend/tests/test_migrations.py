@@ -6,9 +6,12 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
+from app.modules.ocr.service import job_of_page
 from app.modules.search.normalize import to_key
 from tests.conftest import TEST_DATABASE_URL
 
@@ -205,3 +208,227 @@ def test_the_meaning_index_goes_up_down_and_up(empty_database):
     ):
         _alembic(empty_database, command, target)
         assert indexes() == expected
+
+
+def test_the_intake_tables_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0018")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO sources (code, title_en, period, area) VALUES ('S', 'S', 'a', 'b');"
+                "INSERT INTO editions (source_id, code, title) SELECT id, 'E', 'E' FROM sources;"
+                "INSERT INTO files (edition_id, file_name, sha256, mime, size, storage_path)"
+                " SELECT id, 'a', repeat('a', 64), 'text/plain', 1, 'aa/a' FROM editions;"
+                "INSERT INTO jobs (type, payload) VALUES ('embed_items', '{}')"
+            )
+        )
+
+    def jobs():
+        query = "SELECT type, payload->>'file_id' FROM jobs ORDER BY type"
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    _alembic(engine, "upgrade", "0030")
+    with engine.begin() as connection:
+        query = "SELECT id, intake_status, kind, page_count FROM files"
+        file_id, *values = connection.execute(text(query)).one()
+        assert values == ["queued", None, None]
+        connection.execute(
+            text(
+                "INSERT INTO pages (file_id, number, image_path, width, height, text_source)"
+                " SELECT id, 1, 'x', 1, 1, 'ocr' FROM files"
+            )
+        )
+    # A file from before this migration also gets its intake.
+    assert jobs() == [("embed_items", None), ("intake_file", str(file_id))]
+
+    _alembic(engine, "downgrade", "0018")
+    inspector = inspect(engine)
+    assert "pages" not in inspector.get_table_names()
+    columns = {column["name"] for column in inspector.get_columns("files")}
+    assert not columns & {"intake_status", "intake_error", "kind", "page_count"}
+    assert jobs() == [("embed_items", None)]
+    _alembic(engine, "upgrade", "head")
+
+
+def _sql(query):
+    return str(query.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
+def test_the_ocr_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0031")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO sources (code, title_en, period, area) VALUES ('S', 'S', 'a', 'b');"
+                "INSERT INTO editions (source_id, code, title) SELECT id, 'E', 'E' FROM sources;"
+                "INSERT INTO files (edition_id, file_name, sha256, mime, size, storage_path)"
+                " SELECT id, 'a', repeat('a', 64), 'text/plain', 1, 'aa/a' FROM editions;"
+                "INSERT INTO pages (file_id, number, image_path, width, height, text_source)"
+                " SELECT id, 1, 'x', 1, 1, 'ocr' FROM files;"
+                "INSERT INTO ocr_runs"
+                " (page_id, slot, engine, engine_version, text, confidence, lines)"
+                " SELECT id, 'a', 'e', '1', '', 0, '[]' FROM pages;"
+                "INSERT INTO jobs (type, payload) VALUES ('embed_items', '{}'), ('ocr_page', '{}')"
+            )
+        )
+        with pytest.raises(DBAPIError, match="slot"), connection.begin_nested():
+            connection.execute(text("UPDATE ocr_runs SET slot = 'c'"))
+
+    # The search for the jobs of a page uses the index.
+    with Session(engine) as session:
+        session.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = session.execute(text("EXPLAIN " + _sql(job_of_page(uuid.uuid4())))).scalars().all()
+    assert "ix_jobs_ocr_page" in "\n".join(plan)
+
+    _alembic(engine, "downgrade", "0030")
+    assert "ocr_runs" not in inspect(engine).get_table_names()
+    assert "ix_jobs_ocr_page" not in {row["name"] for row in inspect(engine).get_indexes("jobs")}
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT type FROM jobs")).scalars().all() == ["embed_items"]
+        assert connection.execute(text("SELECT count(*) FROM pages")).scalar_one() == 1
+    _alembic(engine, "upgrade", "head")
+
+
+def test_the_page_text_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0032")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO sources (code, title_en, period, area) VALUES ('S', 'S', 'a', 'b');"
+                "INSERT INTO editions (source_id, code, title) SELECT id, 'E', 'E' FROM sources;"
+                "INSERT INTO files (edition_id, file_name, sha256, mime, size, storage_path)"
+                " SELECT id, 'a', repeat('a', 64), 'text/plain', 1, 'aa/a' FROM editions;"
+                "INSERT INTO pages (file_id, number, image_path, width, height, text_source)"
+                " SELECT id, 1, 'x', 1, 1, 'ocr' FROM files;"
+                "INSERT INTO text_versions (item_id, page_id, text, origin, version, created_by)"
+                " SELECT gen_random_uuid(), pages.id, '', 'edited', 1, users.id FROM pages, users;"
+                "INSERT INTO review_items (item_type, item_id, version, area, status, author_id)"
+                " SELECT type, gen_random_uuid(), 1, 'b', status, id FROM users,"
+                " (VALUES ('page_text', 'replaced'), ('passage', 'open')) AS new (type, status);"
+                "INSERT INTO approvals (review_item_id, approver_id, role, decision)"
+                " SELECT id, author_id, 'expert', 'add_detail' FROM review_items"
+            )
+        )
+        for column in ("origin", "status"):
+            with pytest.raises(DBAPIError, match=column), connection.begin_nested():
+                connection.execute(text(f"UPDATE text_versions SET {column} = 'other'"))
+
+    _alembic(engine, "downgrade", "0031")
+    assert "text_versions" not in inspect(engine).get_table_names()
+    with engine.begin() as connection:
+        query = "SELECT item_type FROM approvals JOIN review_items i ON i.id = review_item_id"
+        assert connection.execute(text(query)).scalars().all() == ["passage"]
+        for change in ("item_type = 'page_text'", "status = 'replaced'"):
+            with pytest.raises(DBAPIError, match="check"), connection.begin_nested():
+                connection.execute(text(f"UPDATE review_items SET {change}"))
+    _alembic(engine, "upgrade", "head")
+
+
+def test_the_commentary_and_page_link_tables_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0033")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO sources (code, title_en, period, area) VALUES ('S', 'S', 'a', 'b');"
+                "INSERT INTO editions (source_id, code, title) SELECT id, 'E', 'E' FROM sources;"
+                "INSERT INTO files (edition_id, file_name, sha256, mime, size, storage_path)"
+                " SELECT id, 'a', repeat('a', 64), 'text/plain', 1, 'aa/a' FROM editions;"
+                "INSERT INTO pages (file_id, number, image_path, width, height, text_source)"
+                " SELECT id, 1, 'x', 1, 1, 'ocr' FROM files;"
+                "INSERT INTO passage_pages (passage_item_id, page_id, position)"
+                " SELECT gen_random_uuid(), id, 1 FROM pages;"
+                "INSERT INTO commentaries"
+                " (item_id, passage_item_id, language, commentator, school, text, key_norm)"
+                " VALUES (gen_random_uuid(), gen_random_uuid(), 'sa', 'c', 's', 't', 't');"
+                "INSERT INTO review_items (item_type, item_id, version, area, status, author_id)"
+                " SELECT type, gen_random_uuid(), 1, 'b', 'open', id FROM users,"
+                " (VALUES ('commentary'), ('page_text'), ('passage')) AS new (type);"
+                "INSERT INTO approvals (review_item_id, approver_id, role, decision)"
+                " SELECT id, author_id, 'expert', 'add_detail' FROM review_items"
+            )
+        )
+        # A passage has a page only one time.
+        with pytest.raises(DBAPIError, match="passage_pages"), connection.begin_nested():
+            connection.execute(
+                text(
+                    "INSERT INTO passage_pages (passage_item_id, page_id, position)"
+                    " SELECT passage_item_id, page_id, 2 FROM passage_pages"
+                )
+            )
+
+    _alembic(engine, "downgrade", "0032")
+    assert not {"commentaries", "passage_pages"} & set(inspect(engine).get_table_names())
+    with engine.begin() as connection:
+        query = "SELECT item_type FROM approvals JOIN review_items i ON i.id = review_item_id"
+        kept = connection.execute(text(query)).scalars().all()
+        assert sorted(kept) == ["page_text", "passage"]
+        with pytest.raises(DBAPIError, match="check"), connection.begin_nested():
+            connection.execute(text("UPDATE review_items SET item_type = 'commentary'"))
+    _alembic(engine, "upgrade", "head")
+
+
+def test_the_dictionary_tables_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0034")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO dictionaries (code, title, licence_note, created_by)"
+                " SELECT 'd', 'D', 'n', id FROM users;"
+                "INSERT INTO dictionary_entries (dictionary_id, headword_dev, key_slp1, grammar,"
+                " senses, line) SELECT id, 'w', 'w', 'g', '[\"s\"]', 2 FROM dictionaries"
+            )
+        )
+        for bad in (
+            "INSERT INTO dictionaries (code, title, licence_note, created_by)"
+            " SELECT 'd', 'D', 'n', id FROM users",
+            "INSERT INTO dictionaries (code, title, licence_note, created_by)"
+            " SELECT 'D', 'D', 'n', id FROM users",
+            "INSERT INTO dictionaries (code, title, licence_note, created_by)"
+            " SELECT 'e', 'D', '  ', id FROM users",
+            "UPDATE dictionary_entries SET key_slp1 = ''",
+        ):
+            with pytest.raises(DBAPIError), connection.begin_nested():
+                connection.execute(text(bad))
+
+    _alembic(engine, "downgrade", "0033")
+    tables = set(inspect(engine).get_table_names())
+    assert not {"dictionaries", "dictionary_entries"} & tables
+    assert "commentaries" in tables
+    _alembic(engine, "upgrade", "head")
+    assert "dictionary_entries" in inspect(engine).get_table_names()
+
+
+@pytest.mark.parametrize("old_head", ["0020", "0034"])
+def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head):
+    """The two branches start at 0018. Each old head can go to the one head 0035."""
+    engine = empty_database
+
+    def state():
+        with engine.connect() as connection:
+            heads = connection.execute(text("SELECT version_num FROM alembic_version"))
+            tables = set(inspect(engine).get_table_names())
+            indexes = {index["name"] for index in inspect(engine).get_indexes("passages")}
+            return (
+                sorted(heads.scalars()),
+                "dictionaries" in tables,
+                "passages_embedding_idx" in indexes,
+            )
+
+    _alembic(engine, "upgrade", old_head)
+    assert state() == ([old_head], old_head == "0034", old_head == "0020")
+    _alembic(engine, "upgrade", "head")
+    assert state() == (["0035"], True, True)
+    # A downgrade below the join removes only the join. The two old heads stay.
+    _alembic(engine, "downgrade", old_head)
+    assert state() == (["0020", "0034"], True, True)
+    _alembic(engine, "upgrade", "head")
+    assert state() == (["0035"], True, True)

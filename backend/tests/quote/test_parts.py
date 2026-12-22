@@ -471,17 +471,18 @@ SEPARATORS = [
 @pytest.mark.parametrize("unit", SEPARATORS)
 def test_a_long_run_of_separators_is_not_slow(sample, unit):
     text = (unit * 1000)[:1000]
-    start = time.perf_counter()
+    start = time.process_time()
     result = check_quote(sample, f"x{text[1:]}", FakeEmbedder())
-    assert time.perf_counter() - start < 1
+    # The CPU time of the process does not grow when the machine has other work (m124).
+    assert time.process_time() - start < 1
     assert result.parts == [] or len(result.parts) <= MAX_PARTS
 
 
 def test_a_full_input_is_not_slow(sample):
     for text in ("\n".join(lines(ref, 4) for ref in list(PADAS)[:11])[:1000], FALSE_LINE * 25):
-        start = time.perf_counter()
+        start = time.process_time()
         check_quote(sample, text[:1000], FakeEmbedder())
-        assert time.perf_counter() - start < 2
+        assert time.process_time() - start < 2
 
 
 class Counting(FakeEmbedder):

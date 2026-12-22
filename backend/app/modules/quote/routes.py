@@ -102,7 +102,8 @@ def _nameboard(source: Source, passage: Passage) -> dict[str, Any]:
     if passage.chapter is not None and passage.verse is not None:
         number = f"{passage.chapter}.{passage.verse}"
     else:
-        number = passage.ref
+        # The ref starts with the code of the source. The title is also on the nameboard.
+        number = passage.ref.removeprefix(source.code).strip()
     title_hi = source.title_dev if source.title_hi == NOT_STATED else source.title_hi
     local = number.translate(DEVANAGARI_DIGITS)
     return {

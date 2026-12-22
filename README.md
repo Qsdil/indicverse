@@ -195,6 +195,9 @@ Change the key only if a different person possibly knows it. Do these steps:
 4. Tell each staff user to log in immediately and to set up the authenticator app again.
    Until then, the password alone is sufficient to set up a new app for that user.
 
+This also applies when you go back to an older version of the application. The older version cannot
+read the authenticator secrets that the newer version wrote. Do steps 3 and 4 after the return.
+
 ## Back up and restore
 
 ```bash
@@ -229,9 +232,25 @@ scripts/restore.sh jnana-20261219-101500.dump
 ```
 
 The script asks for a confirmation. It stops the api and the worker during the restore.
-If an error occurs, the database keeps its old data.
+If an error occurs before the end of the restore, the database keeps its old data.
+If only the deletion of the old database `jnana_old` fails, the restore is complete, but the script
+ends with an error. Delete the old database by hand:
+
+```bash
+docker compose exec db dropdb -U jg jnana_old
+```
+
+If you stop the script with Ctrl-C, the restore can continue in the `db` container.
+Do not start the script again until the restore ends. This command shows the restore while it runs:
+
+```bash
+docker compose exec db psql -U jg -d postgres \
+  -c "SELECT pid FROM pg_stat_activity WHERE datname = 'jnana_restore'"
+```
+
 During the restore, the disk must have space for a second copy of the database.
 You can restore a backup of an older version of the application. The api then updates the tables.
+Do not restore a backup of a newer version of the application. The api cannot read its tables.
 
 To restore on a new system:
 

@@ -1,6 +1,9 @@
 import json
 import math
 import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -34,7 +37,7 @@ def imported(db):
     db.add(Edition(source_id=source.id, code="BG-SAMPLE", title="Sample"))
     db.flush()
     author = make_user(db, "developer", totp=True)
-    import_texts(db, json.loads(FIXTURE.read_text(encoding="utf-8")), author)
+    import_texts(db, json.loads(FIXTURE.read_text(encoding="utf-8")), author, "developer")
 
 
 def test_fake_embedder_is_stable_and_unit_length():
@@ -85,6 +88,47 @@ def test_ollama_embedder_raises_embed_error(response):
     client = httpx.Client(transport=httpx.MockTransport(lambda request: response))
     with pytest.raises(EmbedError):
         OllamaEmbedder("http://ollama:11434", "bge-m3", client=client).embed(["a", "b"])
+
+
+class _Trickle:
+    """A server that sends the body in small parts. Each part comes before the phase limit."""
+
+    def __init__(self, parts, pause):
+        server_parts = [b"%d" % number for number in range(parts)]
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(server_parts)))
+                self.end_headers()
+                try:
+                    for part in server_parts:
+                        self.wfile.write(part)
+                        self.wfile.flush()
+                        time.sleep(pause)
+                except OSError:
+                    pass  # The client stopped.
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def test_the_time_limit_applies_to_the_whole_answer():
+    """Each part comes after 0.3 s, so no single wait is long. The total is 3 s (Minor 5)."""
+    server = _Trickle(parts=10, pause=0.3)
+    try:
+        start = time.monotonic()
+        with pytest.raises(EmbedError, match="in time"):
+            OllamaEmbedder(server.url, "bge-m3", timeout=1.0).embed(["a"])
+        assert time.monotonic() - start < 2.0
+    finally:
+        server.server.shutdown()
+        server.server.server_close()
 
 
 def test_ollama_embedder_wraps_network_error():

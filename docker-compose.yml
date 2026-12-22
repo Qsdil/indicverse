@@ -7,6 +7,8 @@ x-app-environment: &app-environment
   JG_SIGNING_KEY_PATH: ${JG_SIGNING_KEY_PATH:-/data/keys/release.pem}
   JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
   JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
+  JG_OCR_ENGINE_A: ${JG_OCR_ENGINE_A:-app.modules.ocr.engines:tesseract_a}
+  JG_OCR_ENGINE_B: ${JG_OCR_ENGINE_B:-app.modules.ocr.engines:tesseract_b}
   JG_OLLAMA_URL: http://ollama:11434
   JG_PUBLIC_EMBED_SECONDS: ${JG_PUBLIC_EMBED_SECONDS:-3}
   # Only the service web can give the address of a user. An empty value also gives web.
@@ -14,7 +16,8 @@ x-app-environment: &app-environment
 
 services:
   db:
-    image: pgvector/pgvector:pg17
+    # Postgres 17.12 with pgvector 1.0.0. The digest is the image that the tests used (m131).
+    image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     # The search indexes of 50,000 verses need 450 MB. With the usual 128 MB, Postgres reads them
     # again for each quote. The value is for a machine with 8 GB of memory or more.
     command: ["postgres", "-c", "shared_buffers=768MB"]
@@ -95,6 +98,8 @@ services:
 
   neo4j:
     # Phase 1 does not use this service. It starts only with the profile graph.
+    # No image of neo4j was on the machine, so the exact version is not known. Pin the tag with a
+    # digest when you first pull the image (m131).
     image: neo4j:5-community
     profiles: [graph]
     restart: unless-stopped

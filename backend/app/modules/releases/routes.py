@@ -15,7 +15,7 @@ superadmin = Depends(require_roles("superadmin"))
 
 
 class ItemRef(BaseModel):
-    type: Literal["passage", "translation"]
+    type: Literal["passage", "translation", "commentary"]
     item_id: uuid.UUID
     version: int
 

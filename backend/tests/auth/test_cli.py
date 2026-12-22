@@ -1,6 +1,7 @@
 import getpass
 import io
 import traceback
+from pathlib import Path
 
 import pyotp
 import pytest
@@ -10,9 +11,12 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from app import cli
 from app.config import get_settings
 from app.db import get_counter_engine, get_engine
+from app.modules.audit.models import AuditEntry
 from app.modules.auth.deps import user_roles
-from app.modules.auth.models import User
-from tests.conftest import TEST_PASSWORD
+from app.modules.auth.models import User, UserRole
+from app.modules.register.models import Edition, Source
+from app.modules.texts.models import Passage
+from tests.conftest import TEST_PASSWORD, make_user
 
 EMAIL = "cli-user@example.org"
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
@@ -164,3 +168,52 @@ def test_a_database_error_does_not_show_the_detail(engine, get):
     assert 'null value in column "display_name"' in shown
     assert "Failing row" not in shown
     assert "argon2-hash" not in str(error.value.orig)
+
+
+FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "bg_sample.json"
+
+
+@pytest.fixture
+def import_file(db, tmp_path):
+    """Give the path of an import file. The edition of the file exists."""
+    source = Source(code="BG", title_en="Bhagavad Gita", aliases=["BG"], period="ancient")
+    source.area = "gita_yoga"
+    db.add(source)
+    db.flush()
+    db.add(Edition(source_id=source.id, code="BG-SAMPLE", title="Sample"))
+    db.flush()
+    path = tmp_path / "import.json"
+    path.write_text(FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    return str(path)
+
+
+def _import_actor_roles(db):
+    query = select(AuditEntry.actor_role).where(AuditEntry.action == "texts.import")
+    return list(db.execute(query).scalars())
+
+
+@pytest.mark.parametrize(
+    ("role", "area", "audit_role"),
+    [("developer", "gita_yoga", "developer"), ("superadmin", None, "superadmin")],
+)
+def test_an_import_writes_the_real_role_of_the_actor(db, import_file, role, area, audit_role):
+    actor = make_user(db, role, area=area, totp=True)
+    assert cli.main(["import-texts", import_file, "--actor-email", actor.email]) == 0
+    assert _import_actor_roles(db) == [audit_role]
+
+
+def test_an_import_uses_the_role_with_the_most_rights(db, import_file):
+    actor = make_user(db, "developer", area="gita_yoga", totp=True)
+    db.add(UserRole(user_id=actor.id, role="superadmin", area=None))
+    db.flush()
+    assert cli.main(["import-texts", import_file, "--actor-email", actor.email]) == 0
+    assert _import_actor_roles(db) == ["superadmin"]
+
+
+@pytest.mark.parametrize("role", ["reviewer", "expert", "reader"])
+def test_an_import_refuses_an_actor_without_a_writer_role(db, capsys, import_file, role):
+    actor = make_user(db, role, area=None if role == "reader" else "gita_yoga")
+    assert cli.main(["import-texts", import_file, "--actor-email", actor.email]) == 1
+    assert capsys.readouterr().err == "The actor needs the role developer or superadmin.\n"
+    assert db.execute(select(Passage)).first() is None
+    assert _import_actor_roles(db) == []

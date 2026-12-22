@@ -437,6 +437,107 @@ def test_the_list_does_not_need_a_query_for_each_item(client, db, imported):
     assert list(notes.values()) == [[]] * 5
 
 
+def test_a_decision_reads_the_roles_of_the_approver_one_time(db, imported):
+    """m46: the service gets the roles with one query, also for the superadmin test."""
+    _, item = _item(db)
+    reviewer = make_user(db, "reviewer", area=AREA, totp=True)
+    statements = []
+
+    def count(conn, cursor, statement, *rest):
+        if "FROM user_roles" in statement:
+            statements.append(statement)
+
+    connection = db.connection()
+    event.listen(connection, "before_cursor_execute", count)
+    try:
+        decide(db, item.id, reviewer, "add_detail", None)
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+    assert len(statements) == 1
+
+
+def test_two_parallel_decisions_give_one_approval(engine, monkeypatch):
+    """m49: the second decision waits for the first. It then sees that the item is closed."""
+    import threading
+    import uuid
+
+    from sqlalchemy.orm import Session
+
+    from app.modules.auth.models import User
+    from app.modules.review import service
+    from app.modules.review.service import open_item
+
+    monkeypatch.setattr(service, "record", lambda *args, **kwargs: None)
+    code = f"PT{uuid.uuid4().hex[:8]}"
+    with Session(engine) as setup:
+        source = Source(code=code, title_en="Parallel test", aliases=[code], period="ancient")
+        source.area = AREA
+        setup.add(source)
+        setup.flush()
+        edition = Edition(source_id=source.id, code=f"{code}-E", title="Parallel test")
+        setup.add(edition)
+        author = make_user(setup, "developer", area=AREA)
+        reviewers = [make_user(setup, "reviewer", area=AREA) for _ in range(2)]
+        passage = Passage(
+            item_id=uuid.uuid4(),
+            edition_id=edition.id,
+            ref=f"{code} 1.1",
+            padas=["अ"],
+            text_dev="अ",
+            iast="a",
+            key_slp1="a",
+            status="draft",
+            version=1,
+            created_by=author.id,
+        )
+        setup.add(passage)
+        setup.flush()
+        item = open_item(
+            setup,
+            item_type="passage",
+            item_id=passage.item_id,
+            version=1,
+            area=AREA,
+            author_id=author.id,
+        )
+        ids = (source.id, edition.id, author.id, [r.id for r in reviewers], passage.id, item.id)
+        setup.commit()
+    source_id, edition_id, author_id, reviewer_ids, passage_id, item_id = ids
+    answers = []
+    try:
+        with Session(engine) as first, Session(engine) as second:
+
+            def decide_second():
+                try:
+                    decide(second, item_id, second.get(User, reviewer_ids[1]), "approve", None)
+                    answers.append("decided")
+                except AppError as error:
+                    answers.append(error.code)
+
+            decide(first, item_id, first.get(User, reviewer_ids[0]), "approve", None)
+            thread = threading.Thread(target=decide_second)
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive(), "The second decision must wait for the lock of the first."
+            first.commit()
+            thread.join(10)
+            assert answers == ["not_open"]
+            second.rollback()
+        with Session(engine) as check:
+            query = select(Approval).where(Approval.review_item_id == item_id)
+            assert [a.approver_id for a in check.scalars(query)] == [reviewer_ids[0]]
+    finally:
+        with Session(engine) as cleanup:
+            cleanup.execute(delete(Approval).where(Approval.review_item_id == item_id))
+            cleanup.execute(delete(ReviewItem).where(ReviewItem.id == item_id))
+            cleanup.execute(delete(Passage).where(Passage.id == passage_id))
+            cleanup.execute(delete(Edition).where(Edition.id == edition_id))
+            cleanup.execute(delete(Source).where(Source.id == source_id))
+            for user_id in (author_id, *reviewer_ids):
+                cleanup.execute(delete(User).where(User.id == user_id))
+            cleanup.commit()
+
+
 def test_an_unknown_filter_gives_422(client, db, imported):
     headers = _login(client, db, "reviewer")
     for query in ("status=released", "status=", "area=cooking"):

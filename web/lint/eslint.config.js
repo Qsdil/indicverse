@@ -2,13 +2,14 @@
 // TypeScript 6 and the linter come from web/lint/node_modules.
 // The types of the application come from web/node_modules through web/tsconfig.json.
 import { fileURLToPath } from "node:url";
+import { defineConfig } from "eslint/config";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 const webDir = fileURLToPath(new URL("..", import.meta.url));
 
-export default tseslint.config(
+export default defineConfig(
   { files: ["src/**/*.{ts,tsx}"] },
   tseslint.configs.recommendedTypeChecked,
   jsxA11y.flatConfigs.strict,

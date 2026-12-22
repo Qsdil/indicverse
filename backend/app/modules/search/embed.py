@@ -1,8 +1,10 @@
 import hashlib
+import json
 import logging
 import math
 import ssl
 import struct
+import time
 import uuid
 from functools import lru_cache
 from typing import Any, Protocol
@@ -12,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.modules.search.normalize import text_key
-from app.modules.texts.models import TEXT_MODELS, Passage, Translation, select_text
+from app.modules.texts.models import TEXT_MODELS, Passage, PublicText, select_text
 
 log = logging.getLogger(__name__)
 
@@ -57,22 +59,37 @@ class OllamaEmbedder:
         self.client = client
         self.timeout = timeout
 
+    def _post(self, client: httpx.Client, body: dict[str, Any]) -> tuple[int, bytes]:
+        """Send the request. Stop when the answer is not complete after the time limit.
+
+        The limit of httpx applies to each phase. The check between the parts of the answer gives
+        a limit for the whole answer, with an error of one part.
+        """
+        deadline = time.monotonic() + self.timeout
+        content = bytearray()
+        with client.stream("POST", f"{self.url}/api/embed", json=body) as response:
+            for part in response.iter_bytes():
+                if time.monotonic() > deadline:
+                    raise EmbedError("The embedding service did not answer in time.")
+                content += part
+            return response.status_code, bytes(content)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
         body = {"model": self.model, "input": texts}
         try:
             if self.client is not None:
-                response = self.client.post(f"{self.url}/api/embed", json=body)
+                status, content = self._post(self.client, body)
             else:
                 with httpx.Client(timeout=self.timeout, verify=_certificates()) as client:
-                    response = client.post(f"{self.url}/api/embed", json=body)
+                    status, content = self._post(client, body)
         except (httpx.HTTPError, httpx.InvalidURL) as error:
             raise EmbedError(f"The embedding service cannot be reached: {error}") from error
-        if response.status_code != 200:
-            raise EmbedError(f"The embedding service gave status {response.status_code}.")
+        if status != 200:
+            raise EmbedError(f"The embedding service gave status {status}.")
         try:
-            vectors = response.json()["embeddings"]
+            vectors = json.loads(content)["embeddings"]
         except (ValueError, KeyError, TypeError) as error:
             raise EmbedError("The embedding answer has no embeddings.") from error
         if not isinstance(vectors, list) or len(vectors) != len(texts):
@@ -124,9 +141,7 @@ def load_model() -> None:
     _ollama(LOAD_SECONDS).embed(["test"])
 
 
-def _load(
-    session: Session, item_type: str, item_id: str, version: int
-) -> Passage | Translation | None:
+def _load(session: Session, item_type: str, item_id: str, version: int) -> PublicText | None:
     model = TEXT_MODELS.get(item_type)
     if model is None:
         return None

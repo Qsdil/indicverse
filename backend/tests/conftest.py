@@ -167,7 +167,7 @@ def publish_fixture(db, path) -> None:
     reviewer = make_user(db, "reviewer", area=data["area"], totp=True)
     releaser = make_user(db, "superadmin", totp=True)
 
-    import_texts(db, data, developer)
+    import_texts(db, data, developer, "developer")
     items = db.execute(
         select(ReviewItem)
         .where(ReviewItem.author_id == developer.id, ReviewItem.status == "open")

@@ -8,7 +8,10 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../backend" || exit 1
 
 url_a="${JG_TEST_DATABASE_URL:-postgresql+psycopg://jg:jg@localhost:5433/jg_test}"
-url_b="${url_a}_b"
+# Put the suffix before a query part, for example ?sslmode=disable (m120).
+base="${url_a%%\?*}"
+url_b="${base}_b${url_a#"$base"}"
+name_b="${base##*/}_b"
 
 # Part B has the files in this list. Each other test file goes to part A, so no test is lost.
 # The list gives the two parts almost the same time. Change it if one part becomes slow.
@@ -20,7 +23,7 @@ while IFS= read -r file; do
   if [[ "$part_b" == *" $file "* ]]; then b+=("$file"); else a+=("$file"); fi
 done < <(find tests \( -name 'test_*.py' -o -name '*_test.py' \) | sort)
 
-uv run python - "$url_a" "${url_b##*/}" <<'PY' || exit 1
+uv run python - "$url_a" "$name_b" <<'PY' || exit 1
 import sys
 
 import psycopg

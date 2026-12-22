@@ -71,8 +71,14 @@ def test_import_gives_non_empty_keys(client, db):
     assert response.status_code == 200, response.text
     rows = db.execute(select(Passage)).scalars().all()
     assert len(rows) == 3
-    assert all(row.key_slp1 for row in rows)
-    assert all(row.key_slp1 == to_key(row.text_dev) for row in rows)
+    # The keys are written here, so the test does not repeat the code under test (m60).
+    assert {row.ref: row.key_slp1 for row in rows} == {
+        "BG 2.47": "karmaMyevADikArastemAPalezukadAcanamAkarmaPalaheturBUrmAtesaMgostvakarmaRi",
+        "BG 2.20": (
+            "najAyateMriyatevAkadAciMnAyaMBUtvABavitAvAnaBUyaajonityaSASvatoyaMpurARonahaMyatehaMyamAneSarIre"
+        ),
+        "BG 4.7": "yadAyadAhiDarmasyaglAnirBavatiBArataaByutTAnamaDarmasyatadAtmAnaMsfjAMyahaM",
+    }
 
 
 def test_nasal_ignores_word_spacing():
@@ -123,3 +129,8 @@ def test_compared_part():
     assert compared_part("ma phalesu இல்லை нет") == "ma phalesu"
     # A danda is not a letter.
     assert compared_part("ma phalesu ।") is None
+
+
+def test_text_key_removes_the_marks_of_latin_letters_and_keeps_the_vowel_signs_of_hindi():
+    assert text_key("Café, NAÏVE") == text_key("cafe naive") == "cafe naive"
+    assert text_key("कर्म का फल।") == "कर्म का फल"

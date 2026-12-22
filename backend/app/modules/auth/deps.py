@@ -52,6 +52,7 @@ def require_roles(*roles: Role) -> Callable[[Request, User, Session], User]:
         session: Session = DB_SESSION,
     ) -> User:
         held = {role for role, _ in user_roles(session, user)}
+        # current_user sets request.state.auth_session. Depends(current_user) makes it run first.
         if not held & set(roles):
             raise AppError(403, "forbidden", "You do not have the necessary role.")
         if held & TOTP_ROLES and not request.state.auth_session.totp_passed:

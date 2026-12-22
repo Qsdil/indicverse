@@ -1,3 +1,4 @@
+import signal
 import threading
 import uuid
 
@@ -5,8 +6,10 @@ import pytest
 from sqlalchemy import create_engine, delete, event, func, select, text
 from sqlalchemy.orm import Session
 
+from app import worker
+from app.modules.jobs import service
 from app.modules.jobs.models import Job
-from app.modules.jobs.service import MAX_ATTEMPTS, enqueue, run_one
+from app.modules.jobs.service import MAX_ATTEMPTS, JobFailed, enqueue, on_failure, run_one
 from app.worker import run_iteration, tick, verify_due
 from tests.conftest import TEST_DATABASE_URL
 
@@ -24,6 +27,15 @@ def _make_due(db, job):
     job.run_after = func.now() - text("interval '1 second'")
     db.flush()
     db.refresh(job)
+
+
+def test_run_after_has_only_the_default_of_the_database(db):
+    """A job without run_after gets the time of the database, not the time of the program (m69)."""
+    job = Job(type="plain", payload={}, status="queued")
+    db.add(job)
+    db.flush()
+    db.refresh(job)
+    assert job.run_after == db.execute(select(func.now())).scalar_one()
 
 
 def test_enqueue_adds_queued_job(db):
@@ -279,6 +291,60 @@ def test_run_iteration_advances_last_when_verify_raises(db, monkeypatch):
     assert last == 1600.0
 
 
+def test_a_verify_error_is_in_the_log(db, caplog):
+    def broken(session):
+        raise RuntimeError("verify broke")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("app.worker.verify_all_releases", broken)
+        verify_due(_factory(db), now=1600.0, last=1000.0)
+    assert "Release verification error" in caplog.text
+    assert "verify broke" in caplog.text
+
+
+def test_the_failed_releases_are_in_the_log(db, caplog, monkeypatch):
+    monkeypatch.setattr("app.worker.verify_all_releases", lambda session: ["release-1"])
+    verify_due(_factory(db), now=1600.0, last=1000.0)
+    assert "Releases that failed verification: ['release-1']" in caplog.text
+
+
+def test_the_embed_handler_loads_the_model_and_embeds_the_items(monkeypatch):
+    calls = []
+    monkeypatch.setattr(worker, "load_model", lambda: calls.append("load"))
+    monkeypatch.setattr(worker, "get_worker_embedder", lambda: "embedder")
+    monkeypatch.setattr(
+        worker, "embed_items", lambda session, payload, embedder: calls.append((payload, embedder))
+    )
+    handler = worker.HANDLERS["embed_items"]
+    handler("session", {"items": []})
+    assert calls == ["load", ({"items": []}, "embedder")]
+
+
+def test_main_runs_until_a_stop_signal(monkeypatch, caplog):
+    """The loop sleeps when no job ran. A SIGTERM ends it after the step (m65, m70)."""
+    steps = []
+    sleeps = []
+
+    def step(factory, handlers, now, last, stopping):
+        steps.append(stopping())
+        if len(steps) == 2:
+            signal.raise_signal(signal.SIGTERM)
+        return False, last
+
+    monkeypatch.setattr(worker, "run_iteration", step)
+    monkeypatch.setattr(worker.time, "sleep", sleeps.append)
+    caplog.set_level("INFO")
+    old = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        assert worker.main() == 0
+    finally:
+        for number, handler in old.items():
+            signal.signal(number, handler)
+    # The first step ran no job, so the loop sleeps. The second step stops the loop at once.
+    assert (steps, sleeps) == ([False, False], [worker.IDLE_SECONDS])
+    assert "Worker stopped" in caplog.text
+
+
 def test_run_iteration_skips_verify_when_stopping(db, monkeypatch):
     calls = []
     monkeypatch.setattr("app.worker.verify_all_releases", lambda s: calls.append(1) or [])
@@ -295,6 +361,98 @@ def test_error_text_has_no_nul_character(db):
     run_one(db, {"bad": handler})
     assert "\x00" not in job.error
     assert job.error == "ValueError: ab"
+
+
+@pytest.fixture
+def failures(monkeypatch):
+    """Record the calls of a hook for the job type "hook"."""
+    monkeypatch.setattr(service, "FAILURE_HOOKS", {})
+    calls = []
+    on_failure("hook", lambda session, payload: calls.append(payload))
+    return calls
+
+
+def _last_attempt(db, kind):
+    job = enqueue(db, kind, {"a": 1})
+    job.attempts = MAX_ATTEMPTS - 1
+    db.flush()
+    return job
+
+
+def test_only_the_last_attempt_calls_the_failure_hook(db, failures):
+    first = enqueue(db, "hook", {"a": 0})
+    run_one(db, {"hook": _fail})
+    assert (first.status, failures) == ("queued", [])
+    last = _last_attempt(db, "hook")
+    run_one(db, {"hook": _fail})
+    assert (last.status, failures) == ("failed", [{"a": 1}])
+    _last_attempt(db, "hook")
+    run_one(db, {"hook": _ok})
+    _last_attempt(db, "other")
+    run_one(db, {"other": _fail})
+    assert failures == [{"a": 1}]
+
+
+def test_a_stopped_worker_also_calls_the_failure_hook(db, failures):
+    job = _last_attempt(db, "hook")
+    job.attempts = MAX_ATTEMPTS
+    db.flush()
+    run_one(db, {"hook": _ok})
+    assert (job.status, job.error) == ("failed", "The worker stopped during the job.")
+    assert failures == [{"a": 1}]
+
+
+def test_an_error_of_the_failure_hook_does_not_change_the_job(db, failures):
+    on_failure("hook", lambda session, payload: session.execute(text("SELECT 1 / 0")))
+    job = _last_attempt(db, "hook")
+    run_one(db, {"hook": _fail})
+    assert (job.status, job.error) == ("failed", "RuntimeError: boom")
+
+
+def _add_and_stop(retry):
+    def handler(session, payload):
+        session.add(Job(type="kept", payload={}, status="done"))
+        raise JobFailed("No result from engine B.", retry=retry)
+
+    return handler
+
+
+def _kept(db):
+    return db.execute(select(Job).where(Job.type == "kept")).scalar_one_or_none() is not None
+
+
+def test_job_failed_keeps_the_work_and_uses_no_other_attempt(db, failures):
+    job = enqueue(db, "hook", {"a": 1})
+    run_one(db, {"hook": _add_and_stop(retry=False)})
+    assert (job.status, job.attempts, job.error) == ("failed", 1, "No result from engine B.")
+    assert _kept(db)
+    assert failures == [{"a": 1}]
+
+
+def test_job_failed_with_retry_keeps_the_work_only_at_the_last_attempt(db):
+    job = enqueue(db, "retry", {})
+    run_one(db, {"retry": _add_and_stop(retry=True)})
+    assert (job.status, job.error) == ("queued", "No result from engine B.")
+    assert not _kept(db)
+    job.attempts = MAX_ATTEMPTS - 1
+    _make_due(db, job)
+    run_one(db, {"retry": _add_and_stop(retry=True)})
+    assert (job.status, job.error) == ("failed", "No result from engine B.")
+    assert _kept(db)
+
+
+def test_the_ocr_jobs_run_after_all_the_other_jobs(db):
+    """Ruling P27: a long book must not delay the embeddings of a release."""
+    jobs = [enqueue(db, kind, {}) for kind in ("ocr_page", "ocr_page", "embed_items", "other")]
+    order = [2, 4, 1, 3]
+    for job, minutes in zip(jobs, order, strict=True):
+        # The OCR jobs are the oldest ones. A larger number is an older job.
+        age = minutes + (10 if job.type == "ocr_page" else 0)
+        job.run_after = func.now() - text(f"interval '{age} minutes'")
+    db.flush()
+    handlers = {kind: _ok for kind in ("ocr_page", "embed_items", "other")}
+    taken = [run_one(db, handlers).id for _ in jobs]
+    assert taken == [jobs[3].id, jobs[2].id, jobs[1].id, jobs[0].id]
 
 
 def test_a_short_lock_of_a_second_worker_does_not_use_up_an_attempt():

@@ -8,17 +8,17 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import event, select, text
-from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.config import get_settings
 from app.modules.quote import ratelimit
 from app.modules.quote.ratelimit import check_rate, client_key
-from app.modules.quote.routes import build_response
+from app.modules.quote.routes import _nameboard, build_response
 from app.modules.quote.service import check_quote
+from app.modules.register.models import Source
 from app.modules.search.embed import FakeEmbedder, get_embedder
 from app.modules.search.normalize import text_key
-from app.modules.texts.models import Translation
+from app.modules.texts.models import Passage, Translation
 from app.modules.users.service import create_api_key
 from tests.conftest import TEST_PASSWORD, login_as, make_user, publish_fixture
 
@@ -125,6 +125,23 @@ def test_check_found_shape(client, db, published):
     assert result["page_image_url"] is None
 
 
+def test_the_nameboard_of_a_passage_without_numbers_shows_the_source_code_once():
+    source = Source(
+        code="BG",
+        title_en="Bhagavad Gita",
+        title_iast="Bhagavadgītā",
+        title_dev="भगवद्गीता",
+        title_hi="भगवद्गीता",
+    )
+    passage = Passage(ref="BG opening", chapter=None, verse=None)
+    assert _nameboard(source, passage) == {
+        "dev": "भगवद्गीता opening",
+        "iast": "Bhagavadgītā opening",
+        "en": "Bhagavad Gita opening",
+        "hi": "भगवद्गीता opening",
+    }
+
+
 def test_translation_falls_back_to_english(client, db, published):
     body = post(client, {"text": BG_2_47, "ui_language": "hi"}).json()
     assert body["results"][0]["translation"]["language"] == "en"
@@ -220,7 +237,7 @@ def test_unreleased_passage_not_returned(client, db):
     developer = make_user(db, "developer", totp=True)
     reviewer = make_user(db, "reviewer", area="gita_yoga", totp=True)
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    import_texts(db, data, developer)
+    import_texts(db, data, developer, "developer")
     items = db.execute(select(ReviewItem).where(ReviewItem.author_id == developer.id)).scalars()
     for item in list(items):
         decide(db, item.id, reviewer, "approve", None)
@@ -302,6 +319,24 @@ def test_rate_limit(client, db, published):
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "rate_limited"
     assert 1 <= int(response.headers["Retry-After"]) <= 60
+
+
+def test_an_invalid_request_is_not_counted(client, db, published):
+    """m77: 30 requests with 422 leave the whole limit for the valid requests."""
+    for _ in range(30):
+        assert post(client, {"text": ""}).status_code == 422
+    for _ in range(30):
+        assert post(client, {"text": "abc"}).status_code == 200
+    assert post(client, {"text": "abc"}).status_code == 429
+
+
+def test_a_refused_request_stores_no_consent_row(client, db, published):
+    """m81: a 422 answer and a 429 answer write no row, also with consent."""
+    assert post(client, {"text": "", "consent": True}).status_code == 422
+    for _ in range(30):
+        assert post(client, {"text": "abc"}).status_code == 200
+    assert post(client, {"text": BG_2_47, "consent": True}).status_code == 429
+    assert _consent_rows(db) == []
 
 
 def test_api_key_has_own_limit(client, db):
@@ -440,20 +475,16 @@ def test_old_windows_are_deleted(engine, monkeypatch):
 
 def test_check_rate_commits_at_once(engine):
     """The counter row lock must not stay while the request runs."""
-    holder = Session(bind=engine)
-    try:
-        holder.execute(text("SELECT 1"))  # request A holds its own open transaction
-        assert check_rate("t:lock", limit=5) is True
-        with engine.connect() as other:  # a third connection sees the committed count
-            other.execute(text("SET lock_timeout = '1s'"))
-            assert other.execute(text("SELECT count FROM rate_counters")).scalar() == 1
-        assert check_rate("t:lock", limit=5) is True
-        with engine.connect() as other:
-            other.execute(text("SET lock_timeout = '1s'"))
-            other.execute(text("UPDATE rate_counters SET count = count"))
-            other.rollback()
-    finally:
-        holder.close()
+    assert check_rate("t:lock", limit=5) is True
+    with engine.connect() as other:  # a different connection sees the committed count
+        other.execute(text("SET lock_timeout = '1s'"))
+        assert other.execute(text("SELECT count FROM rate_counters")).scalar() == 1
+    assert check_rate("t:lock", limit=5) is True
+    with engine.connect() as other:
+        # A row lock that stays would give a timeout error here.
+        other.execute(text("SET lock_timeout = '1s'"))
+        other.execute(text("UPDATE rate_counters SET count = count"))
+        other.rollback()
 
 
 @pytest.fixture

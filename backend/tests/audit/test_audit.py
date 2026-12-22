@@ -1,4 +1,6 @@
+import gc
 import uuid
+import warnings
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -42,6 +44,30 @@ def test_verify_chain_detects_change(db):
     db.execute(text("UPDATE audit_log SET action = 'changed' WHERE action = 'b'"))
     db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_change"))
     assert verify_chain(db) is False
+
+
+def test_verify_chain_detects_a_broken_link(db):
+    for name in ("a", "b", "c"):
+        _record(db, name)
+    assert verify_chain(db) is True
+    # The rows a and c stay as they were. Only the link between them breaks.
+    db.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_change"))
+    db.execute(text("DELETE FROM audit_log WHERE action = 'b'"))
+    db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_change"))
+    assert verify_chain(db) is False
+
+
+def test_verify_chain_closes_its_cursor_when_it_stops_early(db):
+    for name in ("a", "b", "c"):
+        _record(db, name)
+    db.execute(text("ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_change"))
+    db.execute(text("UPDATE audit_log SET action = 'changed' WHERE action = 'a'"))
+    db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER audit_log_no_change"))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert verify_chain(db) is False
+        gc.collect()
+    assert [str(w.message) for w in caught if w.category is ResourceWarning] == []
 
 
 def test_update_and_delete_are_rejected(db):
