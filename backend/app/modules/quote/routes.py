@@ -21,6 +21,7 @@ from app.modules.releases.service import public_passages, public_translations
 from app.modules.review.models import Approval, ReviewItem
 from app.modules.search.embed import Embedder, get_embedder
 from app.modules.texts.models import Passage, Translation
+from app.modules.texts.reading import page_image_urls
 from app.modules.users.service import API_KEY_HEADER, api_key_client
 
 router = APIRouter(prefix="/api/v1", tags=["quote"])
@@ -52,6 +53,8 @@ class _Details:
     editions: dict[uuid.UUID, tuple[Edition, Source]]
     translations: dict[tuple[uuid.UUID, str], Translation]
     approvers: dict[tuple[uuid.UUID, int], str]
+    # The URL and the number of each public page image.
+    pages: dict[uuid.UUID, list[tuple[str, int]]]
 
     def translation(self, passage: Passage, ui_language: str) -> Translation | None:
         """Give the translation in the language of the user, or else in English."""
@@ -64,7 +67,7 @@ class _Details:
 
 def _details(session: Session, passages: Sequence[Passage], ui_language: str) -> _Details:
     if not passages:
-        return _Details({}, {}, {})
+        return _Details({}, {}, {}, {})
     items = {passage.item_id for passage in passages}
     editions = session.execute(
         select(Edition, Source)
@@ -95,6 +98,7 @@ def _details(session: Session, passages: Sequence[Passage], ui_language: str) ->
         {edition.id: (edition, source) for edition, source in editions},
         {(row.passage_item_id, row.language): row for row in translations},
         {(item_id, version): name for item_id, version, name in approvers},
+        page_image_urls(session, items),
     )
 
 
@@ -119,6 +123,7 @@ def _result(details: _Details, match: MatchResult, ui_language: str) -> dict[str
     edition, source = details.editions[passage.edition_id]
     shown = details.translation(passage, ui_language)
     edition_data = {"code": edition.code, "title": edition.title, "year": edition.year}
+    pages = details.pages[passage.item_id]
     return {
         "ref": passage.ref,
         "match_kind": match.match_kind,
@@ -139,7 +144,8 @@ def _result(details: _Details, match: MatchResult, ui_language: str) -> dict[str
             "approver": details.approvers.get((passage.item_id, passage.version), NOT_STATED),
             "version": passage.version,
         },
-        "page_image_url": None,
+        "page_images": [url for url, _ in pages],
+        "page_numbers": [number for _, number in pages],
         "is_part": match.is_part,
         "typed_ref": match.typed_ref,
     }

@@ -56,6 +56,11 @@
     "different": "अलग"
   },
   "translation": { "title": "अनुवाद" },
+  "page": {
+    "show": "पृष्ठ देखें",
+    "alt": "{{ref}}, पृष्ठ {{number}}",
+    "failed": "पृष्ठ {{number}} का चित्र नहीं खुला। दोबारा कोशिश करने के लिए पृष्ठ बंद करें और फिर से देखें।"
+  },
   "credits": {
     "edition": "संस्करण: {{value}}",
     "translator": "अनुवादक: {{value}}",

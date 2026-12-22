@@ -134,8 +134,8 @@ def _image_file(page: Page) -> Path | None:
 
 def _public_images(
     session: Session, condition: ColumnElement[bool]
-) -> list[tuple[uuid.UUID, uuid.UUID, Path]]:
-    """Give the passage item, the page id, and the image file of each public page.
+) -> list[tuple[uuid.UUID, Page, Path]]:
+    """Give the passage item, the page, and the image file of each public page.
 
     This is the only rule for a public page image. The edition of the page must be the edition of
     the passage, and it must permit the images. The passage must be released, and the signature of
@@ -157,7 +157,7 @@ def _public_images(
     ).all()
     signed = signed_passages(session, {passage for passage, _ in rows})
     return [
-        (passage.item_id, page.id, path)
+        (passage.item_id, page, path)
         for passage, page in rows
         if passage.id in signed and (path := _image_file(page)) is not None
     ]
@@ -176,13 +176,14 @@ def public_page_image(session: Session, page_id: str) -> Path:
 
 def page_image_urls(
     session: Session, passage_item_ids: Collection[uuid.UUID]
-) -> dict[uuid.UUID, list[str]]:
-    """Give the URLs of the public page images of each passage item, in the order of the text.
+) -> dict[uuid.UUID, list[tuple[str, int]]]:
+    """Give the URL and the page number of each public page image of each passage item.
 
-    An item with no public image has an empty list. The number of queries is constant.
+    The pages have the order of the text. An item with no public image has an empty list.
+    The number of queries is constant.
     """
-    urls: dict[uuid.UUID, list[str]] = {item_id: [] for item_id in passage_item_ids}
+    urls: dict[uuid.UUID, list[tuple[str, int]]] = {item_id: [] for item_id in passage_item_ids}
     if urls:
-        for item_id, page_id, _ in _public_images(session, Passage.item_id.in_(urls)):
-            urls[item_id].append(f"{PAGE_IMAGE_URL}{page_id}")
+        for item_id, page, _ in _public_images(session, Passage.item_id.in_(urls)):
+            urls[item_id].append((f"{PAGE_IMAGE_URL}{page.id}", page.number))
     return urls

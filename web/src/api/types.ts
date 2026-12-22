@@ -55,7 +55,10 @@ export interface QuoteResult {
   comparison: ComparisonRow[];
   translation: QuoteTranslation | null;
   credits: QuoteCredits;
-  page_image_url: string | null;
+  /** The URLs of the public page images of the verse, in the order of the text. */
+  page_images: string[];
+  /** The page number of each URL in "page_images". */
+  page_numbers: number[];
   /** The quote is an exact part of the stored text, and not all of it. */
   is_part: boolean;
   /** The reference that the user typed, if it is not the reference of this verse. */

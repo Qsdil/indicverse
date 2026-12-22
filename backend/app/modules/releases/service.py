@@ -259,6 +259,18 @@ def create_release(
     return release
 
 
+# The type of each field of one item in a manifest.
+_ITEM_FORM = {"type": str, "item_id": str, "version": int, "content_sha256": str}
+
+
+def _has_item_form(items: Any) -> bool:
+    return isinstance(items, list) and all(
+        isinstance(item, dict)
+        and all(isinstance(item.get(name), kind) for name, kind in _ITEM_FORM.items())
+        for item in items
+    )
+
+
 def _manifest_problem(release: Release) -> str | None:
     """Return the cause if the signed data and the release do not agree, else None."""
     manifest = release.manifest
@@ -271,6 +283,8 @@ def _manifest_problem(release: Release) -> str | None:
             return "The releaser does not match the manifest."
         if datetime.fromisoformat(manifest["at"]) != release.at:
             return "The date does not match the manifest."
+        if not _has_item_form(manifest["items"]):
+            return "The manifest does not have the correct form."
     except (KeyError, TypeError, ValueError):
         return "The manifest does not have the correct form."
     # The releases of the earlier versions have no note in the manifest.

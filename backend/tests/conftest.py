@@ -23,6 +23,7 @@ from app.db import get_counter_engine, get_engine, get_session
 from app.main import create_app
 from app.modules.auth.models import TOTP_ROLES, User, UserRole, UserSession
 from app.modules.auth.passwords import hash_password
+from app.modules.quote import ratelimit
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -85,6 +86,19 @@ def client(db):
     app.dependency_overrides[get_session] = lambda: db
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def fixed_window(monkeypatch):
+    """Keep one window for the whole test. A slow test must not cross a window edge."""
+    real = ratelimit._window
+    cache = {}
+
+    def window(seconds):
+        cache.setdefault(seconds, (real(seconds)[0], 50.0))
+        return cache[seconds]
+
+    monkeypatch.setattr(ratelimit, "_window", window)
 
 
 TEST_PASSWORD = "test-password-12345"

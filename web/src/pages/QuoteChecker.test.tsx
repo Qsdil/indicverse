@@ -29,7 +29,8 @@ const result: QuoteResult = {
   ],
   translation: { text: "Your right is to the work only.", translator: "E. Arnold", language: "en" },
   credits: { edition: "Gita Press", translator: "E. Arnold", approver: "A. Reviewer", version: 1 },
-  page_image_url: null,
+  page_images: [],
+  page_numbers: [],
   is_part: false,
   typed_ref: null,
   matched_language: null,
@@ -200,6 +201,61 @@ describe("QuoteChecker", () => {
     const pada = await screen.findByText("मा फलेषु कदाचन");
     expect(pada.closest("[lang]")).toHaveAttribute("lang", "sa");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("shows page link only with images", async () => {
+    const pages = { page_images: ["/api/v1/public/page-images/a"], page_numbers: [12] };
+    stubFetch(async () => json({ ...found, results: [{ ...result, ...pages }, next] }));
+    render(<QuoteChecker />);
+    await submit();
+    const [withPages, without] = await screen.findAllByRole("article");
+    expect(within(without).queryByRole("button", { name: "Show the page" })).not.toBeInTheDocument();
+    const show = within(withPages).getByRole("button", { name: "Show the page" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    // The browser loads the image only when the user asks for it.
+    expect(screen.queryByRole("img", { name: /page/ })).not.toBeInTheDocument();
+    await userEvent.click(show);
+    expect(show).toHaveAttribute("aria-expanded", "true");
+    const image = within(withPages).getByRole("img", { name: "BG 2.47, page 12" });
+    expect(image).toHaveAttribute("src", "/api/v1/public/page-images/a");
+    await userEvent.click(show);
+    expect(screen.queryByRole("img", { name: "BG 2.47, page 12" })).not.toBeInTheDocument();
+  });
+
+  it("tells when a page image does not load", async () => {
+    const pages = {
+      page_images: ["/api/v1/public/page-images/a", "/api/v1/public/page-images/b"],
+      page_numbers: [12, 13],
+    };
+    stubFetch(async () => json({ ...found, results: [{ ...result, ...pages }] }));
+    render(<QuoteChecker />);
+    await submit();
+    const show = await screen.findByRole("button", { name: "Show the page" });
+    await userEvent.click(show);
+    fireEvent.error(screen.getByRole("img", { name: "BG 2.47, page 12" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The image of page 12 did not load. To try again, close the page and show it again.",
+    );
+    expect(screen.queryByRole("img", { name: "BG 2.47, page 12" })).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "BG 2.47, page 13" })).toBeInTheDocument();
+    // A second request can be correct.
+    await userEvent.click(show);
+    await userEvent.click(show);
+    expect(screen.getByRole("img", { name: "BG 2.47, page 12" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the page link and the image text in Hindi", async () => {
+    await i18n.changeLanguage("hi");
+    const pages = { page_images: ["/api/v1/public/page-images/a"], page_numbers: [12] };
+    stubFetch(async () => json({ ...found, results: [{ ...result, ...pages }] }));
+    render(<QuoteChecker />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: QUOTE } });
+    await userEvent.click(screen.getByRole("button", { name: "जाँचें" }));
+    await userEvent.click(await screen.findByRole("button", { name: "पृष्ठ देखें" }));
+    const image = screen.getByRole("img", { name: "BG 2.47, पृष्ठ 12" });
+    fireEvent.error(image);
+    expect(screen.getByRole("alert")).toHaveTextContent("पृष्ठ 12 का चित्र नहीं खुला।");
   });
 
   it("shows Not stated when there is no translation", async () => {

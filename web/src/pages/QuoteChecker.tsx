@@ -15,6 +15,7 @@ import { ComparisonTable, hasWords, INPUT_LANG } from "../components/ComparisonT
 import { CopyCitation } from "../components/CopyCitation";
 import { CreditsRow } from "../components/CreditsRow";
 import { Nameboard } from "../components/Nameboard";
+import { PageImages } from "../components/PageImages";
 import { RefHandle } from "../components/RefHandle";
 import { EditionsSearched, VerdictLine } from "../components/VerdictLine";
 import "./QuoteChecker.css";
@@ -180,6 +181,13 @@ function ResultBlock({
       </div>
       <CreditsRow credits={result.credits} />
       <CopyCitation citation={citationOf(result)} />
+      {result.page_images.length > 0 ? (
+        <PageImages
+          urls={result.page_images}
+          numbers={result.page_numbers}
+          reference={result.ref}
+        />
+      ) : null}
     </article>
   );
 }

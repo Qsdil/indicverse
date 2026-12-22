@@ -55,6 +55,11 @@
     "different": "different"
   },
   "translation": { "title": "Translation" },
+  "page": {
+    "show": "Show the page",
+    "alt": "{{ref}}, page {{number}}",
+    "failed": "The image of page {{number}} did not load. To try again, close the page and show it again."
+  },
   "credits": {
     "edition": "Edition: {{value}}",
     "translator": "Translator: {{value}}",

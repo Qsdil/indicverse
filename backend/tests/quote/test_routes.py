@@ -11,20 +11,23 @@ from sqlalchemy import event, select, text
 from starlette.requests import Request
 
 from app.config import get_settings
+from app.modules.intake.models import Page
 from app.modules.quote import ratelimit
 from app.modules.quote.ratelimit import check_rate, client_key
 from app.modules.quote.routes import _nameboard, build_response
 from app.modules.quote.service import check_quote
-from app.modules.register.models import Source
+from app.modules.register.models import Edition, Source, SourceFile
 from app.modules.search.embed import FakeEmbedder, get_embedder
 from app.modules.search.normalize import text_key
-from app.modules.texts.models import Passage, Translation
+from app.modules.texts.models import Passage, PassagePage, Translation
 from app.modules.users.service import create_api_key
 from tests.conftest import TEST_PASSWORD, login_as, make_user, publish_fixture
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "bg_sample.json"
 BG_2_47 = "कर्मण्येवाधिकारस्ते मा फलेषु कदाचन । मा कर्मफलहेतुर्भूर् मा ते सङ्गोऽस्त्वकर्मणि ॥"
 URL = "/api/v1/quote/check"
+
+pytestmark = pytest.mark.usefixtures("fixed_window")
 
 # Each response body of this file. The last test reads this list.
 BODIES: list[str] = []
@@ -38,19 +41,6 @@ def published(db):
 @pytest.fixture(autouse=True)
 def fake_embedder(client):
     client.app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
-
-
-@pytest.fixture(autouse=True)
-def fixed_window(monkeypatch):
-    """Keep one window for the whole test. A slow test must not cross a window edge."""
-    real = ratelimit._window
-    cache = {}
-
-    def window(seconds):
-        cache.setdefault(seconds, (real(seconds)[0], 50.0))
-        return cache[seconds]
-
-    monkeypatch.setattr(ratelimit, "_window", window)
 
 
 def post(client, body, headers=None):
@@ -97,7 +87,8 @@ def test_check_found_shape(client, db, published):
         "comparison",
         "translation",
         "credits",
-        "page_image_url",
+        "page_images",
+        "page_numbers",
         "is_part",
         "typed_ref",
         "matched_language",
@@ -122,7 +113,7 @@ def test_check_found_shape(client, db, published):
     assert result["credits"]["approver"] == "Test reviewer"
     assert result["credits"]["version"] == 1
     assert result["credits"]["translator"] == result["translation"]["translator"]
-    assert result["page_image_url"] is None
+    assert (result["page_images"], result["page_numbers"]) == ([], [])
 
 
 def test_the_nameboard_of_a_passage_without_numbers_shows_the_source_code_once():
@@ -147,11 +138,65 @@ def test_translation_falls_back_to_english(client, db, published):
     assert body["results"][0]["translation"]["language"] == "en"
 
 
-def test_the_response_does_not_need_queries_for_each_result(client, db, published):
+def add_page_images(db, folder, *refs, numbers=(7,)):
+    """Give the passages some pages of their edition. The edition permits the images."""
+    passages = [db.execute(select(Passage).where(Passage.ref == ref)).scalar_one() for ref in refs]
+    edition = db.get(Edition, passages[0].edition_id)
+    edition.show_page_images = True
+    file = SourceFile(
+        edition_id=edition.id,
+        file_name="a.pdf",
+        sha256="a" * 64,
+        mime="application/pdf",
+        size=1,
+        storage_path="aa/a",
+    )
+    db.add(file)
+    db.flush()
+    pages = []
+    for number in numbers:
+        (folder / f"{number}.png").write_bytes(b"\x89PNG")
+        page = Page(
+            file_id=file.id,
+            number=number,
+            image_path=f"{number}.png",
+            width=1,
+            height=1,
+            text_source="ocr",
+        )
+        db.add(page)
+        db.flush()
+        pages.append(page)
+        for passage in passages:
+            db.add(
+                PassagePage(passage_item_id=passage.item_id, page_id=page.id, position=len(pages))
+            )
+    db.flush()
+    return pages
+
+
+@pytest.fixture
+def storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "storage_dir", str(tmp_path))
+    return tmp_path
+
+
+def test_a_result_gives_its_public_page_images(client, db, published, storage):
+    first, second = add_page_images(db, storage, "BG 2.47", numbers=(12, 13))
+    checked = post(client, {"text": BG_2_47}).json()["results"][0]
+    by_reference = client.get("/api/v1/passages/public/BG/2/47").json()["results"][0]
+    urls = [f"/api/v1/public/page-images/{page.id}" for page in (first, second)]
+    for result in (checked, by_reference):
+        assert (result["page_images"], result["page_numbers"]) == (urls, [12, 13])
+    assert client.get(urls[0]).status_code == 200
+
+
+def test_the_response_does_not_need_queries_for_each_result(client, db, published, storage):
     """m79: a paste can have many parts, and each one can have some results."""
     verses = json.loads(FIXTURE.read_text(encoding="utf-8"))["passages"]
     values = [" ".join(verse["padas"]) for verse in verses]
     assert len(values) == 3
+    add_page_images(db, storage, *[verse["ref"] for verse in verses])
     connection = db.connection()
 
     def count_of(value, ui_language):
@@ -169,11 +214,12 @@ def test_the_response_does_not_need_queries_for_each_result(client, db, publishe
         found = [*body["results"], *(one for part in body["parts"] for one in part["results"])]
         assert {one["translation"]["language"] for one in found} == {"en"}
         assert {one["credits"]["approver"] for one in found} == {"Test reviewer"}
+        assert {tuple(one["page_numbers"]) for one in found} == {(7,)}
         return len(found), len(statements)
 
-    # The editions with their sources, the translations, and the approvers.
-    assert count_of(values[0], "hi") == (1, 3)
-    assert count_of("\n\n".join(values), "hi") == (3, 3)
+    # The editions with their sources, the translations, the approvers, the pages, and the releases.
+    assert count_of(values[0], "hi") == (1, 5)
+    assert count_of("\n\n".join(values), "hi") == (3, 5)
 
 
 def test_the_language_of_the_matched_translation(client, db, published):

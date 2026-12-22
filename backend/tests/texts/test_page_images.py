@@ -8,7 +8,9 @@ from sqlalchemy import event, select, text
 from app.config import get_settings
 from app.modules.intake.models import Page
 from app.modules.register.models import Edition, Source, SourceFile
-from app.modules.releases.service import create_release
+from app.modules.releases import signing
+from app.modules.releases.models import Release
+from app.modules.releases.service import create_release, verify_all_releases
 from app.modules.review.models import ReviewItem
 from app.modules.review.service import decide
 from app.modules.texts import reading
@@ -128,7 +130,8 @@ def book(db, storage):
 
 
 def _urls(db, *passages):
-    return reading.page_image_urls(db, [passage.item_id for passage in passages])
+    found = reading.page_image_urls(db, [passage.item_id for passage in passages])
+    return {item_id: [url for url, _ in pages] for item_id, pages in found.items()}
 
 
 def _is_public(client, db, book, page=None, passage=None) -> bool:
@@ -264,6 +267,7 @@ def test_a_new_version_keeps_the_image(client, db, book):
     assert _is_public(client, db, book)
 
 
+@pytest.mark.usefixtures("fixed_window")
 def test_the_route_has_the_public_rate_limit(client, book):
     book.release()
     answers = [client.get(f"{URL}{book.page.id}") for _ in range(31)]
@@ -279,8 +283,8 @@ def test_the_urls_have_the_order_of_the_text(db, book):
     draft, unknown = book.add_passage(3), uuid.uuid4()
     items = [book.passage.item_id, passage.item_id, draft.item_id, unknown]
     assert reading.page_image_urls(db, items) == {
-        book.passage.item_id: [f"{URL}{book.page.id}"],
-        passage.item_id: [f"{URL}{pages[1].id}", f"{URL}{pages[0].id}"],
+        book.passage.item_id: [(f"{URL}{book.page.id}", 1)],
+        passage.item_id: [(f"{URL}{pages[1].id}", 3), (f"{URL}{pages[0].id}", 2)],
         draft.item_id: [],
         unknown: [],
     }
@@ -312,3 +316,52 @@ def test_the_number_of_queries_for_urls_does_not_change(db, book):
     finally:
         event.remove(connection, "before_cursor_execute", add)
     assert counts == [2, 2]
+
+
+# Each change keeps the date, the releaser, and the note. So only the form of the items is wrong.
+BAD_ITEMS = {
+    "no items": lambda item: None,
+    "items not a list": lambda item: 1,
+    "item not a dict": lambda item: ["x"],
+    "no type": lambda item: [{key: item[key] for key in item if key != "type"}],
+    "no item id": lambda item: [{key: item[key] for key in item if key != "item_id"}],
+    "item id not a text": lambda item: [{**item, "item_id": [item["item_id"]]}],
+    "version not a number": lambda item: [{**item, "version": {}}],
+    "no hash": lambda item: [{key: item[key] for key in item if key != "content_sha256"}],
+}
+
+
+@pytest.mark.parametrize("change", BAD_ITEMS.values(), ids=BAD_ITEMS)
+def test_a_signed_manifest_with_an_incorrect_form_is_refused(client, db, book, change):
+    """Only a person with the signing key can make such a manifest. It gives no 500 answer."""
+    release_id = book.release().id
+    release = db.get(Release, release_id)
+    items = change(release.manifest["items"][0])
+    manifest = {key: value for key, value in release.manifest.items() if key != "items"}
+    if items is not None:
+        manifest["items"] = items
+    release.manifest = manifest
+    release.manifest_sha256 = signing.manifest_sha256(manifest)
+    release.signature = signing.sign(manifest)
+    db.flush()
+    assert not _is_public(client, db, book)
+    assert verify_all_releases(db) == [release_id]
+
+
+def test_the_urls_do_not_read_the_embeddings(db, book):
+    """An embedding has 1024 numbers, and the check of the manifest does not use it."""
+    book.release()
+    db.expire_all()
+    statements = []
+
+    def note(conn, cursor, statement, *rest):
+        statements.append(statement)
+
+    connection = db.connection()
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        assert reading.page_image_urls(db, [book.passage.item_id])
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+    assert statements
+    assert not [statement for statement in statements if "embedding" in statement]
