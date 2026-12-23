@@ -15,7 +15,7 @@ from app.modules.review.models import Approval
 from app.modules.review.service import last_decisions, open_item
 from app.modules.search.normalize import to_key
 from app.modules.texts import importer
-from app.modules.texts.models import Passage
+from app.modules.texts.models import GONE_STATUSES, Passage
 
 LIST_LIMIT = 200
 
@@ -33,10 +33,16 @@ def edit_passage(
     reason: str | None = None,
 ) -> Passage:
     """Add a new draft version of a passage. The old version stays as it is."""
-    latest = session.execute(
-        select(Passage).where(Passage.item_id == item_id).order_by(Passage.version.desc()).limit(1)
-    ).scalar_one_or_none()
-    if latest is None:
+    # The lock stops a delete of the passage until the end of the edit.
+    versions = session.execute(
+        select(Passage)
+        .where(Passage.item_id == item_id)
+        .order_by(Passage.version)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    ).scalars()
+    latest = next(reversed(versions.all()), None)
+    if latest is None or latest.status in GONE_STATUSES:
         raise AppError(404, "not_found", "The passage does not exist.")
     if latest.status == "draft" and latest.version > 1:
         raise _draft_exists()
@@ -96,6 +102,8 @@ def list_passages(session: Session, edition: str | None, status: str | None) -> 
         query = query.join(Edition, Edition.id == Passage.edition_id).where(Edition.code == edition)
     if status:
         query = query.where(Passage.status == status)
+    else:
+        query = query.where(Passage.status.not_in(GONE_STATUSES))
     return list(session.execute(query).scalars())
 
 

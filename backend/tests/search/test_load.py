@@ -1,6 +1,7 @@
 """The load of the embedding model (m140). A short time limit must not stop it."""
 
 import json
+import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,11 +19,15 @@ from tests.quote.test_routes import URL
 
 
 class SlowModel:
-    """A server that needs some seconds for the first answer. An aborted request starts again."""
+    """A server that needs some seconds for the first answer. An aborted request starts again.
+
+    The event `release` ends the load immediately.
+    """
 
     def __init__(self, seconds):
         self.seconds = seconds
         self.loaded = threading.Event()
+        self.release = threading.Event()
         self.requests = 0
         model = self
 
@@ -33,7 +38,7 @@ class SlowModel:
                 if not model.loaded.is_set():
                     end = time.monotonic() + model.seconds
                     self.connection.setblocking(False)
-                    while time.monotonic() < end:
+                    while time.monotonic() < end and not model.release.is_set():
                         time.sleep(0.02)
                         try:
                             if self.connection.recv(1) == b"":
@@ -74,12 +79,20 @@ def test_the_time_limits(monkeypatch):
 
 
 def test_the_start_of_the_api_loads_the_model_and_does_not_wait(slow_model):
-    begin = time.monotonic()
+    """The model is not ready until the test releases it, also on a slow machine."""
+    slow_model.seconds = math.inf
+    # If the start waits for the model, this timer ends the wait. Then the first check fails.
+    timer = threading.Timer(60, slow_model.release.set)
+    timer.daemon = True
+    timer.start()
     with TestClient(create_app()) as client:
+        timer.cancel()
         assert client.get("/api/health").status_code == 200
-        assert not slow_model.loaded.is_set(), time.monotonic() - begin
+        assert not slow_model.release.is_set(), "The start of the API waits for the model."
+        assert not slow_model.loaded.is_set()
         answer = client.post(URL, json={"text": "zzzz qqqq"}).json()
         assert (answer["verdict"], answer["semantic_skipped"]) == ("not_found", True)
+        slow_model.release.set()
         assert slow_model.loaded.wait(10)
         answer = client.post(URL, json={"text": "zzzz qqqq"}).json()
         assert answer["semantic_skipped"] is False

@@ -3,10 +3,12 @@ import getpass
 import json
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from neo4j.exceptions import DriverError, Neo4jError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,13 +18,18 @@ from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
 from app.modules.auth.totp import encrypt_secret
+from app.modules.graph.neo4j_sync import get_driver, rebuild
 from app.modules.jobs.service import enqueue
 from app.modules.knowledge.models import Node, NodeEmbedding
 from app.modules.knowledge.service import public_nodes
+from app.modules.llm.client import get_llm
 from app.modules.ocr.benchmark import BenchmarkError, run_benchmark
 from app.modules.releases.signing import generate_key
 from app.modules.search.embed import Embedder, EmbedError, get_worker_embedder, load_model
+from app.modules.testing.paths import PATHS
 from app.modules.testing.quote_set import QuoteSetReport, run_quote_set
+from app.modules.testing.runner import load_test_set, report, run_test_set
+from app.modules.testing.samples import load_rules
 from app.modules.testing.semantic import NoVectorsError, SemanticReport, measure_semantic
 from app.modules.texts.importer import import_texts, writer_role
 from app.modules.users.service import validate_roles
@@ -177,6 +184,78 @@ def measure_command(path: str, measure: Measure) -> int:
     return 0
 
 
+def _find_writer(session: Session, email: str) -> tuple[User, str] | None:
+    """Give the actor and the role that lets them write. Print a message for a different user."""
+    actor = session.execute(
+        select(User).where(User.email == normalize_email(email))
+    ).scalar_one_or_none()
+    if actor is None:
+        print("The actor user does not exist.", file=sys.stderr)
+        return None
+    role = writer_role(session, actor) if actor.is_active else None
+    if role is None:
+        print("The actor needs the role developer or superadmin.", file=sys.stderr)
+        return None
+    return actor, role
+
+
+def load_rules_command(path: str, actor_email: str) -> int:
+    """Add the rules of a file as drafts. They need the usual review and release."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    with Session(get_engine()) as session:
+        writer = _find_writer(session, actor_email)
+        if writer is None:
+            return 1
+        try:
+            rows = load_rules(session, data, writer[0])
+        except AppError as error:
+            print(error.message, file=sys.stderr)
+            return 1
+        session.commit()
+        print(f"Added {len(rows)} draft rules. Each one needs a review and a release.")
+    return 0
+
+
+def load_test_set_command(path: str, name: str, kind: str, actor_email: str) -> int:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    with Session(get_engine()) as session:
+        writer = _find_writer(session, actor_email)
+        if writer is None:
+            return 1
+        try:
+            row = load_test_set(
+                session, data, name=name, kind=kind, actor=writer[0], role=writer[1]
+            )
+        except AppError as error:
+            print(error.message, file=sys.stderr)
+            return 1
+        session.commit()
+        print(f"Added the set {row.name} version {row.version}. It is locked.")
+    return 0
+
+
+def run_test_set_command(name: str, path: str, with_llm: bool) -> int:
+    """Run a set, and print the report as JSON. A failed run gives the exit status 1."""
+    # The run tells the cases in which the embedding service failed.
+    with suppress(EmbedError):
+        load_model()
+    with Session(get_engine()) as session:
+        try:
+            run = run_test_set(
+                session,
+                name,
+                path,
+                llm=get_llm() if with_llm else None,
+                embedder=get_worker_embedder(),
+            )
+        except AppError as error:
+            print(error.message, file=sys.stderr)
+            return 1
+        session.commit()
+        print(json.dumps(report(session, run), ensure_ascii=False, indent=2))
+        return 1 if run.status == "failed" else 0
+
+
 def ocr_benchmark_command(directory: str) -> int:
     """Measure the two OCR engines of the settings. Print the report as JSON."""
     settings = get_settings()
@@ -215,6 +294,24 @@ def gen_signing_key() -> int:
     return 0
 
 
+def rebuild_graph_command() -> int:
+    """Clear the Neo4j copy and send all the public items."""
+    try:
+        driver = get_driver()
+        if driver is None:
+            print("The Neo4j copy is off. Write JG_NEO4J_URL first.", file=sys.stderr)
+            return 1
+        with Session(get_engine()) as session:
+            nodes, links = rebuild(session, driver)
+            session.commit()
+    # A wrong URL gives a ValueError.
+    except (DriverError, Neo4jError, ValueError, TimeoutError) as error:
+        print(f"The Neo4j copy is not rebuilt. {type(error).__name__}", file=sys.stderr)
+        return 1
+    print(f"Sent {nodes} nodes and {links} links to the Neo4j copy.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -238,7 +335,20 @@ def main(argv: list[str] | None = None) -> int:
     dictionary.add_argument("--actor", required=True, help="the email of the actor")
     sub.add_parser("gen-signing-key")
     sub.add_parser("embed-nodes", help="make the missing embeddings of the public items")
+    sub.add_parser("rebuild-graph", help="clear the Neo4j copy and send all the public items")
     sub.add_parser("ocr-benchmark").add_argument("directory")
+    rules = sub.add_parser("load-rules", help="add the rules of a file as drafts")
+    rules.add_argument("file")
+    rules.add_argument("--actor-email", required=True)
+    test_set = sub.add_parser("load-test-set", help="add a locked version of a test set")
+    test_set.add_argument("file")
+    test_set.add_argument("--name", required=True)
+    test_set.add_argument("--kind", required=True, choices=["quote", "engine"])
+    test_set.add_argument("--actor-email", required=True)
+    run = sub.add_parser("run-test-set", help="run the newest version of a test set")
+    run.add_argument("name")
+    run.add_argument("--path", default="engine", choices=sorted(PATHS))
+    run.add_argument("--no-llm", action="store_true", help="only for the path engine")
     for name in MEASUREMENTS:
         sub.add_parser(name).add_argument("file")
     args = parser.parse_args(argv)
@@ -246,12 +356,20 @@ def main(argv: list[str] | None = None) -> int:
         return gen_signing_key()
     if args.command == "embed-nodes":
         return embed_nodes_command()
+    if args.command == "rebuild-graph":
+        return rebuild_graph_command()
     if args.command == "ocr-benchmark":
         return ocr_benchmark_command(args.directory)
     if args.command == "import-dictionary":
         return import_dictionary_command(
             args.file, args.code, args.title, args.licence_note, args.actor
         )
+    if args.command == "load-rules":
+        return load_rules_command(args.file, args.actor_email)
+    if args.command == "load-test-set":
+        return load_test_set_command(args.file, args.name, args.kind, args.actor_email)
+    if args.command == "run-test-set":
+        return run_test_set_command(args.name, args.path, not args.no_llm)
     if args.command == "import-texts":
         return import_texts_command(args.file, args.actor_email)
     if args.command in MEASUREMENTS:

@@ -1,0 +1,48 @@
+.rule-trace {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  font-size: var(--text-sm);
+  table-layout: fixed;
+}
+
+.rule-trace caption,
+.rule-trace-title {
+  padding-bottom: var(--space-1);
+  font-size: var(--text-base);
+  font-weight: 700;
+  text-align: left;
+}
+
+.rule-trace th,
+.rule-trace td {
+  padding: var(--space-1);
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.rule-trace th:first-child {
+  width: 42%;
+}
+
+.rule-trace tbody th {
+  font-weight: 400;
+}
+
+.rule-trace-more {
+  display: block;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.rule-computed p,
+.rule-computed ol {
+  margin: 0;
+}
+
+.rule-computed ol {
+  padding-left: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}

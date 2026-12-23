@@ -275,11 +275,13 @@ def public_links(session: Session) -> Select[Link]:
     )
 
 
-def evidence_states(session: Session, rules: Collection[Node]) -> dict[uuid.UUID, EvidenceState]:
+def evidence_states(
+    session: Session, rules: Collection[Node], *, without: uuid.UUID | None = None
+) -> dict[uuid.UUID, EvidenceState]:
     """Give the state of the evidence of each rule or claim version, by its item_id.
 
     A version is complete if each passage of one of its groups is released. The function uses
-    one query for all the versions.
+    one query for all the versions. `without` is a passage that a person wants to delete.
     """
     groups = {
         rule.item_id: [
@@ -293,6 +295,7 @@ def evidence_states(session: Session, rules: Collection[Node]) -> dict[uuid.UUID
     if wanted:
         query = public_passages(session).with_only_columns(Passage.item_id)
         released = set(session.execute(query.where(Passage.item_id.in_(wanted))).scalars())
+        released.discard(without)
     return {
         item_id: "complete" if any(group <= released for group in found) else "incomplete"
         for item_id, found in groups.items()

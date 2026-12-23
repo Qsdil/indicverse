@@ -10,7 +10,7 @@ from functools import lru_cache
 from typing import Any, Protocol
 
 import httpx
-from sqlalchemy import select, tuple_
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -204,6 +204,10 @@ def _embed_nodes(session: Session, wanted: list[tuple[str, int]], embedder: Embe
             if vector is None:
                 refused.append(node.code)
                 continue
+            # A purge can remove the content while the service works. The lock stops a new purge.
+            there = select(Node.id).where(Node.id == node.id, Node.status != "purged")
+            if session.execute(there.with_for_update(read=True)).first() is None:
+                continue
             session.merge(
                 NodeEmbedding(node_item_id=node.item_id, version=node.version, embedding=vector)
             )
@@ -236,7 +240,12 @@ def embed_items(session: Session, payload: dict[str, Any], embedder: Embedder) -
         batch = rows[start : start + BATCH_SIZE]
         texts = [r.text_dev if isinstance(r, Passage) else r.text for r in batch]
         for row, vector in zip(batch, embedder.embed(texts), strict=True):
-            row.embedding = vector
-        session.flush()
+            # A purge can remove the content while the service works.
+            model = type(row)
+            session.execute(
+                update(model)
+                .where(model.id == row.id, model.status != "purged")
+                .values(embedding=vector)
+            )
     if refused:
         raise JobFailed(f"The embedding service refused these items: {', '.join(refused)}")

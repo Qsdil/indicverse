@@ -40,6 +40,8 @@ class Computed(BaseModel):
 class Check(BaseModel):
     outcome: RuleOutcome
     trace: list[Step] = []
+    # The exception is true. Then the reader must see its text (Ruling K52).
+    excluded: bool = False
     # The names of the facts that the engine must ask for.
     ask: list[str] = []
     computed: Computed | None = None
@@ -98,7 +100,8 @@ def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
             values[part] = found.value
             trace += _steps(part, found, facts)
     if values["condition"] == "false" or values["exception"] == "true":
-        return Check(outcome="does_not_apply", trace=trace)
+        excluded = values["exception"] == "true"
+        return Check(outcome="does_not_apply", trace=trace, excluded=excluded)
     note = _only_texts(data)
     if note or (data["rule_type"] == "CONDITIONAL" and condition is None):
         return Check(outcome="shown_only", trace=trace, note=note)

@@ -1,0 +1,100 @@
+.fact-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.fact-form p {
+  margin: 0;
+}
+
+.fact-form fieldset,
+.fact-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.fact-form legend {
+  margin-bottom: var(--space-1);
+  padding: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.fact > label,
+.fact-question {
+  max-width: 70ch;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.fact input[type="text"],
+.fact select {
+  width: 100%;
+  max-width: 480px;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  caret-color: var(--rail-blue);
+  font: inherit;
+}
+
+.fact input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.fact input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.fact .fact-error {
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.fact-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+
+.fact-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fact-options input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--rail-blue);
+}
+
+.fact-more {
+  padding-top: var(--space-2);
+}
+
+.fact-form .button-primary {
+  justify-self: start;
+}

@@ -19,11 +19,18 @@ from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import Area, User
+from app.modules.bin.blocks import check_reference
 from app.modules.register.models import Edition
 from app.modules.review.service import open_item
 from app.modules.search.letters import has_letter
 from app.modules.search.normalize import text_key, to_key
-from app.modules.texts.models import Commentary, Passage, PublicText, Translation
+from app.modules.texts.models import (
+    GONE_STATUSES,
+    Commentary,
+    Passage,
+    PublicText,
+    Translation,
+)
 
 
 def _has_no_nul(value: str) -> str:
@@ -160,6 +167,7 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
         if ref in refs or _existing_ref(session, edition.id, ref):
             raise AppError(409, "ref_exists", "A passage with this ref exists.", {"ref": ref})
         text_dev, iast = make_text(item.padas)
+        check_reference(session, edition.source_id, "passage", ref, to_key(text_dev))
         row = Passage(
             item_id=uuid.uuid4(),
             edition_id=edition.id,
@@ -185,6 +193,8 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
 
     translations = []
     for entry in body.translations:
+        key = text_key(entry.text)
+        check_reference(session, edition.source_id, "translation", entry.ref, key)
         translations.append(
             Translation(
                 item_id=uuid.uuid4(),
@@ -192,7 +202,7 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
                 language=entry.language,
                 translator=entry.translator,
                 text=entry.text,
-                key_norm=text_key(entry.text),
+                key_norm=key,
                 status="draft",
                 version=1,
                 created_by=actor.id,
@@ -201,6 +211,8 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
 
     commentaries = []
     for note in body.commentaries:
+        key = text_key(note.text)
+        check_reference(session, edition.source_id, "commentary", note.ref, key)
         commentaries.append(
             Commentary(
                 item_id=uuid.uuid4(),
@@ -209,7 +221,7 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
                 school=note.school,
                 language=note.language,
                 text=note.text,
-                key_norm=text_key(note.text),
+                key_norm=key,
                 status="draft",
                 version=1,
                 created_by=actor.id,
@@ -259,13 +271,20 @@ def import_texts(session: Session, data: dict[str, Any], actor: User, role: str)
 
 
 def _existing_ref(session: Session, edition_id: uuid.UUID, ref: str) -> uuid.UUID | None:
-    """Return the item id of a passage with this ref that is not replaced.
+    """Return the item id of a passage with this ref that is not replaced and not deleted.
 
     A rejected passage keeps its ref, so an import cannot make a second passage with this ref.
-    The author makes a new version of the rejected passage with an edit.
+    The author makes a new version of the rejected passage with an edit. The lock stops a delete
+    of the passage until the end of the import.
     """
     return session.execute(
         select(Passage.item_id)
-        .where(Passage.edition_id == edition_id, Passage.ref == ref, Passage.status != "replaced")
+        .where(
+            Passage.edition_id == edition_id,
+            Passage.ref == ref,
+            Passage.status.not_in(("replaced", *GONE_STATUSES)),
+        )
+        .order_by(Passage.version)
         .limit(1)
+        .with_for_update(read=True)
     ).scalar_one_or_none()

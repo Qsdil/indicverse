@@ -352,6 +352,29 @@ def test_run_iteration_skips_verify_when_stopping(db, monkeypatch):
     assert (last, calls) == (1000.0, [])
 
 
+def test_run_iteration_deletes_the_expired_drafts_on_the_same_clock(db, monkeypatch, caplog):
+    calls = []
+    monkeypatch.setattr("app.worker.verify_all_releases", lambda session: [])
+    monkeypatch.setattr("app.worker.expire_drafts", lambda session: calls.append(1))
+    step = lambda now, last: run_iteration(_factory(db), {}, now, last, lambda: False)  # noqa: E731
+    assert step(1599.0, 1000.0) == (False, 1000.0)
+    assert calls == []
+    assert step(1600.0, 1000.0) == (False, 1600.0)
+    assert calls == [1]
+
+    def broken(session):
+        raise RuntimeError("expire broke")
+
+    # An error in one of the two steps does not stop the other one.
+    monkeypatch.setattr("app.worker.expire_drafts", broken)
+    assert step(2200.0, 1600.0) == (False, 2200.0)
+    assert "Draft expiry error" in caplog.text
+    monkeypatch.setattr("app.worker.expire_drafts", lambda session: calls.append(2))
+    monkeypatch.setattr("app.worker.verify_all_releases", broken)
+    assert step(2800.0, 2200.0) == (False, 2800.0)
+    assert calls == [1, 2]
+
+
 def test_error_text_has_no_nul_character(db):
     job = enqueue(db, "bad", {})
 

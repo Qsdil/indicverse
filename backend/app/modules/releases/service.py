@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, any_, literal, select
+from sqlalchemy import Select, any_, func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session, aliased
 
@@ -18,9 +18,17 @@ from app.modules.releases import signing
 from app.modules.releases.models import Release
 from app.modules.review.models import Approval, ReviewItem
 from app.modules.review.service import REVIEWABLE, authors
-from app.modules.texts.models import Commentary, Passage, PassagePage, Translation
+from app.modules.texts.models import (
+    GONE_STATUSES,
+    Commentary,
+    Passage,
+    PassagePage,
+    Translation,
+)
 
 LIST_LIMIT = 200
+# The fixed key of the lock in lock_library.
+LIBRARY_LOCK_KEY = 7_406_201_003
 type ReleaseRow = Passage | Translation | Commentary | Node | Link
 # The models and the signed content of the types that can be released.
 RELEASABLE: dict[str, Any] = {
@@ -139,7 +147,7 @@ def _check_independent(session: Session, item_type: str, row: ReleaseRow, releas
         )
 
 
-def _lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list[ReleaseRow]:
+def lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list[ReleaseRow]:
     model = RELEASABLE[item_type].model
     return list(
         session.execute(
@@ -153,13 +161,44 @@ def _lock_versions(session: Session, item_type: str, item_id: uuid.UUID) -> list
     )
 
 
+def lock_library(session: Session) -> None:
+    """Let only one release or delete run at a time. The lock ends with the transaction.
+
+    So a release cannot use a source that a delete removes at the same time. Take this lock first,
+    then the review items, and then the rows in the order of create_release.
+    """
+    session.execute(select(func.pg_advisory_xact_lock(LIBRARY_LOCK_KEY)))
+
+
+def _check_sources(session: Session, rows: Sequence[ReleaseRow]) -> None:
+    """Refuse an item that depends on a deleted passage. The lock of the library is necessary."""
+    # The module engine uses this module, so this import cannot be at the start.
+    from app.modules.engine.select import cited_passages
+
+    cited = {item_id for row in rows if isinstance(row, Node) for item_id in cited_passages(row)}
+    cited |= {
+        row.evidence_passage_id
+        for row in rows
+        if isinstance(row, Link) and row.evidence_passage_id is not None
+    }
+    gone = select(Passage.id).where(Passage.item_id.in_(cited), Passage.status.in_(GONE_STATUSES))
+    if cited and session.execute(gone.limit(1)).first() is not None:
+        raise AppError(409, "reference_removed", "An item depends on a deleted passage.")
+
+
 def create_release(
     session: Session,
     item_refs: Sequence[tuple[str, uuid.UUID, int]],
     releaser: User,
     note: str | None,
 ) -> Release:
-    """Sign a manifest of approved items and make the items public."""
+    """Sign a manifest of approved items and make the items public.
+
+    A new version of a passage marks the rules that depend on it.
+    """
+    # The module knowledge uses this module, so this import cannot be at the start.
+    from app.modules.knowledge import updates
+
     if not item_refs:
         raise AppError(422, "invalid_items", "The release needs one or more items.")
     if any(item_type not in RELEASABLE for item_type, _, _ in item_refs):
@@ -168,11 +207,23 @@ def create_release(
     if len(set(keys)) != len(keys):
         raise AppError(422, "invalid_items", "The release has the same item more than one time.")
 
+    lock_library(session)
+    here = {item_id for item_type, item_id, _ in item_refs if item_type == "node"}
+    passages_here = {item_id for item_type, item_id, _ in item_refs if item_type == "passage"}
+    # A rule of this release has a review and a release for the new text. So it gets no mark.
+    dependents = updates.dependents(session, passages_here) - here
+    updates.lock_reviews(session, dependents)
     # Lock all versions of each item in a fixed order. This prevents deadlocks.
-    ordered = sorted(item_refs, key=lambda ref: (ref[0], str(ref[1]), ref[2]))
+    locked = {
+        (item_type, item_id): lock_versions(session, item_type, item_id)
+        for item_type, item_id in sorted(
+            {ref[:2] for ref in item_refs} | {("node", item_id) for item_id in dependents},
+            key=lambda ref: (ref[0], str(ref[1])),
+        )
+    }
     selected = []
-    for item_type, item_id, version in ordered:
-        versions = _lock_versions(session, item_type, item_id)
+    for item_type, item_id, version in sorted(item_refs, key=lambda ref: (ref[0], str(ref[1]))):
+        versions = locked[item_type, item_id]
         row = next((v for v in versions if v.version == version), None)
         # A personal item of another user does not exist for the releaser.
         hidden = isinstance(row, Node) and row.library == "personal" and row.owner_id != releaser.id
@@ -181,7 +232,8 @@ def create_release(
         selected.append((item_type, row, versions))
 
     for item_type, row, versions in selected:
-        released = [v.version for v in versions if v.status in ACTIVE_STATUSES]
+        # A suspended version also had a release. An older version must not come after it.
+        released = [v.version for v in versions if v.release_id is not None]
         if released and row.version <= max(released):
             raise AppError(409, "older_version", "A same or newer version of an item is released.")
     for item_type, row, _ in selected:
@@ -190,7 +242,6 @@ def create_release(
     for item_type, row, _ in selected:
         _check_independent(session, item_type, row, releaser)
 
-    passages_here = {row.item_id for item_type, row, _ in selected if item_type == "passage"}
     for _, row, _ in selected:
         if not isinstance(row, Translation | Commentary) or row.passage_item_id in passages_here:
             continue
@@ -203,6 +254,8 @@ def create_release(
                 "passage_not_released",
                 "The passage of a translation or a commentary is not released.",
             )
+
+    _check_sources(session, [row for _, row, _ in selected])
 
     at = datetime.now(UTC)
     refs = _refs_of(session, [row for _, row, _ in selected])
@@ -235,6 +288,11 @@ def create_release(
     session.add(release)
     session.flush()
 
+    changed = [
+        row.item_id
+        for item_type, row, versions in selected
+        if item_type == "passage" and any(v.release_id is not None for v in versions)
+    ]
     # Replace the old versions first. The unique index allows one released version (R19).
     for _, row, versions in selected:
         for other in versions:
@@ -245,6 +303,9 @@ def create_release(
         row.status = "released"
         row.release_id = release.id
     session.flush()
+    for item_id in changed:
+        reason = "A new version of a source passage is released."
+        updates.mark_dependents_stale(session, item_id, reason, skip=here)
 
     # No code reads the embedding of a commentary. A long commentary could stop the job, and then
     # the passages of the release would get no embedding.
@@ -371,7 +432,11 @@ def _release_problem(session: Session, release: Release) -> str | None:
                 return "The manifest does not have the correct form."
             key = (item["type"], uuid.UUID(item["item_id"]), item["version"])
             row = actual.get(key)
-            if row is None or _hash_content(item["type"], row, refs) != item["content_sha256"]:
+            # A purge removes the content of a row, and no answer shows this row.
+            if row is None or (
+                row.status != "purged"
+                and _hash_content(item["type"], row, refs) != item["content_sha256"]
+            ):
                 return "A text does not match the manifest."
             expected.add(key)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -447,15 +512,16 @@ def list_candidates(session: Session) -> list[dict[str, Any]]:
         released = aliased(model)
         newer = (
             select(released.id)
-            .where(released.item_id == model.item_id, released.status.in_(ACTIVE_STATUSES))
+            .where(released.item_id == model.item_id, released.release_id.is_not(None))
             .where(released.version >= model.version)
             .exists()
         )
+        query = select(model).where(model.status == "approved", ~newer)
+        if model is Node:
+            # A personal item is private, and it has no release.
+            query = query.where(Node.library == "shared")
         rows = session.execute(
-            select(model)
-            .where(model.status == "approved", ~newer)
-            .order_by(model.created_at, model.id)
-            .limit(LIST_LIMIT)
+            query.order_by(model.created_at, model.id).limit(LIST_LIMIT)
         ).scalars()
         found += [(item_type, row) for row in rows]
     refs = _refs_of(session, [row for _, row in found])

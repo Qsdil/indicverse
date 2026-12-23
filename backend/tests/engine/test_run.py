@@ -22,6 +22,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
     author,
     expert,
     make,
+    make_approved,
     passage,
     published,
     releaser,
@@ -42,6 +43,7 @@ WORK = {
     "exception": {"text": "A person who is ill rests first."},
     "exception_expr": ILL,
 }
+NOT_THERE = {"text": "Not stated"}
 ILL_TEXT = {"text": "A person who is ill rests first."}
 FACTS = {"fears_result": True, "is_ill": False}
 SAFE = {"topics": []}
@@ -58,7 +60,7 @@ def rule(db, author, people, passage):
             "rule_type": data.get("rule_type", "CONDITIONAL")
         }
         if library == "personal":
-            return make(db, author, data=data, label=label, library=library)
+            return make_approved(db, author, data=data, label=label)
         return published(db, author, *people, data=data, label=label, area=area)
 
     return rule
@@ -138,6 +140,45 @@ def test_exception_stops_rule(db, rule):
     # A reader or an LLM must not take the advice of a rule that does not apply.
     assert result.lines["exception"].text == WORK["exception"]["text"]
     assert not {"do", "do_not", "how"} & result.lines.keys()
+
+
+def test_the_exception_that_excludes_a_rule_reaches_the_reader(db, rule, reader):
+    """Ruling K52: "Get help now" must not stay behind "No applicable rule"."""
+    row = rule(exception_expr=ILL)
+    no_text = rule(exception=NOT_THERE, exception_expr=ILL)
+    # The condition of this rule is false. It has no exception that is true.
+    rule(condition_expr={"eq": ["fears_result", False]}, exception_expr={"eq": ["age", 3]})
+    ill = {"fears_result": True, "is_ill": True}
+    answer = run(db, ill)
+    assert (answer.verdict, answer.message) == ("no_rule", NO_RULE)
+    shown = [(s.text, s.label, s.sources, s.origin) for s in answer.statements]
+    assert shown == [
+        (NO_RULE, "UNKNOWN", [], "engine"),
+        (WORK["exception"]["text"], "INFERENCE", [row.code], "rule"),
+    ]
+    assert results(answer)[row.code].excluded and results(answer)[no_text.code].excluded
+    # The exception comes before the advice of a rule that applies.
+    applied = rule(label="Fear of the exam", exception_expr={"eq": ["fears_result", False]})
+    first, second, *_ = run(db, ill).statements
+    assert (first.text, first.sources) == (WORK["exception"]["text"], [row.code])
+    assert second.sources == [applied.code]
+
+
+def test_an_old_answer_with_no_excluded_field_opens(db, rule, reader):
+    row = rule(exception_expr=ILL)
+    problem = Problem(QUERY, "en", Facts(values={"fears_result": True, "is_ill": True}))
+    answer = run_engine(db, problem, reader, llm=None, embedder=FakeEmbedder(), store=True)
+    assert get_answer(db, answer.id, user_id=reader.id) == answer
+    assert [s.sources for s in answer.statements] == [[], [row.code]]
+    kept = db.get(StoredAnswer, answer.id)
+    checks = [{**ref, "check": {**ref["check"]}} for ref in kept.body["checks"]]
+    for ref in checks:
+        del ref["check"]["excluded"]
+    kept.body = {**kept.body, "checks": checks}
+    db.flush()
+    old = get_answer(db, answer.id, user_id=reader.id)
+    assert (old.verdict, [s.text for s in old.statements]) == ("no_rule", [NO_RULE])
+    assert results(old)[row.code].outcome == "does_not_apply"
 
 
 def test_a_missing_exception_fact_is_asked_and_never_false(db, rule):
@@ -231,6 +272,8 @@ def test_an_excluded_rule_is_not_shown(rule_type, data, facts):
     check = apply_rule(data, THREE | facts)
     assert (check.outcome, check.note, check.computed) == ("does_not_apply", None, None)
     assert [step.fact for step in check.trace] == list(facts)
+    # Only a true exception is a reason to show the text of the exception.
+    assert check.excluded == ("exception_expr" in data)
     # A missing fact does not exclude the rule. It is still only shown.
     unknown = apply_rule(data, THREE)
     assert (unknown.outcome, unknown.ask) == ("shown_only", [])
@@ -628,7 +671,7 @@ def test_a_personal_rule_has_its_label(db, author, rule):
     assert run(db).verdict == "no_rule"
     answer = run(db, user=author)
     assert results(answer)[mine.code].library == "personal"
-    # No expert approved it, also when it cites a verse.
+    # One expert approved it, but it has no usual review and no release.
     assert {s.label for s in answer.statements} == {"INFERENCE"}
 
 

@@ -10,18 +10,31 @@ from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import TOTP_ROLES, Area, User
-from app.modules.knowledge import links, service
-from app.modules.knowledge.models import Library, Link, LinkType, Node, NodeType
+from app.modules.knowledge import links, service, updates
+from app.modules.knowledge.models import (
+    Library,
+    Link,
+    LinkType,
+    Node,
+    NodeType,
+    Trigger,
+    UpdateDecision,
+    UpdateKind,
+)
 from app.modules.knowledge.types import NOT_STATED, Storable
 from app.modules.texts.importer import NoNul, Text
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
 links_router = APIRouter(prefix="/api/v1/links", tags=["knowledge"])
+updates_router = APIRouter(prefix="/api/v1/rule-updates", tags=["knowledge"])
 writer = Depends(require_roles("developer", "superadmin"))
+superadmin = Depends(require_roles("superadmin"))
+staff = Depends(require_roles("reviewer", "expert", "developer", "superadmin"))
 # A reader can have personal items. The service decides which items the user can see.
 any_user = Depends(require_roles("reader", "reviewer", "expert", "developer", "superadmin"))
 
 Reason = Annotated[NoNul, Field(max_length=2000), Storable] | None
+NeededReason = Annotated[Text, Field(max_length=2000), Storable]
 
 
 class CreateBody(BaseModel):
@@ -76,7 +89,7 @@ class LinkBody(BaseModel):
 class LinkVersionBody(LinkBody):
     base_version: int
     # A change of a link needs a reason.
-    reason: Annotated[Text, Field(max_length=2000), Storable]
+    reason: NeededReason
 
 
 class LinkOut(BaseModel):
@@ -102,6 +115,36 @@ class ItemOut(BaseModel):
     versions: list[NodeOut]
     # Only staff see links. A personal item has none.
     links: list[LinkOut] = []
+
+
+class SuspendBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: NeededReason
+
+
+class RollbackBody(SuspendBody):
+    to_version: int
+
+
+class UpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rule_item_id: uuid.UUID
+    trigger: Trigger
+    kind: UpdateKind
+    evidence: Annotated[Text, Field(max_length=2000), Storable]
+    passage_item_id: uuid.UUID | None = None
+    # The proposed new version. Without it, a person can only write one with the decision edit.
+    data: dict[str, Any] | None = None
+
+
+class UpdateDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: UpdateDecision
+    reason: Reason = None
+    data: dict[str, Any] | None = None
 
 
 def _is_staff(session: Session, user: User) -> bool:
@@ -158,5 +201,59 @@ def link_version_route(
 def change_route(
     code: NoNul, body: ChangeBody, actor: User = writer, session: Session = DB_SESSION
 ) -> Node:
-    item_id = service.list_versions(session, code, actor)[0].item_id
-    return service.new_version(session, item_id, body.base_version, body.data, actor, body.reason)
+    versions = service.list_versions(session, code, actor)
+    service.check_can_change(versions)
+    return service.new_version(
+        session, versions[0].item_id, body.base_version, body.data, actor, body.reason
+    )
+
+
+@router.post("/{code}/stop", response_model=list[NodeOut])
+def stop_route(code: NoNul, actor: User = any_user, session: Session = DB_SESSION) -> list[Node]:
+    """Stop a personal rule. Only its owner can do this. For all other persons, it gives 404."""
+    return service.stop_personal_rule(session, code, actor)
+
+
+@router.post("/{code}/suspend", response_model=NodeOut)
+def suspend_route(
+    code: NoNul, body: SuspendBody, actor: User = superadmin, session: Session = DB_SESSION
+) -> Node:
+    return updates.suspend(session, code, body.reason, actor)
+
+
+@router.post("/{code}/rollback", status_code=201, response_model=NodeOut)
+def rollback_route(
+    code: NoNul, body: RollbackBody, actor: User = superadmin, session: Session = DB_SESSION
+) -> Node:
+    return updates.rollback(session, code, body.to_version, body.reason, actor)
+
+
+@updates_router.get("", response_model=None)
+def list_updates_route(
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    actor: User = staff,
+    session: Session = DB_SESSION,
+) -> list[dict[str, Any]]:
+    return updates.list_updates(session, offset)
+
+
+@updates_router.post("", status_code=201, response_model=None)
+def propose_route(
+    body: UpdateBody, actor: User = writer, session: Session = DB_SESSION
+) -> dict[str, Any]:
+    row = updates.propose_update(session, actor=actor, **body.model_dump())
+    if row is None:
+        message = "A person rejected this evidence for this rule. Give different evidence."
+        raise AppError(409, "evidence_rejected", message)
+    return updates.show_update(session, row)
+
+
+@updates_router.post("/{update_id}/decision", response_model=None)
+def decide_update_route(
+    update_id: uuid.UUID,
+    body: UpdateDecisionBody,
+    actor: User = Depends(require_roles("reviewer", "expert", "superadmin")),
+    session: Session = DB_SESSION,
+) -> dict[str, Any]:
+    row = updates.decide_update(session, update_id, body.decision, actor, body.reason, body.data)
+    return updates.show_update(session, row)

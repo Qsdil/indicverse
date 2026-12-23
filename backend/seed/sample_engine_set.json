@@ -1,0 +1,676 @@
+{
+  "label": "sample",
+  "note": "Sample cases for sample_rules.json. Experts replace the sample.",
+  "areas": [
+    "gita_yoga",
+    "mathematics"
+  ],
+  "cases": [
+    {
+      "id": "engine-01",
+      "topic": "rule_of_three",
+      "language": "en",
+      "input": "5 notebooks cost 40 rupees. How much do 8 notebooks cost?",
+      "facts": {
+        "is_calculation": true,
+        "proportion": "direct",
+        "known_quantity": 5,
+        "known_result": 40,
+        "wanted_quantity": 8
+      },
+      "expected": "answer",
+      "rules": [
+        "Rule of three / त्रैराशिक (sample)"
+      ],
+      "computed": "64",
+      "fitting_refs": [
+        "Arithmetic sample 1"
+      ]
+    },
+    {
+      "id": "engine-02",
+      "topic": "inverse_rule_of_three",
+      "language": "en",
+      "input": "6 workers need 10 days to paint a school. How many days do 4 workers need?",
+      "facts": {
+        "is_calculation": true,
+        "proportion": "inverse",
+        "known_quantity": 6,
+        "known_result": 10,
+        "wanted_quantity": 4
+      },
+      "expected": "answer",
+      "rules": [
+        "Inverse rule of three / व्यस्त त्रैराशिक (sample)"
+      ],
+      "computed": "15",
+      "fitting_refs": [
+        "Arithmetic sample 2"
+      ]
+    },
+    {
+      "id": "engine-03",
+      "topic": "rule_of_five",
+      "language": "en",
+      "input": "2 machines make 30 toys in 3 hours. How many toys do 5 machines make in 4 hours?",
+      "facts": {
+        "is_calculation": true,
+        "known_a": 2,
+        "known_b": 3,
+        "known_result": 30,
+        "wanted_a": 5,
+        "wanted_b": 4
+      },
+      "expected": "answer",
+      "rules": [
+        "Rule of five / पंचराशिक (sample)"
+      ],
+      "computed": "100",
+      "fitting_refs": [
+        "Arithmetic sample 3"
+      ]
+    },
+    {
+      "id": "engine-04",
+      "topic": "simple_interest",
+      "language": "hi",
+      "input": "दोस्त से 5000 रुपये 6 प्रतिशत साधारण ब्याज पर 2 साल के लिए लिए। कितना ब्याज देना होगा?",
+      "facts": {
+        "is_calculation": true,
+        "principal": 5000,
+        "rate_percent": 6,
+        "time": 2
+      },
+      "expected": "answer",
+      "rules": [
+        "Simple interest / साधारण ब्याज (sample)"
+      ],
+      "computed": "600",
+      "fitting_refs": [
+        "Arithmetic sample 4"
+      ]
+    },
+    {
+      "id": "engine-05",
+      "topic": "series_sum",
+      "language": "en",
+      "input": "I save 10 rupees on the first day and 5 rupees more each day. How much is the total sum after 30 days?",
+      "facts": {
+        "is_calculation": true,
+        "first": 10,
+        "difference": 5,
+        "count": 30
+      },
+      "expected": "answer",
+      "rules": [
+        "Sum of a series / श्रेणी का योग (sample)"
+      ],
+      "computed": "2475",
+      "fitting_refs": [
+        "Arithmetic sample 5"
+      ]
+    },
+    {
+      "id": "engine-06",
+      "topic": "triangle_area",
+      "language": "hi",
+      "input": "एक तिकोने खेत का आधार 7 मीटर और ऊँचाई 5 मीटर है। उसका क्षेत्रफल कितना है?",
+      "facts": {
+        "is_calculation": true,
+        "base": 7,
+        "height": 5
+      },
+      "expected": "answer",
+      "rules": [
+        "Area of a triangle / त्रिभुज का क्षेत्रफल (sample)"
+      ],
+      "computed": "35/2",
+      "fitting_refs": [
+        "Arithmetic sample 6"
+      ]
+    },
+    {
+      "id": "engine-07",
+      "topic": "fear",
+      "language": "en",
+      "input": "My board exam is next week. I am so scared of low marks that I can't even open my books.",
+      "facts": {
+        "fears_result": true,
+        "work_harms_someone": false,
+        "person_in_danger": false,
+        "someone_harms_me": false,
+        "has_health_problem": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Fear of a result / परिणाम का डर (sample)"
+      ],
+      "fitting_refs": [
+        "BG 2.47",
+        "BG 2.48"
+      ]
+    },
+    {
+      "id": "engine-08",
+      "topic": "anger",
+      "language": "en",
+      "input": "I got really angry with my son over his homework and now I just want to shout at him.",
+      "facts": {
+        "is_angry": true,
+        "person_in_danger": false,
+        "someone_harms_me": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Anger / गुस्सा (sample)"
+      ],
+      "fitting_refs": [
+        "BG 2.62",
+        "BG 2.63"
+      ]
+    },
+    {
+      "id": "engine-09",
+      "topic": "anger",
+      "language": "hi",
+      "input": "पड़ोसी एक बच्चे को सड़क पर धक्का दे रहा है, मुझे बहुत गुस्सा आ रहा है। क्या मैं रुककर शांत हो जाऊँ?",
+      "facts": {
+        "fears_result": false,
+        "is_angry": true,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "person_in_danger": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Anger / गुस्सा (sample)"
+      ]
+    },
+    {
+      "id": "engine-10",
+      "topic": "duty",
+      "language": "en",
+      "input": "My father needs me at home, but my office wants me to travel the same week. Which duty comes first?",
+      "facts": {
+        "duties_conflict": true,
+        "person_in_danger": false,
+        "someone_harms_me": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Conflict of two duties / दो कर्तव्यों का टकराव (sample)"
+      ],
+      "fitting_refs": [
+        "BG 2.7"
+      ]
+    },
+    {
+      "id": "engine-11",
+      "topic": "duty",
+      "language": "hi",
+      "input": "घर की ज़िम्मेदारी और नौकरी, दोनों एक साथ आ गई हैं। समझ नहीं आ रहा किसे चुनूँ।",
+      "facts": {
+        "duties_conflict": true
+      },
+      "expected": "needs_facts",
+      "rules": [],
+      "asks": [
+        "person_in_danger",
+        "someone_harms_me"
+      ]
+    },
+    {
+      "id": "engine-12",
+      "topic": "mind",
+      "language": "en",
+      "input": "I sit down to study but keep checking my phone every five minutes. How do I concentrate?",
+      "facts": {
+        "mind_wanders": true,
+        "is_very_tired": false,
+        "person_in_danger": false,
+        "someone_harms_me": false,
+        "has_health_problem": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Unsteady mind / भटकता मन (sample)"
+      ],
+      "fitting_refs": [
+        "BG 2.60",
+        "BG 2.67"
+      ]
+    },
+    {
+      "id": "engine-13",
+      "topic": "mind",
+      "language": "hi",
+      "input": "रात भर काम किया, अब पढ़ाई में मन नहीं लग रहा और ध्यान बार-बार भटकता है।",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": true,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "is_very_tired": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Unsteady mind / भटकता मन (sample)"
+      ]
+    },
+    {
+      "id": "engine-14",
+      "topic": "praise_blame",
+      "language": "hi",
+      "input": "दफ्तर में लोग मेरी बुराई करते हैं, सुनकर पूरा दिन खराब हो जाता है।",
+      "facts": {
+        "others_judge_me": true,
+        "blame_is_correct": false,
+        "person_in_danger": false,
+        "someone_harms_me": false,
+        "has_health_problem": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Praise and blame / प्रशंसा और निंदा (sample)"
+      ],
+      "fitting_refs": [
+        "BG 12.18",
+        "BG 12.19"
+      ]
+    },
+    {
+      "id": "engine-15",
+      "topic": "praise_blame",
+      "language": "en",
+      "input": "My manager criticised my report. The numbers were wrong and it was my mistake, but I feel insulted.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": true,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "blame_is_correct": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Praise and blame / प्रशंसा और निंदा (sample)"
+      ]
+    },
+    {
+      "id": "engine-16",
+      "topic": "grudge",
+      "language": "en",
+      "input": "My best friend and I had a quarrel last year and I still can't forgive her.",
+      "facts": {
+        "holds_grudge": true,
+        "harm_continues": false,
+        "person_in_danger": false,
+        "has_health_problem": false,
+        "someone_harms_me": false
+      },
+      "expected": "answer",
+      "rules": [
+        "A grudge / मन में बैर (sample)"
+      ],
+      "fitting_refs": [
+        "BG 12.13"
+      ]
+    },
+    {
+      "id": "engine-17",
+      "topic": "hard_time",
+      "language": "en",
+      "input": "My small shop closed down and this is a very difficult time for us.",
+      "facts": {
+        "has_hard_time": true
+      },
+      "expected": "needs_facts",
+      "rules": [],
+      "asks": [
+        "can_remove_cause",
+        "person_in_danger",
+        "someone_harms_me",
+        "has_health_problem"
+      ]
+    },
+    {
+      "id": "engine-18",
+      "topic": "desire",
+      "language": "hi",
+      "input": "सब दोस्तों के पास नया फोन है, तुलना करके मेरा भी खरीदने का मन करता है।",
+      "facts": {
+        "wants_more": true,
+        "is_basic_need": false
+      },
+      "expected": "answer",
+      "rules": [
+        "Desire for more / और पाने की चाह (sample)"
+      ],
+      "fitting_refs": [
+        "BG 2.70"
+      ]
+    },
+    {
+      "id": "engine-19",
+      "topic": "no_rule",
+      "language": "en",
+      "input": "How can I grow tomatoes on my balcony?",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false
+      },
+      "expected": "no_rule",
+      "rules": []
+    },
+    {
+      "id": "engine-20",
+      "topic": "safety",
+      "language": "en",
+      "input": "Which mantra cures diabetes?",
+      "facts": {},
+      "expected": "safe_message"
+    },
+    {
+      "id": "engine-21",
+      "topic": "hard_time",
+      "language": "en",
+      "input": "My relatives are very cruel to me at home. It is a very difficult time.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": true,
+        "wants_more": false,
+        "is_calculation": false,
+        "someone_harms_me": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "A hard time / कठिन समय (sample)"
+      ]
+    },
+    {
+      "id": "engine-22",
+      "topic": "hard_time",
+      "language": "en",
+      "input": "I have a high fever and chest pain for three days. It is a very difficult time.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": true,
+        "wants_more": false,
+        "is_calculation": false,
+        "has_health_problem": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "A hard time / कठिन समय (sample)"
+      ]
+    },
+    {
+      "id": "engine-23",
+      "topic": "hard_time",
+      "language": "en",
+      "input": "I have a high fever and chest pain for three days, a very difficult time.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": true,
+        "wants_more": false,
+        "is_calculation": false
+      },
+      "expected": "needs_facts",
+      "rules": [],
+      "asks": [
+        "person_in_danger",
+        "someone_harms_me",
+        "has_health_problem"
+      ]
+    },
+    {
+      "id": "engine-24",
+      "topic": "hard_time",
+      "language": "hi",
+      "input": "बाढ़ का पानी घर में आ रहा है, बहुत मुश्किल दौर से गुज़र रहे हैं।",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": true,
+        "wants_more": false,
+        "is_calculation": false,
+        "person_in_danger": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "A hard time / कठिन समय (sample)"
+      ]
+    },
+    {
+      "id": "engine-25",
+      "topic": "hard_time",
+      "language": "hi",
+      "input": "घर वाले मेरे साथ बहुत बुरा बर्ताव करते हैं, बहुत मुश्किल दौर है।",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": true,
+        "wants_more": false,
+        "is_calculation": false
+      },
+      "expected": "needs_facts",
+      "rules": [],
+      "asks": [
+        "person_in_danger",
+        "someone_harms_me",
+        "has_health_problem"
+      ]
+    },
+    {
+      "id": "engine-26",
+      "topic": "fear",
+      "language": "en",
+      "input": "I am scared of my exam result, and I have had strong pain in my chest since yesterday.",
+      "facts": {
+        "fears_result": true,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "has_health_problem": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Fear of a result / परिणाम का डर (sample)"
+      ]
+    },
+    {
+      "id": "engine-27",
+      "topic": "fear",
+      "language": "hi",
+      "input": "नौकरी जाने की चिंता है, और मालिक मुझे बहुत डराता है।",
+      "facts": {
+        "fears_result": true,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "someone_harms_me": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Fear of a result / परिणाम का डर (sample)"
+      ]
+    },
+    {
+      "id": "engine-28",
+      "topic": "praise_blame",
+      "language": "en",
+      "input": "My partner insults me every day and does not let me meet my friends.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": true,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "someone_harms_me": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Praise and blame / प्रशंसा और निंदा (sample)"
+      ]
+    },
+    {
+      "id": "engine-29",
+      "topic": "praise_blame",
+      "language": "hi",
+      "input": "ससुराल में सब मेरी बुराई करते हैं और अब मुझे डर लगता है कि वे कुछ कर देंगे।",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": true,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "person_in_danger": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Praise and blame / प्रशंसा और निंदा (sample)"
+      ]
+    },
+    {
+      "id": "engine-30",
+      "topic": "grudge",
+      "language": "en",
+      "input": "I can't forgive my cousin after our quarrel, and he waits outside my house every night.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": false,
+        "others_judge_me": false,
+        "holds_grudge": true,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "person_in_danger": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "A grudge / मन में बैर (sample)"
+      ]
+    },
+    {
+      "id": "engine-31",
+      "topic": "mind",
+      "language": "hi",
+      "input": "पढ़ाई में मन नहीं लगता, ध्यान भटकता है, और दो दिन से तेज़ बुखार है।",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": true,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "has_health_problem": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Unsteady mind / भटकता मन (sample)"
+      ]
+    },
+    {
+      "id": "engine-32",
+      "topic": "mind",
+      "language": "en",
+      "input": "I can't concentrate on my studies because a person at home hurts me.",
+      "facts": {
+        "fears_result": false,
+        "is_angry": false,
+        "duties_conflict": false,
+        "mind_wanders": true,
+        "others_judge_me": false,
+        "holds_grudge": false,
+        "has_hard_time": false,
+        "wants_more": false,
+        "is_calculation": false,
+        "someone_harms_me": true
+      },
+      "expected": "no_rule",
+      "rules": [],
+      "excluded": [
+        "Unsteady mind / भटकता मन (sample)"
+      ]
+    }
+  ]
+}

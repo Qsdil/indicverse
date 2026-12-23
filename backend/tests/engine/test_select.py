@@ -10,6 +10,7 @@ from app.errors import AppError
 from app.modules.engine.select import select_rules
 from app.modules.jobs.models import Job
 from app.modules.jobs.service import JobFailed, run_one
+from app.modules.knowledge.service import new_version
 from app.modules.search.embed import (
     NODE_TEXT_LIMIT,
     EmbedError,
@@ -23,6 +24,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
     author,
     expert,
     make,
+    make_approved,
     passage,
     published,
     releaser,
@@ -116,15 +118,18 @@ def test_incomplete_evidence_is_out(db, author, people, passage, rule):
     draft = draft_passage(db, passage)
     published(db, author, *people, data=of_passage(draft, **ANGER))
     published(db, author, *people, data=rule_data(**ANGER))
-    make(db, author, library="personal", data=of_passage(draft, **ANGER))
+    # A review of the code is not evidence for the lines of a computable rule (Ruling K49).
+    function = {"rule_type": "COMPUTABLE", "computable_id": "lilavati.rule_of_three"}
+    published(db, author, *people, data=rule_data(**ANGER) | function)
+    make_approved(db, author, data=of_passage(draft, **ANGER))
     complete = rule()
     assert ids(find(db, "anger", user_id=author.id)) == [complete.item_id]
 
 
 def test_other_users_personal_rule_is_out(db, author, passage):
     other = make_user(db, "developer", totp=True)
-    mine = make(db, author, library="personal", data=of_passage(passage, **ANGER))
-    make(db, other, library="personal", data=of_passage(passage, **ANGER))
+    mine = make_approved(db, author, data=of_passage(passage, **ANGER))
+    make_approved(db, other, data=of_passage(passage, **ANGER))
     make(db, author, data=of_passage(passage, **ANGER))  # A shared draft is never a candidate.
     assert ids(find(db, "anger", user_id=author.id)) == [mine.item_id]
     assert find(db, "anger") == []
@@ -132,7 +137,7 @@ def test_other_users_personal_rule_is_out(db, author, passage):
 
 def test_area_that_is_not_public_is_out_but_a_personal_rule_stays(db, author, passage, rule):
     rule()
-    mine = make(db, author, library="personal", data=of_passage(passage, **ANGER))
+    mine = make_approved(db, author, data=of_passage(passage, **ANGER))
     db.execute(text("UPDATE area_settings SET public = false WHERE area = 'gita_yoga'"))
     assert ids(find(db, "anger", user_id=author.id)) == [mine.item_id]
 
@@ -152,9 +157,24 @@ def test_embedding_service_down_still_gives_text_matches(db, rule):
 
 @pytest.mark.parametrize("status", ["rejected", "suspended", "replaced", "disputed"])
 def test_a_personal_rule_needs_a_permitted_status(db, author, passage, status):
-    mine = make(db, author, library="personal", data=of_passage(passage, **ANGER))
+    mine = make_approved(db, author, data=of_passage(passage, **ANGER))
     assert ids(find(db, "anger", user_id=author.id)) == [mine.item_id]
     mine.status = status
+    db.flush()
+    assert find(db, "anger", user_id=author.id) == []
+
+
+def test_a_personal_rule_without_the_approval_of_an_expert_is_out(db, author, passage):
+    """Ruling K19: the Rule Forge gives the approval. A later draft does not replace it."""
+    data = of_passage(passage, **ANGER)
+    make(db, author, library="personal", data=data)
+    assert find(db, "anger", user_id=author.id) == []
+    good = make_approved(db, author, data=data)
+    later = new_version(db, good.item_id, 1, data, author, None)
+    [found] = find(db, "anger", user_id=author.id)
+    assert (found.item_id, found.version) == (good.item_id, 1)
+    # A later version that is suspended stops the rule.
+    later.status = "suspended"
     db.flush()
     assert find(db, "anger", user_id=author.id) == []
 

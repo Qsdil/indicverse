@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import Select, Sequence, and_, or_, select
+from sqlalchemy import Select, Sequence, and_, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,13 +17,13 @@ from app.modules.auth.deps import user_roles
 from app.modules.auth.models import AREAS, ROLES, User
 from app.modules.engine.computable import get_computable
 from app.modules.engine.conditions import FactKind, used_kinds, validate_expr
-from app.modules.knowledge.models import ACTIVE_STATUSES, NODE_TYPES, Library, Node
+from app.modules.knowledge.models import ACTIVE_STATUSES, NODE_TYPES, Library, Node, RuleUpdate
 from app.modules.knowledge.types import DATA_MODELS, is_storable, rule_facts
 from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages
 from app.modules.review.models import ReviewItem
 from app.modules.review.service import open_item
-from app.modules.texts.models import Passage
+from app.modules.texts.models import GONE_STATUSES, Passage
 
 LIST_LIMIT = 200
 CODE_SEQUENCE = Sequence("node_code_seq")
@@ -59,6 +59,13 @@ def role_of(session: Session, user: User) -> str | None:
     return next((role for role in reversed(ROLES) if role in held), None)
 
 
+def check_role(session: Session, user: User, *roles: str) -> str:
+    """Give the highest role of the user. Raise AppError if the user has none of these roles."""
+    if not {role for role, _ in user_roles(session, user)} & set(roles):
+        raise AppError(403, "forbidden", "You do not have the necessary role.")
+    return role_of(session, user) or ""
+
+
 def _strings(value: Any) -> Iterator[str]:
     """Give each key and each text of the data. Use no recursion, for data of any depth."""
     pending = [value]
@@ -80,7 +87,7 @@ def _passage_ids(value: Any) -> Iterator[uuid.UUID]:
             yield from _passage_ids(item)
 
 
-def _checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dict[str, Any]:
+def checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dict[str, Any]:
     """Return the data with all the default values. Raise AppError if the data is not valid."""
     # Examine the input first. An error detail with such a character also gives a server error.
     if not all(map(is_storable, _strings(data))):
@@ -116,7 +123,11 @@ def _checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dic
     # A passage of an evidence group can have no release. Then its group is not complete.
     grouped = {uuid.UUID(i) for group in result.get("evidence_groups", []) for i in group}
     if grouped:
-        known = session.execute(select(Passage.item_id).where(Passage.item_id.in_(grouped)))
+        known = session.execute(
+            select(Passage.item_id).where(
+                Passage.item_id.in_(grouped), Passage.status.not_in(GONE_STATUSES)
+            )
+        )
         if grouped - set(known.scalars()):
             raise AppError(422, "unknown_passage", "An evidence group has an unknown passage.")
     return result
@@ -154,7 +165,7 @@ def _check_fact_kinds(session: Session, row: Node) -> None:
         )
     else:
         others = others.where(Node.library == "shared")
-    others = others.where(Node.status.not_in(("rejected", "replaced", "suspended")))
+    others = others.where(Node.status.not_in(("rejected", "replaced", "suspended", "purged")))
     for code, data in session.execute(others.order_by(Node.code)):
         compare([(n, f.kind) for n, f in rule_facts(data).items() if f is not None], code)
 
@@ -204,7 +215,7 @@ def create_item(
     """Add version 1 of a new item."""
     if type not in NODE_TYPES or area not in AREAS:
         raise AppError(422, "invalid_data", "The type or the area is not known.")
-    checked = _checked_data(session, type, data)
+    checked = checked_data(session, type, data)
     number = session.execute(select(CODE_SEQUENCE.next_value())).scalar_one()
     row = Node(
         item_id=uuid.uuid4(),
@@ -254,7 +265,7 @@ def new_version(
         raise AppError(404, "not_found", "The item does not exist.")
     if base_version != latest.version:
         raise _stale_version()
-    checked = _checked_data(session, latest.type, data)
+    checked = checked_data(session, latest.type, data)
     risk = risk_of(latest.type, latest.area)
     replaced = None
     review = session.execute(
@@ -297,6 +308,12 @@ def new_version(
             raise _stale_version() from None
         raise
     if replaced is not None:
+        # The new draft has the place of the old one in each update of the rule.
+        session.execute(
+            update(RuleUpdate)
+            .where(RuleUpdate.rule_item_id == item_id, RuleUpdate.draft_version == latest.version)
+            .values(draft_version=row.version)
+        )
         record(
             session,
             actor_id=actor.id,
@@ -307,6 +324,50 @@ def new_version(
             after={"status": replaced.status, "new_version": row.version},
         )
     return row
+
+
+def check_can_change(versions: list[Node]) -> None:
+    """Refuse a change of a personal rule from the Rule Forge (Ruling K62).
+
+    The engine uses only the version that an expert approved. So a new version would look active,
+    but it would not be. Only a rule that nobody approved has only drafts.
+    """
+    if versions[0].library == "personal" and any(row.status != "draft" for row in versions):
+        message = "This rule comes from the Rule Forge. Stop it, and make a new draft in the forge."
+        raise AppError(409, "forge_rule", message)
+
+
+def stop_personal_rule(session: Session, code: str, actor: User) -> list[Node]:
+    """Stop a personal rule of the actor. The engine then uses no version of it (Ruling K62)."""
+    rows = list(
+        session.execute(
+            select(Node)
+            .where(Node.code == code, Node.type == "rule", Node.library == "personal")
+            .where(Node.owner_id == actor.id)
+            .order_by(Node.version)
+            .with_for_update()
+        ).scalars()
+    )
+    if not rows:
+        raise AppError(404, "not_found", "The rule does not exist.")
+    for row in rows:
+        row.status = "suspended"
+    # A restore of a deleted reference must not start the rule again.
+    session.execute(
+        delete(RuleUpdate).where(
+            RuleUpdate.rule_item_id == rows[0].item_id, RuleUpdate.trigger == "reference_removed"
+        )
+    )
+    session.flush()
+    record(
+        session,
+        actor_id=actor.id,
+        actor_role=role_of(session, actor),
+        action="knowledge.stop",
+        target_type="node",
+        target_id=str(rows[0].item_id),
+    )
+    return rows
 
 
 def public_nodes(session: Session) -> Select[Node]:

@@ -8,24 +8,27 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import DB_SESSION, ask_slot
 from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import current_user, require_roles
-from app.modules.auth.models import User
+from app.modules.auth.models import Area, User
 from app.modules.engine import run
 from app.modules.engine.answers import Answer, get_answer
-from app.modules.engine.models import AnswerPath
+from app.modules.engine.models import AnswerPath, AreaSetting
 from app.modules.engine.run import Asked, Problem, run_engine
 from app.modules.engine.select import MAX_QUERY
 from app.modules.engine.situation import Facts, Language, get_situation, good_facts, known_facts
 from app.modules.knowledge.types import Storable
 from app.modules.llm.client import LlmClient, get_llm
 from app.modules.quote.ratelimit import check_rate, rate_limited_response
+from app.modules.releases.models import Release
 from app.modules.search.embed import Embedder, get_embedder
+from app.modules.testing.models import CaseSet, SetRun
+from app.modules.testing.runner import newest_set
 from app.modules.texts.importer import Text
 
 router = APIRouter(prefix="/api/v1", tags=["engine"])
@@ -58,13 +61,28 @@ class SwitchOut(BaseModel):
     enabled: bool
 
 
+class AreaIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public: bool
+    reason: Annotated[Text, Field(max_length=2000), Storable]
+    # Necessary to open the area: a passed run of an engine set for this area.
+    test_run_id: uuid.UUID | None = None
+
+
+class AreaOut(BaseModel):
+    area: Area
+    public: bool
+    test_run_id: uuid.UUID | None
+
+
 def _language_of(query: str) -> Language:
     """Give the language of most letters. An English query can have one Sanskrit word."""
     hindi = len(_DEVANAGARI.findall(query))
     return "hi" if hindi > len(_LATIN.findall(query)) else "en"
 
 
-def _limited(user: User) -> JSONResponse | None:
+def limited(user: User) -> JSONResponse | None:
     """Count the request. The two routes of a question share the limit of the user."""
     if check_rate(f"ask:user:{user.id}", limit=USER_LIMIT, window_seconds=WINDOW_SECONDS):
         return None
@@ -85,9 +103,9 @@ def ask_route(
     llm: LlmClient = Depends(get_llm),
     embedder: Embedder = Depends(get_embedder),
 ) -> Any:
-    limited = _limited(user)
-    if limited is not None:
-        return limited
+    refused = limited(user)
+    if refused is not None:
+        return refused
     language = body.language or _language_of(body.query)
     asked = run.ask(session, body.query, language, user, llm=llm, embedder=embedder)
     if asked.answer is not None:
@@ -105,9 +123,9 @@ def facts_route(
     embedder: Embedder = Depends(get_embedder),
 ) -> Any:
     """Confirm the facts, and run the engine. Only the facts of this request are confirmed."""
-    limited = _limited(user)
-    if limited is not None:
-        return limited
+    refused = limited(user)
+    if refused is not None:
+        return refused
     row = get_situation(session, situation_id, user_id=user.id)
     facts = good_facts(dict(body), body.values, known_facts(session, user.id))
     language: Language = "hi" if row.language == "hi" else "en"
@@ -158,5 +176,76 @@ def switch_route(
         reason=body.reason,
         before=before,
         after={"enabled": body.enabled},
+    )
+    return row
+
+
+def _check_run(session: Session, run_id: uuid.UUID | None, area: str) -> None:
+    """Raise AppError if the run does not show that the rules of the area work."""
+    found = session.execute(
+        select(SetRun, CaseSet)
+        .join(CaseSet, CaseSet.id == SetRun.set_id)
+        .where(
+            SetRun.id == run_id,
+            SetRun.status == "passed",
+            SetRun.path == run.ENGINE,
+            CaseSet.kind == "engine",
+        )
+    ).one_or_none()
+    # The run counts the good cases in which a rule of the area applied.
+    if found is None or not found.SetRun.metrics["areas"].get(area):
+        message = "Give the id of a passed run of an engine set for this area."
+        raise AppError(409, "no_passed_run", message)
+    # An old run does not show that the present cases and the present rules pass (Ruling K50).
+    newest = newest_set(session, found.CaseSet.name)
+    if newest is None or newest.id != found.CaseSet.id:
+        message = "A newer version of the test set exists. Run it, and give the id of that run."
+        raise AppError(409, "run_out_of_date", message)
+    runs = select(SetRun.id).where(SetRun.set_id == newest.id, SetRun.path == run.ENGINE)
+    last_run = session.execute(runs.order_by(SetRun.created_at.desc()).limit(1)).scalar_one()
+    if last_run != run_id:
+        message = "A newer run of this test set exists. Give the id of that run."
+        raise AppError(409, "run_out_of_date", message)
+    last_release = session.execute(select(func.max(Release.at))).scalar_one()
+    if last_release is not None and found.SetRun.created_at <= last_release:
+        message = "The run did not start after the last release. Run the test set again."
+        raise AppError(409, "run_out_of_date", message)
+
+
+@router.put("/areas/{area}", response_model=AreaOut)
+def area_route(
+    area: Area,
+    body: AreaIn,
+    actor: User = Depends(require_roles("superadmin")),
+    session: Session = DB_SESSION,
+) -> AreaSetting:
+    """Open or close an area for the answers. To open it, a passed run is necessary (K6)."""
+    row = session.execute(
+        select(AreaSetting).where(AreaSetting.area == area).with_for_update()
+    ).scalar_one()
+    if body.public:
+        _check_run(session, body.test_run_id, area)
+
+    def state() -> dict[str, Any]:
+        return {
+            "public": row.public,
+            "test_run_id": str(row.test_run_id) if row.test_run_id else None,
+        }
+
+    before = state()
+    row.public = body.public
+    row.test_run_id = body.test_run_id if body.public else None
+    row.updated_by = actor.id
+    row.updated_at = datetime.now(UTC)
+    record(
+        session,
+        actor_id=actor.id,
+        actor_role="superadmin",
+        action="area.change",
+        target_type="area",
+        target_id=area,
+        reason=body.reason,
+        before=before,
+        after=state(),
     )
     return row

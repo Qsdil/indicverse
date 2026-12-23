@@ -10,18 +10,38 @@ const StaffRoutes = lazy(() =>
   import("./staff/StaffRoutes").then((module) => ({ default: module.StaffRoutes })),
 );
 
+// The reader pages need a login, so they are not in the file of the public page.
+const loadReader = () => import("./reader/ReaderRoutes");
+const ReaderLayout = lazy(() => loadReader().then((module) => ({ default: module.ReaderLayout })));
+const AskPage = lazy(() => loadReader().then((module) => ({ default: module.AskPage })));
+const MyRulesPage = lazy(() => loadReader().then((module) => ({ default: module.MyRulesPage })));
+
+function PageLoading() {
+  return (
+    <main>
+      <Loading />
+    </main>
+  );
+}
+
 export const routes: RouteObject[] = [
   { element: <App />, children: [{ path: "/", element: <QuoteChecker /> }] },
   {
+    element: (
+      <Suspense fallback={<PageLoading />}>
+        <ReaderLayout />
+      </Suspense>
+    ),
+    errorElement: <RouteError />,
+    children: [
+      { path: "/ask", element: <AskPage /> },
+      { path: "/my-rules", element: <MyRulesPage /> },
+    ],
+  },
+  {
     path: "/staff/*",
     element: (
-      <Suspense
-        fallback={
-          <main>
-            <Loading />
-          </main>
-        }
-      >
+      <Suspense fallback={<PageLoading />}>
         <StaffRoutes />
       </Suspense>
     ),

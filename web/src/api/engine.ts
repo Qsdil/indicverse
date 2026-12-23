@@ -1,0 +1,194 @@
+// These types match the JSON of the Ask routes (backend/app/modules/engine) and of
+// GET /api/v1/knowledge (backend/app/modules/knowledge/routes.py).
+import type { EditionInfo, Nameboard, QuoteCredits, QuoteTranslation, UiLanguage } from "./types";
+
+export type FactKind = "text" | "number" | "bool";
+export type FactValue = boolean | number | string;
+
+export interface FactQuestion {
+  name: string;
+  question: string;
+  kind: FactKind;
+  /** Only a text fact can have choices. */
+  choices: string[];
+}
+
+export const TEXT_FACTS = ["who", "goal", "limits", "time", "place"] as const;
+export type TextFact = (typeof TEXT_FACTS)[number];
+
+export interface Facts extends Record<TextFact, string> {
+  values: Record<string, FactValue>;
+}
+
+export type RuleOutcome = "applies" | "does_not_apply" | "needs_facts" | "shown_only";
+export type AnswerLabel = "PAGE" | "APPROVED" | "RECALLED" | "INFERENCE" | "UNKNOWN";
+export type LineLabel = "TEXT" | "COMMENTATOR" | "INFERENCE";
+
+/** The names of the lines of a rule, in the order of the backend. */
+export const RULE_LINES = [
+  "what",
+  "why",
+  "how",
+  "when",
+  "where",
+  "who",
+  "do",
+  "do_not",
+  "condition",
+  "exception",
+  "voice",
+  "reference",
+] as const;
+export type LineName = (typeof RULE_LINES)[number];
+
+export interface RuleLine {
+  text: string;
+  label: LineLabel;
+  passage_item_id: string | null;
+}
+
+/** One comparison of the condition or of the exception of a rule. */
+export interface TraceStep {
+  part: "condition" | "exception";
+  /** The place in the expression, for example "all[1].not". */
+  path: string;
+  op: "eq" | "in" | "lt" | "gt" | "exists";
+  fact: string;
+  expected: FactValue | FactValue[] | null;
+  given: FactValue | null;
+  value: "true" | "false" | "unknown";
+  reason: "fact_missing" | "type_mismatch" | null;
+}
+
+export interface Computed {
+  id: string;
+  version: number;
+  value: string;
+  steps: string[];
+  unit_note: string;
+}
+
+export interface CitedPassage {
+  item_id: string;
+  ref: string;
+  nameboard: Nameboard;
+  edition: EditionInfo;
+  padas: string[];
+  translation: QuoteTranslation | null;
+  credits: QuoteCredits;
+  page_images: string[];
+  page_numbers: number[];
+}
+
+export type RuleMark = "update pending" | "reference removed" | "rule removed" | "newer version";
+
+export interface RuleResult {
+  item_id: string;
+  code: string;
+  version: number;
+  label: string;
+  school: string;
+  rule_type: string;
+  library: string;
+  outcome: RuleOutcome;
+  trace: TraceStep[];
+  /** The exception of the rule is true. */
+  excluded: boolean;
+  /** A rule that does not apply has only the lines that tell why. */
+  lines: Partial<Record<LineName, RuleLine>>;
+  passages: CitedPassage[];
+  computed: Computed | null;
+  /** An English text of the engine. */
+  note: string | null;
+  marks: RuleMark[];
+  /** The codes of the rules that also apply and that are an exception to this rule. */
+  exceptions: string[];
+}
+
+export interface Conflict {
+  rule: string;
+  other_rule: string;
+  other_school: string;
+  kind: "contradicts" | "action";
+}
+
+export interface SchoolGroup {
+  school: string;
+  results: RuleResult[];
+  conflicts_with: Conflict[];
+}
+
+export interface Statement {
+  text: string;
+  label: AnswerLabel;
+  /** The codes of the rules and the references of the passages. */
+  sources: string[];
+  origin: "rule" | "llm" | "engine";
+}
+
+export interface Premise {
+  said: string;
+  contradicted_by: {
+    code: string;
+    version: number;
+    text: string;
+    passages: CitedPassage[];
+    marks: RuleMark[];
+  }[];
+}
+
+export interface EngineAnswer {
+  id: string | null;
+  verdict: "answered" | "needs_facts" | "no_rule" | "blocked" | "path_off";
+  language: UiLanguage;
+  message: string | null;
+  support: string;
+  care: boolean;
+  care_message: string | null;
+  query_class: string | null;
+  facts: Facts;
+  groups: SchoolGroup[];
+  questions: FactQuestion[];
+  statements: Statement[];
+  premises: Premise[];
+  llm_used: boolean;
+  search_complete: boolean;
+}
+
+/** The answer of POST /api/v1/ask. A blocked question has an answer and no situation. */
+export interface Asked {
+  situation_id: string | null;
+  language: UiLanguage;
+  facts: Facts;
+  /** The form of each fact in "facts.values". */
+  known: FactQuestion[];
+  /** The facts that a rule needs and that are not known. */
+  questions: FactQuestion[];
+  support: string;
+  care: boolean;
+  care_message: string | null;
+  llm_available: boolean;
+  answer: EngineAnswer | null;
+}
+
+export type NodeStatus =
+  | "draft"
+  | "approved"
+  | "rejected"
+  | "released"
+  | "replaced"
+  | "stale"
+  | "suspended"
+  | "purged";
+
+/** A rule in the list of GET /api/v1/knowledge. */
+export interface KnowledgeRule {
+  item_id: string;
+  version: number;
+  code: string;
+  label: string;
+  data: { school?: string } & Partial<Record<LineName, RuleLine>>;
+  area: string;
+  status: NodeStatus;
+  library: "shared" | "personal";
+}

@@ -25,6 +25,7 @@ from sqlalchemy import Select, Text, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from app.modules.bin.models import BinItem
 from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages, public_translations
 from app.modules.texts.models import Passage
@@ -202,15 +203,15 @@ _indexes: dict[str, tuple[str | None, KeyIndex]] = {}
 def public_keys(session: Session, column: InstrumentedAttribute[str]) -> KeyIndex:
     """Give the index of Passage.key_slp1 or Translation.key_norm.
 
-    A text becomes public, or stops to be public, only with a change of the valid releases. Each
-    call reads their mark, so each process sees a release after its commit.
+    A text becomes public, or stops to be public, only with a change of the valid releases or of
+    the bin. Each call reads their mark, so each process sees a release after its commit.
     """
     name, model = str(column), column.class_
-    ids_in_sequence = aggregate_order_by(literal("", Text), Release.id)
+    releases = select(cast(Release.id, Text).label("id")).where(Release.valid.is_(True))
+    deletes = select(cast(BinItem.id, Text)).where(BinItem.restored_at.is_(None))
+    each = releases.union_all(deletes).subquery().c.id
     mark = session.execute(
-        select(func.md5(func.string_agg(cast(Release.id, Text), ids_in_sequence))).where(
-            Release.valid.is_(True)
-        )
+        select(func.md5(func.string_agg(each, aggregate_order_by(literal("", Text), each))))
     ).scalar_one()
     # The other threads wait. If each one reads the keys, the first requests are slow.
     with _lock:

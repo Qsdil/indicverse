@@ -8,6 +8,7 @@ word match needs no embedding service. The number of queries does not depend on 
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Any, Literal
 
 from sqlalchemy import String, any_, func, literal, literal_column, select
@@ -40,8 +41,8 @@ PASSAGE_LIMIT = 10
 # The constant of reciprocal rank fusion.
 RRF_K = 60
 
-# A personal rule has no release. Its status stays "draft" until a task adds its approval.
-PERSONAL_STATUSES = ("draft", *ACTIVE_STATUSES)
+# A personal rule has no release. The Rule Forge gives the status "approved" (Ruling K19).
+PERSONAL_STATUSES = ("approved", *ACTIVE_STATUSES)
 
 Reason = Literal["text", "embedding", "passage", "graph"]
 # The weight of each source in adapt_params. A passage match is a text match of the rule source.
@@ -112,10 +113,11 @@ def eligible_rules(session: Session, user_id: uuid.UUID | None) -> dict[uuid.UUI
     )
     rules = list(session.execute(shared).scalars())
     if user_id is not None:
-        # A personal rule has no release. Its newest version applies.
+        # A personal rule has no release. Its newest version that is not a draft applies.
         personal = (
             select(Node)
             .where(Node.type == "rule", Node.library == "personal", Node.owner_id == user_id)
+            .where(Node.status != "draft")
             .ext(distinct_on(Node.item_id))
             .order_by(Node.item_id, Node.version.desc())
         )
@@ -179,6 +181,65 @@ def _nearest(base: Any, column: Any, item: Any, vector: list[float], limit: int)
     )
 
 
+def _allow_near_words(session: Session) -> None:
+    """Set the limit of the operator <%. The value is only for this transaction."""
+    session.execute(
+        select(func.set_config("pg_trgm.word_similarity_threshold", str(WORD_SIMILARITY), True))
+    )
+
+
+def _embed(query: str, embedder: Embedder | None) -> tuple[list[float] | None, bool]:
+    """Give the embedding of the query. Tell also if the embedding service did not fail."""
+    if not query.strip():
+        return None, True
+    try:
+        return (embedder or get_embedder()).embed([query])[0], True
+    except EmbedError:
+        return None, False
+
+
+def _passage_lists(
+    session: Session, words: list[str], vector: list[float] | None
+) -> list[list[uuid.UUID]]:
+    """Give the public passages that agree with a query. Each source gives a list, best first."""
+    found = []
+    if words:
+        _allow_near_words(session)
+        translated = _word_matches(
+            public_translations(session),
+            Translation.key_norm,
+            Translation.passage_item_id,
+            words,
+            PASSAGE_LIMIT,
+            PASSAGE_SIMILARITY,
+        )
+        found.append(list(session.execute(translated).scalars()))
+    if vector is not None:
+        for model, base, item in (
+            (Passage, public_passages(session), Passage.item_id),
+            (Translation, public_translations(session), Translation.passage_item_id),
+        ):
+            near = _nearest(base, model.embedding, item, vector, PASSAGE_LIMIT)
+            found.append(list(session.execute(near).scalars()))
+    return found
+
+
+def search_passages(
+    session: Session, query: str, embedder: Embedder | None, limit: int
+) -> tuple[list[uuid.UUID], bool]:
+    """Give the best public passages of a plain search. It uses the passage search of the engine.
+
+    The flag is False if the embedding service failed.
+    """
+    vector, embedding_ok = _embed(query, embedder)
+    scores: dict[uuid.UUID, float] = {}
+    for found in _passage_lists(session, _words(query), vector):
+        for rank, item_id in enumerate(found, start=1):
+            scores[item_id] = scores.get(item_id, 0.0) + 1 / (RRF_K + rank)
+    best = sorted(scores, key=lambda item_id: (-scores[item_id], item_id))
+    return best[:limit], embedding_ok
+
+
 def select_rules(
     session: Session,
     query: str,
@@ -199,17 +260,12 @@ def select_rules(
     rules = eligible_rules(session, user_id)
     if not rules:
         return Selection([], True)
-    embedding_ok = True
     ids = Node.id == any_(literal([r.id for r in rules.values()], ARRAY(UUID(as_uuid=True))))
     ranked: dict[Reason, list[uuid.UUID]] = {}
-    passages: list[uuid.UUID] = []
 
     words = _words(query)
     if words:
-        # The value is only for this transaction.
-        session.execute(
-            select(func.set_config("pg_trgm.word_similarity_threshold", str(WORD_SIMILARITY), True))
-        )
+        _allow_near_words(session)
         matched = _word_matches(
             # The index has only the rules. The type condition lets the database use it.
             select(Node).where(ids, Node.type == "rule"),
@@ -219,21 +275,8 @@ def select_rules(
             limit,
         )
         ranked["text"] = list(session.execute(matched).scalars())
-        translated = _word_matches(
-            public_translations(session),
-            Translation.key_norm,
-            Translation.passage_item_id,
-            words,
-            PASSAGE_LIMIT,
-            PASSAGE_SIMILARITY,
-        )
-        passages += session.execute(translated).scalars()
 
-    try:
-        vector = (embedder or get_embedder()).embed([query])[0] if query.strip() else None
-    except EmbedError:
-        vector = None
-        embedding_ok = False
+    vector, embedding_ok = _embed(query, embedder)
     if vector is not None:
         embedded = select(Node).join(
             NodeEmbedding,
@@ -243,13 +286,8 @@ def select_rules(
             embedded.where(ids), NodeEmbedding.embedding, Node.item_id, vector, limit
         )
         ranked["embedding"] = list(session.execute(nearest).scalars())
-        for model, base, item in (
-            (Passage, public_passages(session), Passage.item_id),
-            (Translation, public_translations(session), Translation.passage_item_id),
-        ):
-            near = _nearest(base, model.embedding, item, vector, PASSAGE_LIMIT)
-            passages += session.execute(near).scalars()
 
+    passages = chain.from_iterable(_passage_lists(session, words, vector))
     ranked["passage"] = _supported(rules.values(), list(dict.fromkeys(passages)))[:limit]
 
     start = {item_id for found in ranked.values() for item_id in found}

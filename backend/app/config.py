@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     env: str = "production"
     database_url: str
     secret_key: str
+    # The commit of the code. A test run keeps it. Without it, a test run asks the program git.
+    git_version: str = ""
     signing_key_path: str
     ollama_url: str = "http://ollama:11434"
     embed_model: str = "bge-m3"
@@ -28,6 +30,9 @@ class Settings(BaseSettings):
     # A public request waits this time for the embedding service. Then the answer tells that the
     # meaning search did not run.
     public_embed_seconds: float = Field(default=3, gt=0)
+    # The address of the optional Neo4j copy, for example bolt://neo4j:7687. Empty: the copy is off.
+    neo4j_url: str = ""
+    neo4j_password: str = ""
     storage_dir: str = "/data/files"
     # The number of requests that the api does at the same time. Each one has a thread and a
     # database connection. The other requests wait for their turn.

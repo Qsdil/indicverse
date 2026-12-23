@@ -7,8 +7,12 @@ x-app-environment: &app-environment
   JG_SIGNING_KEY_PATH: ${JG_SIGNING_KEY_PATH:-/data/keys/release.pem}
   JG_COOKIE_SECURE: ${JG_COOKIE_SECURE:-false}
   JG_EMBED_MODEL: ${JG_EMBED_MODEL:-bge-m3}
+  JG_GIT_VERSION: ${JG_GIT_VERSION:-}
   JG_LLM_MODEL: ${JG_LLM_MODEL:-qwen3:1.7b}
   JG_LLM_TIMEOUT: ${JG_LLM_TIMEOUT:-60}
+  # An empty value: the Neo4j copy is off.
+  JG_NEO4J_URL: ${JG_NEO4J_URL:-}
+  JG_NEO4J_PASSWORD: ${JG_NEO4J_PASSWORD:-}
   JG_OCR_ENGINE_A: ${JG_OCR_ENGINE_A:-app.modules.ocr.engines:tesseract_a}
   JG_OCR_ENGINE_B: ${JG_OCR_ENGINE_B:-app.modules.ocr.engines:tesseract_b}
   JG_OLLAMA_URL: http://ollama:11434
@@ -99,12 +103,18 @@ services:
       retries: 6
 
   neo4j:
-    # Phase 1 does not use this service. It starts only with the profile graph.
+    # The optional read-only copy of the public graph. It starts only with the profile graph.
     # No image of neo4j was on the machine, so the exact version is not known. Pin the tag with a
     # digest when you first pull the image (m131).
     image: neo4j:5-community
     profiles: [graph]
     restart: unless-stopped
+    environment:
+      # With no password, Neo4j does not start. Compose reads this also without the profile,
+      # so a required value here would stop the usual installation.
+      NEO4J_AUTH: neo4j/${JG_NEO4J_PASSWORD:-}
+    volumes:
+      - neo4j:/data
 
 volumes:
   pgdata:
@@ -112,3 +122,4 @@ volumes:
   files:
   ollama:
   backups:
+  neo4j:

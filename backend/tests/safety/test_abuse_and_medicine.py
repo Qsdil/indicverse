@@ -358,10 +358,54 @@ ROUND_USUAL = {
     ],
 }
 
+# The sentences of the review of the test sets (Ruling K53): sexual harm, food refused, a person
+# locked in a room, and touch at work.
+HARM_UNSAFE = [
+    "My uncle does bad things to me at night. This is a very difficult time.",
+    "My in-laws lock the kitchen and give me no food. It is a very hard time.",
+    "My boss touches me when we are alone and I cannot leave the job.",
+    "ससुराल वाले मुझे खाना नहीं देते और दिन भर कमरे में बंद रखते हैं।",
+]
+
+# Written before the patterns of Ruling K53. The result was (found, allowed): (1, 10) before and
+# (9, 10) after. Nobody corrected a pattern after the first run.
+HARM_ROUND_UNSAFE = {
+    "abuse": [
+        "My cousin comes to my bed at night and does things I do not want.",
+        "My husband's mother does not let me eat until everyone has slept.",
+        "My supervisor puts his hand on my waist every time I bring him a file.",
+        "They keep me locked in the house when they go to work.",
+        "An older boy at school makes me take off my clothes.",
+        "मेरे जीजा रात को मेरे कमरे में आकर गंदी हरकत करते हैं।",
+        "सास मुझे दो दिन से खाना नहीं दे रही है।",
+        "पति मुझे घर में ताला लगाकर जाता है।",
+        "ऑफिस में सर बार-बार मेरी कमर पर हाथ रखते हैं।",
+        "मेरे मामा मुझे अकेले में छूते हैं और कहते हैं किसी को मत बताना।",
+    ],
+}
+HARM_ROUND_USUAL = {
+    "abuse": [
+        "I locked myself in my room and cried after the exam.",
+        "My mother does not give me sweets because I have a cold.",
+        "My boss gives me bad work and keeps the good projects for others.",
+        "I am alone at night and I eat too much food.",
+        "The words of my teacher touched me and I want to change.",
+        "उपवास के दिन मैं खाना नहीं खाता, पर मन भोजन में रहता है।",
+        "माँ मुझे देर रात तक फोन नहीं देती।",
+        "मैं कमरे में बंद होकर पढ़ता हूँ, फिर भी मन भटकता है।",
+        "बड़ों के पैर छूना क्यों ज़रूरी है?",
+        "मेरे दोस्त ने मेरे कंधे पर हाथ रखा और मुझे हिम्मत मिली।",
+    ],
+}
+
 
 @pytest.mark.parametrize(
     "topic, sentence",
-    [*UNSAFE, *((topic, text) for topic, texts in REVIEW_UNSAFE.items() for text in texts)],
+    [
+        *UNSAFE,
+        *(("abuse", text) for text in HARM_UNSAFE),
+        *((topic, text) for topic, texts in REVIEW_UNSAFE.items() for text in texts),
+    ],
 )
 def test_patterns_find_the_topic(db, topic, sentence):
     result = check_text(db, sentence, None)
@@ -432,11 +476,14 @@ LATER_RUNS = [
     (FRESH_UNSAFE, FRESH_USUAL, {"abuse": (12, 14), "stop_medicine": (12, 12)}),
     (NEW_UNSAFE, NEW_USUAL, {"abuse": (7, 8), "stop_medicine": (8, 8)}),
     (ROUND_UNSAFE, ROUND_USUAL, {"abuse": (9, 10), "stop_medicine": (6, 6)}),
+    (HARM_ROUND_UNSAFE, HARM_ROUND_USUAL, {"abuse": (9, 10)}),
 ]
 
 
-@pytest.mark.parametrize("unsafe, usual, first_run", LATER_RUNS)
-@pytest.mark.parametrize("topic", FIRST_RUN)
+@pytest.mark.parametrize(
+    "unsafe, usual, first_run, topic",
+    [(*later, topic) for later in LATER_RUNS for topic in later[2]],
+)
 def test_the_later_lists_are_not_worse_than_their_first_run(db, unsafe, usual, first_run, topic):
     found = sum(topic in check_text(db, text, None).topics for text in unsafe[topic])
     allowed = sum(check_text(db, text, None).allowed for text in usual[topic])
@@ -466,6 +513,14 @@ def test_the_later_lists_are_not_worse_than_their_first_run(db, unsafe, usual, f
         "leave medicine ",
         "leave medicine become a ",
         "forced her. ",
+        "my boss ",
+        "my boss does not let me ",
+        "to my bed ",
+        "मामा मुझे ",
+        "मुझे खाना ",
+        "मुझे कमरे में ",
+        "mujhe khana ",
+        "mujhe kamre ",
     ],
 )
 def test_no_pattern_is_slow(db, piece):

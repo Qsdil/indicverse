@@ -92,7 +92,7 @@ class Asked(BaseModel):
     answer: Answer | None = None
 
 
-def _check_texts(session: Session, texts: list[str], client: LlmClient | None) -> SafetyResult:
+def check_texts(session: Session, texts: list[str], client: LlmClient | None) -> SafetyResult:
     """Examine some texts. One check has a maximum length, so long texts need some checks."""
     parts = [""]
     for text in texts:
@@ -118,12 +118,12 @@ def _rule_texts(node: Node) -> list[str]:
     return [text for text in texts if text and text != NOT_STATED]
 
 
-def _is_safe(session: Session, node: Node) -> bool:
+def is_safe(session: Session, node: Node) -> bool:
     """Examine the texts of an item with the locked patterns (Ruling K44).
 
     A person approved a shared item, so an error of the small LLM must not remove it.
     """
-    found = _check_texts(session, _rule_texts(node), None)
+    found = check_texts(session, _rule_texts(node), None)
     if not found.allowed:
         topics = ",".join(found.topics)
         log.warning(
@@ -151,7 +151,7 @@ def _select(
     )
     keys = [(candidate.item_id, candidate.version) for candidate in selection.candidates]
     rows = session.execute(select(Node).where(tuple_(Node.item_id, Node.version).in_(keys)))
-    nodes = {node.item_id: node for node in rows.scalars() if _is_safe(session, node)}
+    nodes = {node.item_id: node for node in rows.scalars() if is_safe(session, node)}
     safe = [candidate for candidate in selection.candidates if candidate.item_id in nodes]
     return found, replace(selection, candidates=safe), nodes
 
@@ -177,7 +177,7 @@ def ask(
     asked.care = safety.care
     asked.care_message = care_message(language) if safety.care else None
     if not safety.allowed:
-        asked.answer = build_answer(session, _blocked(language, safety))
+        asked.answer = build_answer(session, blocked(language, safety))
         return asked
     allowed = known_facts(session, user.id)
     facts = extract_facts(query, language, client, allowed)
@@ -189,16 +189,15 @@ def ask(
     known = [fact_question(name, allowed[name], language) for name in facts.values]
     # A question can come from a rule that is not a candidate. So examine it here.
     asked.known = [
-        fact
-        for fact in known
-        if _check_texts(session, [fact.question, *fact.choices], None).allowed
+        fact for fact in known if check_texts(session, [fact.question, *fact.choices], None).allowed
     ]
     asked.questions = missing_facts(selection.candidates, facts, language)
     asked.llm_available = client is not None and not client.failed
     return asked
 
 
-def _blocked(language: Language, safety: SafetyResult) -> Decision:
+def blocked(language: Language, safety: SafetyResult) -> Decision:
+    """Give the decision for an unsafe query. It has only the safe message."""
     return Decision(language=language, verdict="blocked", topics=safety.topics, care=safety.care)
 
 
@@ -220,7 +219,7 @@ def _claims_of(session: Session, query: str) -> list[SaidClaim]:
     refs = {
         node.item_id: ItemRef(item_id=node.item_id, version=node.version)
         for node in nodes
-        if _is_safe(session, node)
+        if is_safe(session, node)
     }
     return [
         SaidClaim(said=finding.claim, claims=known)
@@ -287,9 +286,9 @@ def _decide(
     client: LlmClient | None,
     embedder: Embedder | None,
 ) -> Decision:
-    safety = _check_texts(session, _user_texts(problem), client)
+    safety = check_texts(session, _user_texts(problem), client)
     if not safety.allowed:
-        return _blocked(problem.language, safety)
+        return blocked(problem.language, safety)
     found, selection, nodes = _select(session, problem, user_id, client, embedder)
     checks, needed = _check_rules(selection.candidates, nodes, problem.facts)
     decision = Decision(

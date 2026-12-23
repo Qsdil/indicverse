@@ -25,6 +25,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
     author,
     expert,
     make,
+    make_approved,
     passage,
     published,
     releaser,
@@ -168,7 +169,7 @@ def test_only_the_rules_of_the_answer_give_facts(db, author, people, passage):
     # The condition uses this fact, but needed_facts does not have it.
     published(db, author, *people, data=data(exception_expr={"eq": ["city", "Pune"]}))
     make(db, author, data=data("draft_fact"))
-    make(db, author, library="personal", data=data("private_fact"))
+    make_approved(db, author, data=data("private_fact"))
     shared = {
         "age": None,
         "income": NeededFact(name="income", kind="number"),

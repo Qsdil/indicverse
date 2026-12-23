@@ -47,12 +47,12 @@ interface StaffSession {
   refresh: () => Promise<void>;
 }
 
-/** RequireStaff and TotpPage give this value. */
+/** RequireStaff, ReaderLayout, and TotpPage give this value. */
 export const StaffSessionContext = createContext<StaffSession | null>(null);
 
-function useStaffSession(): StaffSession {
+export function useStaffSession(): StaffSession {
   const session = use(StaffSessionContext);
-  if (!session) throw new Error("This hook needs RequireStaff or TotpPage.");
+  if (!session) throw new Error("This hook needs RequireStaff, ReaderLayout, or TotpPage.");
   return session;
 }
 
@@ -87,9 +87,18 @@ export function errorKey(error: unknown) {
   return error.status === 429 ? "staff.tooManyAttempts" : "staff.server";
 }
 
-/** Accept only an internal staff path. Give the staff start page for each other value. */
+/** The pages for each user with an account. */
+const READER_PATH = /^\/(ask|my-rules)$/;
+
+export function isReaderPath(path: string): boolean {
+  return READER_PATH.test(path);
+}
+
+/** Accept only an internal staff path or reader path. Give the staff start page for each other value. */
 export function safeStaffPath(path: unknown): string {
-  if (typeof path !== "string" || !path.startsWith("/staff")) return "/staff";
+  if (typeof path !== "string") return "/staff";
+  if (isReaderPath(path)) return path;
+  if (!path.startsWith("/staff")) return "/staff";
   // The URL parser removes ".." parts, so the test is on the path that the browser opens.
   const { pathname, search, hash } = new URL(path, window.location.origin);
   const accepted = /^\/staff(\/|$)/.test(pathname) && !/^\/staff\/(login|totp)(\/|$)/.test(pathname);

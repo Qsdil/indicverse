@@ -18,6 +18,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
     author,
     expert,
     make,
+    make_approved,
     passage,
     published,
     releaser,
@@ -238,7 +239,7 @@ def test_an_unsafe_question_of_a_personal_rule_is_not_shown(client, db, passage,
         needed_facts=[fact],
         evidence_groups=[[str(passage.item_id)]],
     ) | {"rule_type": "CONDITIONAL"}
-    make(db, owner, data=data, label="Fear of the result", library="personal")
+    make_approved(db, owner, data=data, label="Fear of the result")
     headers = login_as(client, owner)
     reply = {"values": {"fears_result": True}}
     llm = FakeLlm([SAFE, reply, ROUTE, SAFE, reply, ROUTE])

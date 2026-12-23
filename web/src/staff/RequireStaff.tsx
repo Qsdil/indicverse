@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Navigate, Outlet, useLocation } from "react-router";
+import { Link, Navigate, Outlet, useLocation } from "react-router";
 import { Loading } from "../components/Loading";
 import { PageTitle } from "./PageTitle";
 import { isStaff, loginReason, StaffSessionContext, useMe, type AuthState } from "./session";
@@ -10,6 +10,7 @@ function NoAccess() {
   return (
     <StaffGate>
       <PageTitle title={t("staff.noAccess")} />
+      <Link to="/ask">{t("menu.ask")}</Link>
       <LogoutButton />
     </StaffGate>
   );

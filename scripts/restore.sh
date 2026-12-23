@@ -51,3 +51,4 @@ psql -q -d postgres -v ON_ERROR_STOP=1 --single-transaction \
   -c "ALTER DATABASE jnana_restore RENAME TO jnana" </dev/null
 IN_CONTAINER
 echo "Restored $1."
+echo "If you use the Neo4j copy, run: docker compose exec api python -m app.cli rebuild-graph"

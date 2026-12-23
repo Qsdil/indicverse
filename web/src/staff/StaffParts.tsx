@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { apiFetch, setCsrfToken } from "../api/client";
 import { LanguageSwitch, Wordmark } from "../components/TopBar";
-import { errorKey, hasCode, loginReason, readMe } from "./session";
+import { errorKey, hasCode, loginReason, readMe, type AuthState } from "./session";
 import "./Staff.css";
 
 interface StaffBarProps {
@@ -79,7 +79,12 @@ async function endSession(): Promise<void> {
   }
 }
 
-export function LogoutButton() {
+interface LogoutButtonProps {
+  /** The path to open after the next login. */
+  from?: string;
+}
+
+export function LogoutButton({ from }: LogoutButtonProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
@@ -100,7 +105,7 @@ export function LogoutButton() {
       }
     }
     setCsrfToken("");
-    void navigate("/staff/login");
+    void navigate("/staff/login", { state: { from } satisfies AuthState });
   }
 
   return (

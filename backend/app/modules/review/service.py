@@ -45,7 +45,7 @@ def open_item(
     return item
 
 
-def _approver_role(session: Session, user: User, area: str) -> str | None:
+def approver_role(session: Session, user: User, area: str) -> str | None:
     """Return the approver role of the user in the area, or None."""
     roles = user_roles(session, user)
     in_area = {role for role, role_area in roles if role_area == area}
@@ -123,7 +123,7 @@ def decide(
     item = _lock(session, review_item_id)
     if approver.id in authors(session, item):
         raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
-    role = _approver_role(session, approver, item.area)
+    role = approver_role(session, approver, item.area)
     if role is None:
         raise AppError(403, "forbidden", "You cannot decide on items in this area.")
     if item.status != "open":
@@ -150,6 +150,11 @@ def decide(
         item.risk = "high"
         item.required_approvals = 2
     elif decision == "reject":
+        if item.item_type == "node":
+            # The module knowledge uses this module, so this import cannot be at the start.
+            from app.modules.knowledge.updates import draft_rejected
+
+            draft_rejected(session, item.item_id, item.version, approver, note)
         item.status = "rejected"
         _set_status(session, item, "rejected")
     elif decision == "approve" and _is_final(session, item):

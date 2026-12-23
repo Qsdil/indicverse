@@ -48,6 +48,8 @@ class RuleResult(BaseModel):
     library: str
     outcome: RuleOutcome
     trace: list[Step] = []
+    # The exception of the rule is true. A false condition alone does not set this flag.
+    excluded: bool = False
     lines: dict[str, Line] = {}
     passages: list[PassageOut] = []
     computed: Computed | None = None

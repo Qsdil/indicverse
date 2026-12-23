@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { apiFetch, setCsrfToken } from "../api/client";
 import { PageTitle } from "./PageTitle";
-import { errorKey, loginReason, safeStaffPath, type AuthState } from "./session";
+import { errorKey, isReaderPath, loginReason, safeStaffPath, type AuthState } from "./session";
 import { StaffGate } from "./StaffParts";
 
 interface LoginResponse {
@@ -15,6 +15,7 @@ export function LoginPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const state = useLocation().state as AuthState | null;
+  const from = safeStaffPath(state?.from);
   const id = useId();
   const password = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -32,7 +33,6 @@ export function LoginPage() {
         body: JSON.stringify({ email: fields.get("email"), password: fields.get("password") }),
       });
       setCsrfToken(csrf_token);
-      const from = safeStaffPath(state?.from);
       if (next === "done") void navigate(from, { replace: true });
       else void navigate("/staff/totp", { replace: true, state: { from } satisfies AuthState });
     } catch (cause) {
@@ -53,7 +53,7 @@ export function LoginPage() {
   const wrong = error === "staff.login.wrong";
   return (
     <StaffGate>
-      <PageTitle title={t("staff.login.title")} focus={false} />
+      <PageTitle title={t(isReaderPath(from) ? "login.title" : "staff.login.title")} focus={false} />
       <p id={`${id}-notice`} className="staff-notice" role="status">
         {state?.reason && !error ? t(`staff.login.${state.reason}`) : null}
       </p>

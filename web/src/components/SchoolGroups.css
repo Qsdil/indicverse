@@ -1,0 +1,93 @@
+.side-by-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4) var(--space-5);
+}
+
+.school {
+  min-width: 0;
+}
+
+.school h4 {
+  margin: 0 0 var(--space-2);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--ink);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.school-rules {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.advice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.advice p {
+  margin: 0;
+}
+
+.advice-name {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.advice .rule-line-text,
+.advice .advice-result {
+  font-size: var(--text-md);
+}
+
+.advice .advice-result {
+  font-weight: 700;
+}
+
+.reading-help {
+  max-width: 70ch;
+  font-weight: 700;
+}
+
+.answer .reading-help {
+  margin-bottom: var(--space-3);
+}
+
+.warning-rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mark-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+}
+
+.mark-row:empty {
+  display: none;
+}
+
+.disagreement {
+  margin-bottom: var(--space-4);
+}
+
+.disagreement p,
+.disagreement ul {
+  margin: 0;
+}
+
+.disagreement-title {
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.disagreement ul {
+  padding-left: var(--space-4);
+}

@@ -1,0 +1,71 @@
+{
+  "label": "sample",
+  "_note": "The project wrote this text for its tests. It is not a scripture, and it has no old source.",
+  "licence_note": "Written for the Jnana Graph project. It is a sample and not a scripture.",
+  "edition_code": "ARITHMETIC-SAMPLE",
+  "area": "mathematics",
+  "passages": [
+    {
+      "ref": "Arithmetic sample 1",
+      "padas": ["यदि दो राशियाँ एक ही अनुपात में साथ बढ़ें ।", "ज्ञात फल को इच्छित राशि से गुणा करें और ज्ञात राशि से भाग दें ॥"]
+    },
+    {
+      "ref": "Arithmetic sample 2",
+      "padas": ["यदि एक राशि बढ़ने पर दूसरी उसी अनुपात में घटे ।", "ज्ञात राशि को ज्ञात फल से गुणा करें और इच्छित राशि से भाग दें ॥"]
+    },
+    {
+      "ref": "Arithmetic sample 3",
+      "padas": ["यदि फल दो राशियों पर निर्भर हो ।", "ज्ञात फल को दोनों इच्छित राशियों से गुणा करें और दोनों ज्ञात राशियों से भाग दें ॥"]
+    },
+    {
+      "ref": "Arithmetic sample 4",
+      "padas": ["साधारण ब्याज के लिए मूलधन को दर और समय से गुणा करें ।", "फिर सौ से भाग दें ॥"]
+    },
+    {
+      "ref": "Arithmetic sample 5",
+      "padas": ["समान अंतर वाली संख्याओं के योग के लिए पहली और अंतिम संख्या जोड़ें ।", "संख्याओं की गिनती से गुणा करें और आधा लें ॥"]
+    },
+    {
+      "ref": "Arithmetic sample 6",
+      "padas": ["त्रिभुज के क्षेत्रफल के लिए आधार को ऊँचाई से गुणा करें ।", "फिर आधा लें ॥"]
+    }
+  ],
+  "translations": [
+    {
+      "ref": "Arithmetic sample 1",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "If two quantities grow together in one proportion, multiply the known result by the wanted quantity and divide by the known quantity."
+    },
+    {
+      "ref": "Arithmetic sample 2",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "If one quantity grows and the other becomes smaller in the same proportion, multiply the known quantity by the known result and divide by the wanted quantity."
+    },
+    {
+      "ref": "Arithmetic sample 3",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "If the result depends on two quantities, multiply the known result by the two wanted quantities and divide by the two known quantities."
+    },
+    {
+      "ref": "Arithmetic sample 4",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "For simple interest, multiply the principal by the rate and by the time. Then divide by one hundred."
+    },
+    {
+      "ref": "Arithmetic sample 5",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "For the sum of numbers with equal steps, add the first and the last number. Multiply by the count of the numbers and take one half."
+    },
+    {
+      "ref": "Arithmetic sample 6",
+      "language": "en",
+      "translator": "Jnana Graph project (sample, not a scripture)",
+      "text": "For the area of a triangle, multiply the base by the height. Then take one half."
+    }
+  ]
+}

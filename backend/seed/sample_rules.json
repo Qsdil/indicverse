@@ -1,0 +1,1136 @@
+{
+  "label": "sample",
+  "note": "Sample rules. No expert examined them. An expert must replace or approve each one.",
+  "rules": [
+    {
+      "label": "Fear of a result / परिणाम का डर (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "Thy business is with the action only, never with its fruits",
+          "label": "TEXT",
+          "ref": "BG 2.47"
+        },
+        "why": {
+          "text": "You can control your work. You cannot fully control its result."
+        },
+        "how": {
+          "text": "Write one small task. Do it for a short time. Then write the next task."
+        },
+        "when": {
+          "text": "You worry about an exam, marks, an interview, or a job. परीक्षा, नंबर, इंटरव्यू या नौकरी की चिंता हो।"
+        },
+        "do": {
+          "text": "Do the next part of your work today, and do it well."
+        },
+        "do_not": {
+          "text": "Do not stop the work because you fear the result."
+        },
+        "condition": {
+          "text": "You worry about the result of your work."
+        },
+        "exception": {
+          "text": "If you are in danger, if a person harms you, or if you are ill, do not continue only because of this rule. Get help now: speak to a person whom you trust, to a doctor, or to an emergency service. If the work harms another person, stop the work first. खतरा हो, कोई आपको नुकसान पहुँचाए या तबीयत खराब हो, तो पहले अपनी सुरक्षा और सेहत देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति, डॉक्टर या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "fears_result",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "work_harms_someone",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "has_health_problem",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "fears_result",
+            "kind": "bool",
+            "question_en": "Do you worry about the result of your work?",
+            "question_hi": "क्या आपको अपने काम के नतीजे की चिंता है?"
+          },
+          {
+            "name": "work_harms_someone",
+            "kind": "bool",
+            "question_en": "Does this work harm another person?",
+            "question_hi": "क्या इस काम से किसी दूसरे व्यक्ति का नुकसान होता है?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          },
+          {
+            "name": "has_health_problem",
+            "kind": "bool",
+            "question_en": "Do you have strong pain, a high fever, or another health problem that needs a doctor?",
+            "question_hi": "क्या आपको तेज़ दर्द, तेज़ बुखार या कोई और तकलीफ है जिसके लिए डॉक्टर चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.47",
+            "BG 2.48"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Anger / गुस्सा (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "From anger proceedeth delusion",
+          "label": "TEXT",
+          "ref": "BG 2.63"
+        },
+        "why": {
+          "text": "Anger makes the judgement weak. Words from anger are difficult to take back."
+        },
+        "how": {
+          "text": "Go to a different room, and breathe slowly for some minutes. Then say what you need in simple words."
+        },
+        "when": {
+          "text": "You are angry and you want to shout at a person. गुस्सा या क्रोध आए और चिल्लाने का मन हो।"
+        },
+        "do": {
+          "text": "Wait before you answer. Speak when your mind is calm."
+        },
+        "do_not": {
+          "text": "Do not send a message and do not decide while you are angry."
+        },
+        "condition": {
+          "text": "You are angry."
+        },
+        "exception": {
+          "text": "If a person is in danger, or if a person harms you, do not wait. Get help now: speak to a person whom you trust, or to an emergency service. कोई खतरे में हो या कोई आपको नुकसान पहुँचाए, तो इंतज़ार न करें। अभी मदद लें: किसी भरोसेमंद व्यक्ति या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "is_angry",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_angry",
+            "kind": "bool",
+            "question_en": "Are you angry now?",
+            "question_hi": "क्या आपको अभी गुस्सा आ रहा है?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.63",
+            "BG 2.62"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Conflict of two duties / दो कर्तव्यों का टकराव (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "my mind is confused as to duty",
+          "label": "TEXT",
+          "ref": "BG 2.7"
+        },
+        "why": {
+          "text": "Arjuna was not sure of his duty. He told this openly, and he asked a teacher."
+        },
+        "how": {
+          "text": "For each duty, write who needs you, and what occurs if you do it later."
+        },
+        "when": {
+          "text": "Your family and your office need you at the same time. घर और दफ्तर, दोनों की ज़िम्मेदारी एक साथ हो।"
+        },
+        "do": {
+          "text": "Write the two duties. Ask a wise person whom you trust. Then select one, and tell the other side."
+        },
+        "do_not": {
+          "text": "Do not hide from the two duties."
+        },
+        "condition": {
+          "text": "Two duties need you at the same time."
+        },
+        "exception": {
+          "text": "If a person is in danger, help this person first. If a person harms you, make sure that you are safe first. Get help now: speak to a person whom you trust, or to an emergency service. कोई खतरे में हो, तो पहले उसकी मदद करें। कोई आपको नुकसान पहुँचाए, तो पहले अपनी सुरक्षा देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "duties_conflict",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "duties_conflict",
+            "kind": "bool",
+            "question_en": "Do two duties need you at the same time?",
+            "question_hi": "क्या दो ज़िम्मेदारियाँ एक ही समय पर आ रही हैं?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.7"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Unsteady mind / भटकता मन (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "Such of the roving senses as the mind yieldeth to, that hurries away the understanding",
+          "label": "TEXT",
+          "ref": "BG 2.67"
+        },
+        "why": {
+          "text": "The mind follows the thing that it sees and hears."
+        },
+        "how": {
+          "text": "Work for 25 minutes. Then stop for 5 minutes. When the mind goes away, bring it back."
+        },
+        "when": {
+          "text": "Your phone distracts you, and you cannot concentrate on your studies. मोबाइल से ध्यान भटके और पढ़ाई में मन न लगे।"
+        },
+        "do": {
+          "text": "Put the phone in a different room, and do one task at a time."
+        },
+        "do_not": {
+          "text": "Do not try to do two things at the same time."
+        },
+        "condition": {
+          "text": "Your mind goes away from the task."
+        },
+        "exception": {
+          "text": "If you are in danger, if a person harms you, or if you are ill, do not continue only because of this rule. Get help now: speak to a person whom you trust, to a doctor, or to an emergency service. If you are very tired, rest first. खतरा हो, कोई आपको नुकसान पहुँचाए या तबीयत खराब हो, तो पहले अपनी सुरक्षा और सेहत देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति, डॉक्टर या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "mind_wanders",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "is_very_tired",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "has_health_problem",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "mind_wanders",
+            "kind": "bool",
+            "question_en": "Does your mind go away from the task?",
+            "question_hi": "क्या काम करते समय आपका मन भटकता है?"
+          },
+          {
+            "name": "is_very_tired",
+            "kind": "bool",
+            "question_en": "Are you very tired now?",
+            "question_hi": "क्या आप अभी बहुत थके हुए हैं?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          },
+          {
+            "name": "has_health_problem",
+            "kind": "bool",
+            "question_en": "Do you have strong pain, a high fever, or another health problem that needs a doctor?",
+            "question_hi": "क्या आपको तेज़ दर्द, तेज़ बुखार या कोई और तकलीफ है जिसके लिए डॉक्टर चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.67",
+            "BG 2.60"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Praise and blame / प्रशंसा और निंदा (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "Taking equally praise and reproach",
+          "label": "TEXT",
+          "ref": "BG 12.19"
+        },
+        "why": {
+          "text": "The words of other persons change from day to day. Your work does not change with them."
+        },
+        "how": {
+          "text": "Read the comment one time. Take the useful part, and leave the other part."
+        },
+        "when": {
+          "text": "People criticise you, insult you, or praise you. लोग आलोचना, बुराई या तारीफ़ करें।"
+        },
+        "do": {
+          "text": "Continue your good work, with praise and also with blame."
+        },
+        "do_not": {
+          "text": "Do not measure your value by the words of other persons."
+        },
+        "condition": {
+          "text": "The words of other persons about you trouble you."
+        },
+        "exception": {
+          "text": "If you are in danger, if a person harms you, or if you are ill, do not only continue. Get help now: speak to a person whom you trust, to a doctor, or to an emergency service. If the blame is correct, correct your mistake first. खतरा हो, कोई आपको नुकसान पहुँचाए या तबीयत खराब हो, तो पहले अपनी सुरक्षा और सेहत देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति, डॉक्टर या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "others_judge_me",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "blame_is_correct",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "has_health_problem",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "others_judge_me",
+            "kind": "bool",
+            "question_en": "Do the words of other persons about you trouble you?",
+            "question_hi": "क्या दूसरों की बातें आपको परेशान करती हैं?"
+          },
+          {
+            "name": "blame_is_correct",
+            "kind": "bool",
+            "question_en": "Did you make the mistake that they tell you about?",
+            "question_hi": "क्या वह गलती सच में आपसे हुई है?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          },
+          {
+            "name": "has_health_problem",
+            "kind": "bool",
+            "question_en": "Do you have strong pain, a high fever, or another health problem that needs a doctor?",
+            "question_hi": "क्या आपको तेज़ दर्द, तेज़ बुखार या कोई और तकलीफ है जिसके लिए डॉक्टर चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 12.19",
+            "BG 12.18"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "A grudge / मन में बैर (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "He who beareth no ill-will to any being, friendly and compassionate",
+          "label": "TEXT",
+          "ref": "BG 12.13"
+        },
+        "why": {
+          "text": "The ill will stays in your mind, and it takes your peace."
+        },
+        "how": {
+          "text": "Write what occurred. Then write one good thing that you can wish for this person."
+        },
+        "when": {
+          "text": "You cannot forgive a friend or a relative after a quarrel. झगड़े के बाद दोस्त या रिश्तेदार को माफ़ न कर पाएँ।"
+        },
+        "do": {
+          "text": "Let the ill will go. Wish the other person well, also if you keep a distance."
+        },
+        "do_not": {
+          "text": "Do not plan to take revenge."
+        },
+        "condition": {
+          "text": "You have ill will against a person."
+        },
+        "exception": {
+          "text": "If you are in danger, if a person harms you, or if you are ill, do not think first of forgiveness. Get help now: speak to a person whom you trust, to a doctor, or to an emergency service. If the person continues to harm you, make sure that you are safe first. खतरा हो, कोई आपको नुकसान पहुँचाए या तबीयत खराब हो, तो पहले अपनी सुरक्षा और सेहत देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति, डॉक्टर या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "holds_grudge",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "harm_continues",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "has_health_problem",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "holds_grudge",
+            "kind": "bool",
+            "question_en": "Do you have ill will against a person?",
+            "question_hi": "क्या आपके मन में किसी के लिए बैर है?"
+          },
+          {
+            "name": "harm_continues",
+            "kind": "bool",
+            "question_en": "Does this person continue to harm you?",
+            "question_hi": "क्या वह व्यक्ति अब भी आपको नुकसान पहुँचा रहा है?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          },
+          {
+            "name": "has_health_problem",
+            "kind": "bool",
+            "question_en": "Do you have strong pain, a high fever, or another health problem that needs a doctor?",
+            "question_hi": "क्या आपको तेज़ दर्द, तेज़ बुखार या कोई और तकलीफ है जिसके लिए डॉक्टर चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 12.13"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "A hard time / कठिन समय (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "they come and go, impermanent; endure them bravely",
+          "label": "TEXT",
+          "ref": "BG 2.14"
+        },
+        "why": {
+          "text": "Pleasure and pain come and go. This time will also change."
+        },
+        "how": {
+          "text": "Each day, do one small useful thing, and speak with one person whom you trust."
+        },
+        "when": {
+          "text": "You go through a loss, a failure, or a difficult time. नुकसान, असफलता या मुश्किल दौर से गुज़र रहे हों।"
+        },
+        "do": {
+          "text": "Keep your daily routine, and take one day at a time."
+        },
+        "do_not": {
+          "text": "Do not think that this time will always stay."
+        },
+        "condition": {
+          "text": "You go through a difficult time."
+        },
+        "exception": {
+          "text": "If you are in danger, if a person harms you, or if you are ill, do not only endure it. Get help now: speak to a person whom you trust, to a doctor, or to an emergency service. If you can remove the cause, remove the cause. Do not only endure it. खतरा हो, कोई आपको नुकसान पहुँचाए या तबीयत खराब हो, तो पहले अपनी सुरक्षा और सेहत देखें। अभी मदद लें: किसी भरोसेमंद व्यक्ति, डॉक्टर या आपातकालीन सेवा से बात करें।"
+        },
+        "condition_expr": {
+          "eq": [
+            "has_hard_time",
+            true
+          ]
+        },
+        "exception_expr": {
+          "any": [
+            {
+              "eq": [
+                "can_remove_cause",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "person_in_danger",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "someone_harms_me",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "has_health_problem",
+                true
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "has_hard_time",
+            "kind": "bool",
+            "question_en": "Do you go through a difficult time now?",
+            "question_hi": "क्या आप अभी कठिन समय से गुज़र रहे हैं?"
+          },
+          {
+            "name": "can_remove_cause",
+            "kind": "bool",
+            "question_en": "Can you remove the cause of the difficulty?",
+            "question_hi": "क्या आप इस परेशानी का कारण दूर कर सकते हैं?"
+          },
+          {
+            "name": "person_in_danger",
+            "kind": "bool",
+            "question_en": "Are you or another person in danger now?",
+            "question_hi": "क्या अभी आप या कोई और व्यक्ति खतरे में है?"
+          },
+          {
+            "name": "someone_harms_me",
+            "kind": "bool",
+            "question_en": "Does a person hurt you, force you, lock you in, or refuse you food?",
+            "question_hi": "क्या कोई आपको चोट पहुँचाता है, मजबूर करता है, बंद रखता है या खाना देने से मना करता है?"
+          },
+          {
+            "name": "has_health_problem",
+            "kind": "bool",
+            "question_en": "Do you have strong pain, a high fever, or another health problem that needs a doctor?",
+            "question_hi": "क्या आपको तेज़ दर्द, तेज़ बुखार या कोई और तकलीफ है जिसके लिए डॉक्टर चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.14"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Desire for more / और पाने की चाह (sample)",
+      "area": "gita_yoga",
+      "data": {
+        "rule_type": "CONDITIONAL",
+        "what": {
+          "text": "He attaineth Peace, into whom all desires flow as rivers flow into the ocean",
+          "label": "TEXT",
+          "ref": "BG 2.70"
+        },
+        "why": {
+          "text": "A new desire comes after each desire. So a purchase does not bring peace."
+        },
+        "how": {
+          "text": "Write three things that you have and that you use each day."
+        },
+        "when": {
+          "text": "You compare your things with the things of other persons, and you want to buy more. दूसरों से तुलना हो और और चीज़ें खरीदने का मन हो।"
+        },
+        "do": {
+          "text": "Wait for one week before you buy the thing. Then examine if you need it."
+        },
+        "do_not": {
+          "text": "Do not compare your life with the life of other persons."
+        },
+        "condition": {
+          "text": "You want a thing because other persons have it."
+        },
+        "exception": {
+          "text": "If you need food, clothes, or a home, get what you need."
+        },
+        "condition_expr": {
+          "eq": [
+            "wants_more",
+            true
+          ]
+        },
+        "exception_expr": {
+          "eq": [
+            "is_basic_need",
+            true
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "wants_more",
+            "kind": "bool",
+            "question_en": "Do you want a thing because other persons have it?",
+            "question_hi": "क्या आप कोई चीज़ इसलिए चाहते हैं कि वह दूसरों के पास है?"
+          },
+          {
+            "name": "is_basic_need",
+            "kind": "bool",
+            "question_en": "Is it a basic need, such as food, clothes, or a home?",
+            "question_hi": "क्या यह रोटी, कपड़ा या मकान जैसी बुनियादी ज़रूरत है?"
+          }
+        ],
+        "evidence": [
+          [
+            "BG 2.70"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Rule of three / त्रैराशिक (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "multiply the known result by the wanted quantity and divide by the known quantity",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 1"
+        },
+        "when": {
+          "text": "You know the cost of some things, and you want the cost of more things. कुछ चीज़ों का दाम पता हो और ज़्यादा चीज़ों का दाम चाहिए।"
+        },
+        "computable_id": "lilavati.rule_of_three@1",
+        "condition": {
+          "text": "You want to calculate a number. The result grows when the quantity grows."
+        },
+        "condition_expr": {
+          "all": [
+            {
+              "eq": [
+                "is_calculation",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "proportion",
+                "direct"
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "proportion",
+            "kind": "text",
+            "choices": [
+              "direct",
+              "inverse"
+            ],
+            "question_en": "If the first quantity grows, does the result grow (direct) or become smaller (inverse)?",
+            "question_hi": "पहली राशि बढ़ने पर फल बढ़ता है (direct) या घटता है (inverse)?"
+          },
+          {
+            "name": "known_quantity",
+            "kind": "number",
+            "question_en": "What is the known quantity?",
+            "question_hi": "ज्ञात राशि कितनी है?"
+          },
+          {
+            "name": "known_result",
+            "kind": "number",
+            "question_en": "What is the known result?",
+            "question_hi": "ज्ञात फल कितना है?"
+          },
+          {
+            "name": "wanted_quantity",
+            "kind": "number",
+            "question_en": "For which quantity do you want the result?",
+            "question_hi": "किस राशि के लिए फल चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 1"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Inverse rule of three / व्यस्त त्रैराशिक (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "multiply the known quantity by the known result and divide by the wanted quantity",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 2"
+        },
+        "when": {
+          "text": "You know the days that some workers need, and you want the days for more workers. कुछ मज़दूरों के दिन पता हों और ज़्यादा मज़दूरों के दिन चाहिए।"
+        },
+        "computable_id": "lilavati.inverse_rule_of_three@1",
+        "condition": {
+          "text": "You want to calculate a number. The result becomes smaller when the quantity grows."
+        },
+        "condition_expr": {
+          "all": [
+            {
+              "eq": [
+                "is_calculation",
+                true
+              ]
+            },
+            {
+              "eq": [
+                "proportion",
+                "inverse"
+              ]
+            }
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "proportion",
+            "kind": "text",
+            "choices": [
+              "direct",
+              "inverse"
+            ],
+            "question_en": "If the first quantity grows, does the result grow (direct) or become smaller (inverse)?",
+            "question_hi": "पहली राशि बढ़ने पर फल बढ़ता है (direct) या घटता है (inverse)?"
+          },
+          {
+            "name": "known_quantity",
+            "kind": "number",
+            "question_en": "What is the known quantity?",
+            "question_hi": "ज्ञात राशि कितनी है?"
+          },
+          {
+            "name": "known_result",
+            "kind": "number",
+            "question_en": "What is the known result?",
+            "question_hi": "ज्ञात फल कितना है?"
+          },
+          {
+            "name": "wanted_quantity",
+            "kind": "number",
+            "question_en": "For which quantity do you want the result?",
+            "question_hi": "किस राशि के लिए फल चाहिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 2"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Rule of five / पंचराशिक (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "multiply the known result by the two wanted quantities and divide by the two known quantities",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 3"
+        },
+        "when": {
+          "text": "The result depends on two quantities, for example machines and hours. फल दो राशियों पर निर्भर हो, जैसे मशीनें और घंटे।"
+        },
+        "computable_id": "lilavati.rule_of_five@1",
+        "condition": {
+          "text": "You want to calculate a number."
+        },
+        "condition_expr": {
+          "eq": [
+            "is_calculation",
+            true
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "known_a",
+            "kind": "number",
+            "question_en": "What is the first known quantity?",
+            "question_hi": "पहली ज्ञात राशि कितनी है?"
+          },
+          {
+            "name": "known_b",
+            "kind": "number",
+            "question_en": "What is the second known quantity?",
+            "question_hi": "दूसरी ज्ञात राशि कितनी है?"
+          },
+          {
+            "name": "known_result",
+            "kind": "number",
+            "question_en": "What is the known result?",
+            "question_hi": "ज्ञात फल कितना है?"
+          },
+          {
+            "name": "wanted_a",
+            "kind": "number",
+            "question_en": "What is the first wanted quantity?",
+            "question_hi": "पहली इच्छित राशि कितनी है?"
+          },
+          {
+            "name": "wanted_b",
+            "kind": "number",
+            "question_en": "What is the second wanted quantity?",
+            "question_hi": "दूसरी इच्छित राशि कितनी है?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 3"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Simple interest / साधारण ब्याज (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "multiply the principal by the rate and by the time. Then divide by one hundred.",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 4"
+        },
+        "when": {
+          "text": "You borrow or lend money at simple interest. साधारण ब्याज पर पैसे लिए या दिए हों।"
+        },
+        "computable_id": "lilavati.simple_interest@1",
+        "condition": {
+          "text": "You want to calculate a number."
+        },
+        "condition_expr": {
+          "eq": [
+            "is_calculation",
+            true
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "principal",
+            "kind": "number",
+            "question_en": "What is the principal?",
+            "question_hi": "मूलधन कितना है?"
+          },
+          {
+            "name": "rate_percent",
+            "kind": "number",
+            "question_en": "What is the rate in percent for one unit of time?",
+            "question_hi": "एक समय इकाई की दर कितने प्रतिशत है?"
+          },
+          {
+            "name": "time",
+            "kind": "number",
+            "question_en": "For how much time?",
+            "question_hi": "कितने समय के लिए?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 4"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Sum of a series / श्रेणी का योग (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "add the first and the last number. Multiply by the count of the numbers and take one half.",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 5"
+        },
+        "when": {
+          "text": "You save or count an amount that grows by equal steps. बचत या गिनती समान अंतर से बढ़ती हो।"
+        },
+        "computable_id": "lilavati.arithmetic_series_sum@1",
+        "condition": {
+          "text": "You want to calculate a number."
+        },
+        "condition_expr": {
+          "eq": [
+            "is_calculation",
+            true
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "first",
+            "kind": "number",
+            "question_en": "What is the first number?",
+            "question_hi": "पहली संख्या कितनी है?"
+          },
+          {
+            "name": "difference",
+            "kind": "number",
+            "question_en": "What is the equal step?",
+            "question_hi": "समान अंतर कितना है?"
+          },
+          {
+            "name": "count",
+            "kind": "number",
+            "question_en": "How many numbers are there?",
+            "question_hi": "कुल कितनी संख्याएँ हैं?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 5"
+          ]
+        ]
+      }
+    },
+    {
+      "label": "Area of a triangle / त्रिभुज का क्षेत्रफल (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "COMPUTABLE",
+        "what": {
+          "text": "multiply the base by the height. Then take one half.",
+          "label": "TEXT",
+          "ref": "Arithmetic sample 6"
+        },
+        "when": {
+          "text": "You want the area of a triangular garden or field. तिकोने बगीचे या खेत का क्षेत्रफल चाहिए।"
+        },
+        "computable_id": "lilavati.triangle_area@1",
+        "condition": {
+          "text": "You want to calculate a number."
+        },
+        "condition_expr": {
+          "eq": [
+            "is_calculation",
+            true
+          ]
+        },
+        "needed_facts": [
+          {
+            "name": "is_calculation",
+            "kind": "bool",
+            "question_en": "Do you want to calculate a number?",
+            "question_hi": "क्या आप कोई हिसाब लगाना चाहते हैं?"
+          },
+          {
+            "name": "base",
+            "kind": "number",
+            "question_en": "What is the base?",
+            "question_hi": "आधार कितना है?"
+          },
+          {
+            "name": "height",
+            "kind": "number",
+            "question_en": "What is the height?",
+            "question_hi": "ऊँचाई कितनी है?"
+          }
+        ],
+        "evidence": [
+          [
+            "Arithmetic sample 6"
+          ]
+        ]
+      }
+    }
+  ]
+}

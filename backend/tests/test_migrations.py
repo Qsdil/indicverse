@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import make_url
@@ -411,6 +412,7 @@ def test_the_dictionary_tables_go_up_down_and_up(empty_database):
 def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head):
     """The two branches start at 0018. Each old head can go to the one head."""
     engine = empty_database
+    head = ScriptDirectory(str(BACKEND_DIR / "migrations")).get_current_head()
 
     def state():
         with engine.connect() as connection:
@@ -426,12 +428,12 @@ def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head)
     _alembic(engine, "upgrade", old_head)
     assert state() == ([old_head], old_head == "0034", old_head == "0020")
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0043"], True, True)
+    assert state() == ([head], True, True)
     # A downgrade below the join removes only the join. The two old heads stay.
     _alembic(engine, "downgrade", old_head)
     assert state() == (["0020", "0034"], True, True)
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0043"], True, True)
+    assert state() == ([head], True, True)
 
 
 def test_the_issue_codes_column_goes_up_down_and_up(empty_database):
@@ -589,7 +591,7 @@ def test_the_safety_topics_go_up_down_and_up(empty_database):
     assert rules() == before
     with pytest.raises(DBAPIError, match="locked"), engine.begin() as connection:
         connection.execute(text("DELETE FROM safety_rules"))
-    _alembic(engine, "upgrade", "head")
+    _alembic(engine, "upgrade", "0042")
     assert rules() == after
 
 
@@ -610,3 +612,103 @@ def test_the_answers_go_up_down_and_up(empty_database):
     assert there() == (False, False)
     _alembic(engine, "upgrade", "head")
     assert there() == (True, True)
+
+
+def test_the_test_sets_go_up_down_and_up(empty_database):
+    engine = empty_database
+    names = {"test_sets", "test_cases", "test_runs", "test_results"}
+
+    def there():
+        return names & set(inspect(engine).get_table_names())
+
+    _alembic(engine, "upgrade", "0044")
+    assert there() == names
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO test_sets (id, name, version, kind, locked, label)"
+                " VALUES (gen_random_uuid(), 's', 1, 'engine', true, 'sample')"
+            )
+        )
+    # A locked set does not stop the downgrade.
+    _alembic(engine, "downgrade", "0043")
+    assert there() == set()
+    _alembic(engine, "upgrade", "head")
+    assert there() == names
+
+
+def test_the_new_wordings_of_abuse_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def rules():
+        with engine.connect() as connection:
+            query = "SELECT version, count(*) FROM safety_rules GROUP BY version"
+            return {version: count for version, count in connection.execute(text(query))}
+
+    _alembic(engine, "upgrade", "0044")
+    before = rules()
+    _alembic(engine, "upgrade", "0045")
+    after = rules()
+    assert set(after) == {1, 2, 3} and after[3] > 0
+    assert {version: after[version] for version in before} == before
+    with pytest.raises(DBAPIError, match="locked"), engine.begin() as connection:
+        connection.execute(text("DELETE FROM safety_rules"))
+    _alembic(engine, "downgrade", "0044")
+    assert rules() == before
+    _alembic(engine, "upgrade", "0045")
+    assert rules() == after
+
+
+def test_the_forge_drafts_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0046")
+    assert inspect(engine).has_table("forge_drafts", schema="personal")
+    _alembic(engine, "downgrade", "0045")
+    assert not inspect(engine).has_table("forge_drafts", schema="personal")
+    _alembic(engine, "upgrade", "head")
+    assert inspect(engine).has_table("forge_drafts", schema="personal")
+
+
+def test_the_passage_versions_of_a_forge_draft_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def there():
+        columns = inspect(engine).get_columns("forge_drafts", schema="personal")
+        return "passage_versions" in {column["name"] for column in columns}
+
+    _alembic(engine, "upgrade", "0047")
+    assert there()
+    _alembic(engine, "downgrade", "0046")
+    assert not there()
+    _alembic(engine, "upgrade", "0047")
+    assert there()
+
+
+def test_the_rule_updates_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0048")
+    assert inspect(engine).has_table("rule_updates")
+    _alembic(engine, "downgrade", "0047")
+    assert not inspect(engine).has_table("rule_updates")
+    _alembic(engine, "upgrade", "0048")
+    assert inspect(engine).has_table("rule_updates")
+
+
+def test_the_bin_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    tables = ("bin", "blocked_references", "notifications")
+
+    def there():
+        return [inspect(engine).has_table(name) for name in tables]
+
+    def functions():
+        query = text("SELECT count(*) FROM pg_proc WHERE proname LIKE 'purge%'")
+        with engine.connect() as connection:
+            return connection.execute(query).scalar_one()
+
+    _alembic(engine, "upgrade", "0049")
+    assert (there(), functions()) == ([True] * 3, 5)
+    _alembic(engine, "downgrade", "0048")
+    assert (there(), functions()) == ([False] * 3, 0)
+    _alembic(engine, "upgrade", "0049")
+    assert (there(), functions()) == ([True] * 3, 5)

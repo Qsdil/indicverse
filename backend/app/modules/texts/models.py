@@ -18,7 +18,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-TextStatus = Literal["draft", "approved", "rejected", "released", "replaced"]
+TextStatus = Literal["draft", "approved", "rejected", "released", "replaced", "deleted", "purged"]
+# A deleted text is in the bin. A purged text has no content.
+GONE_STATUSES = ("deleted", "purged")
 TextOrigin = Literal["etext", "ocr_a", "ocr_b", "edited"]
 
 

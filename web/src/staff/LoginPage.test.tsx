@@ -67,6 +67,18 @@ describe("LoginPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("We could not connect.");
   });
 
+  it("returns to the Ask page of a reader", async () => {
+    const reader = { body: { ...ME, roles: [{ role: "reader", area: null }] } };
+    stubApi({
+      me: [NOT_LOGGED_IN, NOT_LOGGED_IN, reader],
+      login: { body: { next: "done", csrf_token: "csrf-1" } },
+    });
+    const router = renderAt("/ask");
+    await logIn();
+    expect(await heading("Ask")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/ask");
+  });
+
   it("returns to the path that the user asked for", async () => {
     stubApi({
       me: [NOT_LOGGED_IN, NOT_LOGGED_IN, { body: { ...ME, totp_passed: false } }, { body: { ...ME, totp_passed: false } }, { body: ME }],

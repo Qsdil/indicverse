@@ -1,0 +1,29 @@
+.rule-lines {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.rule-lines dt {
+  font-weight: 700;
+}
+
+.rule-lines dd {
+  display: grid;
+  justify-items: start;
+  margin: 0;
+}
+
+.rule-line-text {
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.rule-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-weight: 700;
+}

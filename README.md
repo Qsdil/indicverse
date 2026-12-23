@@ -147,6 +147,45 @@ docker compose exec api python -m app.cli measure-semantic seed/semantic_set_sam
 
 The two commands need the embedding model. They stop with a message if it is not available.
 
+## Load the sample rules and run the test sets
+
+The sample has 8 rules for daily problems and 6 arithmetic rules. No expert examined them.
+Before the public uses the application, an expert must replace or approve each rule.
+
+1. Import and release the Gita sample. See "Import the sample".
+2. On the Register page, add a source with the code `ARITHMETIC-SAMPLE` and the area "Mathematics".
+   Use the title "Arithmetic sample (not a scripture)". Add an edition with the same code and title.
+3. Import `seed/arithmetic_sample.json` with `import-texts`. A reviewer approves it, and a
+   SuperAdmin releases it. The project wrote this text. It is not a scripture.
+4. Load the rules. They are drafts.
+
+   ```bash
+   docker compose exec api python -m app.cli load-rules seed/sample_rules.json --actor-email admin@example.org
+   ```
+
+5. Two different persons approve each rule. One of them is an expert in the area of the rule.
+   Then a SuperAdmin who is not the author releases the rules.
+6. Load the test sets. A set is locked after the load. A changed file gives a new version.
+
+   ```bash
+   docker compose exec api python -m app.cli load-test-set seed/sample_engine_set.json --name engine_sample --kind engine --actor-email admin@example.org
+   docker compose exec api python -m app.cli load-test-set seed/quote_set_sample.json --name quote_sample --kind quote --actor-email admin@example.org
+   ```
+
+7. Run a set.
+
+   ```bash
+   docker compose exec api python -m app.cli run-test-set engine_sample --path engine
+   docker compose exec api python -m app.cli run-test-set quote_sample
+   ```
+
+The paths `llm_alone` and `rag` give a comparison. Their answers are only for the staff.
+The option `--no-llm` runs the engine without the LLM. Do not compare this run with a run that had
+an LLM. The report has the id of the run. To open the area "Mathematics" for the public, a
+SuperAdmin sends the id of a passed run to `PUT /api/v1/areas/mathematics`.
+
+Write the commit of the code in `JG_GIT_VERSION` in the file `.env`. A test run keeps this value.
+
 ## Upload limits
 
 - The maximum size of a file is 200 MB.
@@ -295,6 +334,16 @@ Do not start the script again until the restore ends. This command shows the res
 docker compose exec db psql -U jg -d postgres \
   -c "SELECT pid FROM pg_stat_activity WHERE datname = 'jnana_restore'"
 ```
+
+If you use the optional Neo4j copy, fill it again after a restore. Until then, the copy can have items
+that the restored database does not have:
+
+```bash
+docker compose exec api python -m app.cli rebuild-graph
+```
+
+Run this command also at each start of the copy after a time without it. Without the copy, the worker
+deletes the waiting changes that are older than 7 days.
 
 During the restore, the disk must have space for a second copy of the database.
 You can restore a backup of an older version of the application. The api then updates the tables.

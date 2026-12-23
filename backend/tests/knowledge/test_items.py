@@ -63,6 +63,14 @@ def make(db, actor, type="rule", data=None, **fields):
     return create_item(db, type=type, data=data, actor=actor, **fields)
 
 
+def make_approved(db, actor, **fields):
+    """Make a personal rule with the approval that the Rule Forge gives."""
+    node = make(db, actor, library="personal", **fields)
+    node.status = "approved"
+    db.flush()
+    return node
+
+
 def review_of(db, node):
     return db.execute(
         select(ReviewItem).where(

@@ -27,7 +27,7 @@ from app.modules.engine.resolve import (
     resolve,
 )
 from app.modules.engine.router import QueryClass
-from app.modules.engine.select import cited_passages
+from app.modules.engine.select import PERSONAL_STATUSES, cited_passages
 from app.modules.engine.situation import FactQuestion, Facts, Language
 from app.modules.knowledge.models import ACTIVE_STATUSES, Node
 from app.modules.knowledge.types import NOT_STATED
@@ -206,9 +206,8 @@ class _Sources:
         ):
             return ["rule removed"]
         if node.library == "personal" and node.status not in (
-            "draft",
             "replaced",
-            *ACTIVE_STATUSES,
+            *PERSONAL_STATUSES,
         ):
             return ["rule removed"]
         marks: list[Mark] = []
@@ -281,6 +280,7 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
         library=node.library,
         outcome=check.outcome,
         trace=check.trace,
+        excluded=check.excluded,
         lines=sources.lines(node, RULE_LINES if complete else REASON_LINES),
         passages=sources.shown(ref),
         computed=check.computed,
@@ -290,11 +290,18 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
 
 
 def _statements(results: Sequence[RuleResult], language: Language) -> list[Statement]:
-    """Give the lines of the rules that apply, with the label and the sources of each line."""
+    """Give the lines of the rules that apply, with the label and the sources of each line.
+
+    The first lines are the exceptions that exclude a rule. For example, an exception can tell a
+    person in danger to get help (Ruling K52).
+    """
     found = []
-    for result in results:
-        if result.outcome != "applies" or "rule removed" in result.marks:
-            continue
+    shown = [
+        result
+        for result in sorted(results, key=lambda result: not result.excluded)
+        if (result.excluded or result.outcome == "applies") and "rule removed" not in result.marks
+    ]
+    for result in shown:
         shared = result.library == "shared"
         refs = {passage.item_id: passage.ref for passage in result.passages}
         if result.computed is not None:
@@ -306,7 +313,7 @@ def _statements(results: Sequence[RuleResult], language: Language) -> list[State
                     origin="rule",
                 )
             )
-        for name in STATEMENT_LINES:
+        for name in ("exception",) if result.excluded else STATEMENT_LINES:
             line = result.lines[name]
             if line.text in (NOT_STATED, REFERENCE_REMOVED):
                 continue
@@ -353,7 +360,7 @@ def build_answer(
 
     statements = _statements(results, decision.language)
     if decision.verdict == "no_rule":
-        statements = [Statement(text=NO_RULE, label="UNKNOWN", origin="engine")]
+        statements.insert(0, Statement(text=NO_RULE, label="UNKNOWN", origin="engine"))
     # The words of the LLM can come from each source that it saw.
     seen = {item_id for ref in decision.checks for item_id in ref.passages}
     removed = any("rule removed" in result.marks for result in results)
@@ -426,6 +433,15 @@ def save_answer(
     situation_id: uuid.UUID | None,
     path: str,
 ) -> uuid.UUID:
+    seen = {item_id for ref in decision.checks for item_id in ref.passages}
+    if decision.explanation and seen:
+        # A person can delete a source while the LLM writes. The words of the LLM must not stay
+        # then. The lock stops a delete until the end of this transaction.
+        query = public_passages(session).with_only_columns(Passage.item_id)
+        query = query.where(Passage.item_id.in_(seen)).order_by(Passage.item_id)
+        public = session.execute(query.with_for_update(read=True, of=Passage)).scalars()
+        if seen - set(public):
+            decision = decision.model_copy(update={"explanation": []})
     row = StoredAnswer(
         user_id=user_id,
         situation_id=situation_id,

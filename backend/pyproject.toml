@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.168.3",
     "httpx>=0.29.0",
     "indic-transliteration>=2.7.4",
+    "neo4j>=6.4.1",
     "numpy>=2.5.5",
     "opencv-python-headless>=5.1.0.95",
     "pgvector>=0.5.1",
@@ -36,7 +37,7 @@ dev = [
 testpaths = ["tests"]
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 pythonpath = ["."]
-markers = ["tesseract: the test needs the program tesseract. It runs in the Docker target test."]
+markers = ["tesseract: the test needs the program tesseract. It runs in the Docker target test.", "neo4j: the test needs an empty Neo4j server. It removes all the data."]
 
 [tool.ruff]
 line-length = 100

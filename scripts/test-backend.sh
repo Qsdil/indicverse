@@ -15,7 +15,7 @@ name_b="${base##*/}_b"
 
 # Part B has the files and the folders in this list. Each other test file goes to part A, so no
 # test is lost. The list gives the two parts almost the same time. Change it if one part becomes slow.
-part_b=" tests/quote/test_match.py tests/quote/test_parts.py tests/search tests/ocr tests/texts "
+part_b=" tests/quote/test_match.py tests/quote/test_parts.py tests/search tests/ocr tests/texts tests/testing tests/intake "
 
 a=()
 b=()
