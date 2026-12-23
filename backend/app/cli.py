@@ -16,6 +16,9 @@ from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.auth.service import create_user, normalize_email
 from app.modules.auth.totp import encrypt_secret
+from app.modules.jobs.service import enqueue
+from app.modules.knowledge.models import Node, NodeEmbedding
+from app.modules.knowledge.service import public_nodes
 from app.modules.ocr.benchmark import BenchmarkError, run_benchmark
 from app.modules.releases.signing import generate_key
 from app.modules.search.embed import Embedder, EmbedError, get_worker_embedder, load_model
@@ -186,6 +189,21 @@ def ocr_benchmark_command(directory: str) -> int:
     return 0
 
 
+def embed_nodes_command() -> int:
+    """Add a job for each public node with no embedding. The worker runs it."""
+    with Session(get_engine()) as session:
+        there = select(NodeEmbedding.version).where(
+            NodeEmbedding.node_item_id == Node.item_id, NodeEmbedding.version == Node.version
+        )
+        nodes = public_nodes(session).where(~there.exists()).order_by(Node.code)
+        items = [["node", str(n.item_id), n.version] for n in session.execute(nodes).scalars()]
+        if items:
+            enqueue(session, "embed_items", {"items": items})
+        session.commit()
+    print(f"The worker makes the embeddings of {len(items)} items.")
+    return 0
+
+
 def gen_signing_key() -> int:
     path = get_settings().signing_key_path
     try:
@@ -219,12 +237,15 @@ def main(argv: list[str] | None = None) -> int:
     dictionary.add_argument("--licence-note", required=True)
     dictionary.add_argument("--actor", required=True, help="the email of the actor")
     sub.add_parser("gen-signing-key")
+    sub.add_parser("embed-nodes", help="make the missing embeddings of the public items")
     sub.add_parser("ocr-benchmark").add_argument("directory")
     for name in MEASUREMENTS:
         sub.add_parser(name).add_argument("file")
     args = parser.parse_args(argv)
     if args.command == "gen-signing-key":
         return gen_signing_key()
+    if args.command == "embed-nodes":
+        return embed_nodes_command()
     if args.command == "ocr-benchmark":
         return ocr_benchmark_command(args.directory)
     if args.command == "import-dictionary":

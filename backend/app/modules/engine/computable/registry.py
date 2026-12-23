@@ -42,13 +42,19 @@ class ComputedResult:
 
 
 @dataclass(frozen=True)
-class _Rule:
+class ComputableRule:
+    id: str
+    version: int
     inputs: type[BaseModel]
     unit_note: str
     function: Callable[[Any], ComputedResult]
 
+    @property
+    def input_names(self) -> list[str]:
+        return list(self.inputs.model_fields)
 
-_RULES: dict[tuple[str, int], _Rule] = {}
+
+_RULES: dict[tuple[str, int], ComputableRule] = {}
 
 
 def computable(
@@ -59,10 +65,18 @@ def computable(
     def register(function: Callable[[Any], ComputedResult]) -> Callable[[Any], ComputedResult]:
         if (id, version) in _RULES:
             raise ValueError(f"The rule {id} version {version} is already registered.")
-        _RULES[(id, version)] = _Rule(inputs, unit_note, function)
+        _RULES[(id, version)] = ComputableRule(id, version, inputs, unit_note, function)
         return function
 
     return register
+
+
+def get_computable(reference: str) -> ComputableRule | None:
+    """Give the rule of `id` or `id@version`. A reference with no version means version 1."""
+    id, mark, version = reference.partition("@")
+    if mark and not re.fullmatch(r"[1-9][0-9]{0,8}", version):
+        return None
+    return _RULES.get((id, int(version) if mark else 1))
 
 
 def run_computable(id: str, version: int, facts: dict[str, Any]) -> ComputedResult | list[str]:
@@ -79,9 +93,13 @@ def run_computable(id: str, version: int, facts: dict[str, Any]) -> ComputedResu
         inputs = rule.inputs.model_validate(given)
     except ValidationError as error:
         # The message does not have the value, because it can be very long.
-        fields = ", ".join(str(item["loc"][0]) for item in error.errors())
-        raise AppError(422, "computable_bad_input", f"Incorrect value for: {fields}.") from error
+        fields = [str(item["loc"][0]) for item in error.errors()]
+        message = f"Incorrect value for: {', '.join(fields)}."
+        raise AppError(422, "computable_bad_input", message, {"fields": fields}) from error
     try:
         return rule.function(inputs)
     except ZeroDivisionError as error:
-        raise AppError(422, "computable_bad_input", "A divisor must not be zero.") from error
+        message = "A divisor must not be zero."
+        raise AppError(
+            422, "computable_bad_input", message, {"fields": rule.input_names}
+        ) from error

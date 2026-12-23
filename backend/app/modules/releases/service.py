@@ -251,7 +251,7 @@ def create_release(
     to_embed = [
         [item_type, str(row.item_id), row.version]
         for item_type, row, _ in selected
-        if item_type in ("passage", "translation")
+        if item_type in ("passage", "translation", "node")
     ]
     if to_embed:
         jobs.enqueue(session, "embed_items", {"items": to_embed})

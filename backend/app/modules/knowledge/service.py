@@ -1,11 +1,11 @@
 """Versioned knowledge items. A shared item follows the review and release of the texts."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import Select, Sequence, or_, select
+from sqlalchemy import Select, Sequence, and_, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -15,9 +15,10 @@ from app.errors import AppError
 from app.modules.audit.service import record
 from app.modules.auth.deps import user_roles
 from app.modules.auth.models import AREAS, ROLES, User
-from app.modules.engine.conditions import validate_expr
+from app.modules.engine.computable import get_computable
+from app.modules.engine.conditions import FactKind, used_kinds, validate_expr
 from app.modules.knowledge.models import ACTIVE_STATUSES, NODE_TYPES, Library, Node
-from app.modules.knowledge.types import DATA_MODELS, is_storable
+from app.modules.knowledge.types import DATA_MODELS, is_storable, rule_facts
 from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages
 from app.modules.review.models import ReviewItem
@@ -96,6 +97,10 @@ def _checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dic
         expr = getattr(model, name, None)
         if expr is not None:
             validate_expr(expr)
+    if getattr(model, "rule_type", None) == "COMPUTABLE" and not get_computable(
+        getattr(model, "computable_id", None) or ""
+    ):
+        raise AppError(422, "unknown_computable", "A COMPUTABLE rule needs a known computable_id.")
     result = model.model_dump(mode="json")
     wanted = set(_passage_ids(result))
     if wanted:
@@ -117,8 +122,46 @@ def _checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dic
     return result
 
 
+def _check_fact_kinds(session: Session, row: Node) -> None:
+    """Refuse a rule that gives a fact a different kind than its conditions or another rule."""
+    if row.type != "rule":
+        return
+    facts = {name: fact for name, fact in rule_facts(row.data).items() if fact is not None}
+    if not facts:
+        return
+
+    def compare(kinds: Iterable[tuple[str, FactKind]], place: str) -> None:
+        for name, kind in kinds:
+            if name in facts and facts[name].kind != kind:
+                raise AppError(
+                    422,
+                    "fact_kind_conflict",
+                    f"The fact '{name}' has the kind {facts[name].kind} here and the kind {kind}"
+                    f" in {place}. Use one kind or a different name.",
+                )
+
+    for field in ("condition_expr", "exception_expr"):
+        if row.data[field] is not None:
+            compare(used_kinds(row.data[field]), "a condition of this rule")
+    others = select(Node.code, Node.data).where(Node.type == "rule", Node.item_id != row.item_id)
+    if row.library == "personal":
+        # A personal rule does not show the drafts of the shared library.
+        others = others.where(
+            or_(
+                and_(Node.library == "shared", Node.status.in_(ACTIVE_STATUSES)),
+                Node.owner_id == row.owner_id,
+            )
+        )
+    else:
+        others = others.where(Node.library == "shared")
+    others = others.where(Node.status.not_in(("rejected", "replaced", "suspended")))
+    for code, data in session.execute(others.order_by(Node.code)):
+        compare([(n, f.kind) for n, f in rule_facts(data).items() if f is not None], code)
+
+
 def _add(session: Session, row: Node, actor: User, action: str, risk: str) -> Node:
     """Save the new version. Open its review, and write the audit row."""
+    _check_fact_kinds(session, row)
     session.add(row)
     session.flush()
     # A personal item is only for its owner. So it does not go into the review queue.

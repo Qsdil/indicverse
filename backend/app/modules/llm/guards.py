@@ -306,16 +306,26 @@ def _bad_parts(text: str, run: _Run, hindi: bool, allowed: list[str]) -> list[li
     return bad
 
 
-def guard_source_text(text: str, allowed: list[str]) -> GuardResult:
-    """Remove each quote of a source that is not a part of an allowed passage."""
-    text = unicodedata.normalize("NFC", text)
+def _quotes(text: str, allowed: list[str]) -> list[tuple[int, int]]:
+    """Give the place of each quote that is not a part of an allowed passage."""
     keys = [to_key(passage) for passage in dict.fromkeys(allowed)]
     hindi = any(match.group("dev") in _HINDI for match in _WORD.finditer(text))
-    spans = sorted(
+    return sorted(
         (words[0].start, words[-1].end)
         for run in _runs(text, hindi)
         for words in _bad_parts(text, run, hindi, keys)
     )
+
+
+def has_source_text(text: str) -> bool:
+    """Tell if a text has a quote of a source."""
+    return bool(_quotes(unicodedata.normalize("NFC", text), []))
+
+
+def guard_source_text(text: str, allowed: list[str]) -> GuardResult:
+    """Remove each quote of a source that is not a part of an allowed passage."""
+    text = unicodedata.normalize("NFC", text)
+    spans = _quotes(text, allowed)
     kept, removed, position = [], [], 0
     for start, end in spans:
         part = text[start:end]

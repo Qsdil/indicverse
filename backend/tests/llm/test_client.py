@@ -11,6 +11,7 @@ from app.modules.llm.client import (
     LlmUnavailable,
     OllamaLlm,
     Prompt,
+    StopAfterFailure,
     load_prompt,
 )
 
@@ -122,3 +123,21 @@ def test_the_settings_have_the_model_and_the_time_limit(monkeypatch):
     monkeypatch.delenv("JG_LLM_TIMEOUT", raising=False)
     settings = Settings(signing_key_path="unused")
     assert (settings.llm_model, settings.llm_timeout) == ("qwen3:1.7b", 60)
+
+
+def test_after_a_stopped_service_the_next_calls_do_not_wait():
+    # One answer needs some calls. Each call to a slow service would wait for the time limit.
+    fake = FakeLlm([LlmUnavailable("too slow")])
+    llm = StopAfterFailure(fake)
+    with pytest.raises(LlmUnavailable, match="too slow"):
+        llm.complete_text(PROMPT, {})
+    with pytest.raises(LlmUnavailable):
+        llm.complete_json(PROMPT, {}, Colour)
+    assert len(fake.calls) == 1
+
+
+def test_a_bad_answer_does_not_stop_the_next_calls():
+    llm = StopAfterFailure(FakeLlm(["", "", {"colour": "red"}]))
+    with pytest.raises(LlmBadOutput):
+        llm.complete_text(PROMPT, {})
+    assert llm.complete_json(PROMPT, {}, Colour) == Colour(colour="red")

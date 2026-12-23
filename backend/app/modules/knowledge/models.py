@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -88,3 +89,13 @@ class Link(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class NodeEmbedding(Base):
+    """The embedding of one released node version. The embed job writes it."""
+
+    __tablename__ = "node_embeddings"
+
+    node_item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(1024))

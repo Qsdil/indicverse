@@ -126,6 +126,12 @@ Three different persons must import, approve, and release a text.
 
 The public page then finds the verses. The worker makes the embeddings after the release.
 
+To use the full Gita, import `seed/gita_full.json` in place of the sample. It has 700 verses in
+18 chapters, with the translation by Annie Besant (1922). Use the edition code `BG-BESANT-1922`
+in step 2. Do not import the two files into one system, because each sample verse then shows two
+times. The field `licence_note` in the file gives the sources and the licence. Make sure that the
+licence is correct for your country before you publish the text.
+
 To measure the quality of the Quote Checker, run the sample quote set:
 
 ```bash

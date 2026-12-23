@@ -426,12 +426,12 @@ def test_a_database_at_an_old_head_goes_up_down_and_up(empty_database, old_head)
     _alembic(engine, "upgrade", old_head)
     assert state() == ([old_head], old_head == "0034", old_head == "0020")
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0039"], True, True)
+    assert state() == (["0043"], True, True)
     # A downgrade below the join removes only the join. The two old heads stay.
     _alembic(engine, "downgrade", old_head)
     assert state() == (["0020", "0034"], True, True)
     _alembic(engine, "upgrade", "head")
-    assert state() == (["0039"], True, True)
+    assert state() == (["0043"], True, True)
 
 
 def test_the_issue_codes_column_goes_up_down_and_up(empty_database):
@@ -519,3 +519,94 @@ def test_the_links_table_goes_up_down_and_up(empty_database):
         assert connection.execute(text(query)).scalars().all() == ["node"]
     _alembic(engine, "upgrade", "head")
     assert "links" in inspect(engine).get_table_names()
+
+
+def test_the_selection_tables_go_up_down_and_up(empty_database):
+    engine = empty_database
+    _alembic(engine, "upgrade", "0039")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO nodes (item_id, type, code, label, data, area, created_by)"
+                " SELECT gen_random_uuid(), 'rule', 'RULE-1', 'Kṛṣṇa', jsonb_build_object("
+                "'what', jsonb_build_object('text', 'Not stated'),"
+                "'do', jsonb_build_object('text', 'Act Now')), 'gita_yoga', id FROM users"
+            )
+        )
+
+    def state():
+        tables = set(inspect(engine).get_table_names())
+        with engine.connect() as connection:
+            query = "SELECT count(*) FROM adapt_params WHERE name LIKE 'rank.%'"
+            params = connection.execute(text(query)).scalar_one()
+        return {"area_settings", "node_embeddings"} <= tables, params
+
+    _alembic(engine, "upgrade", "0040")
+    assert state() == (True, 3)
+    with engine.connect() as connection:
+        key = connection.execute(text("SELECT search_key FROM nodes")).scalar_one()
+    # The rows of before get a key. It has no marks, and no "Not stated".
+    assert key.split() == ["krsna", "act", "now"]
+    _alembic(engine, "downgrade", "0039")
+    assert state() == (False, 0)
+    _alembic(engine, "upgrade", "head")
+    assert state() == (True, 3)
+
+
+def test_the_situations_table_goes_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def there():
+        return "situations" in inspect(engine).get_table_names(schema="personal")
+
+    _alembic(engine, "upgrade", "0041")
+    assert there()
+    _alembic(engine, "downgrade", "0040")
+    assert not there()
+    _alembic(engine, "upgrade", "head")
+    assert there()
+
+
+def test_the_safety_topics_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def rules():
+        with engine.connect() as connection:
+            query = "SELECT version, count(*) FROM safety_rules GROUP BY version"
+            return {version: count for version, count in connection.execute(text(query))}
+
+    _alembic(engine, "upgrade", "0041")
+    before = rules()
+    assert set(before) == {1}
+    _alembic(engine, "upgrade", "0042")
+    after = rules()
+    assert set(after) == {1, 2} and after[1] == before[1]
+    # The table is locked again.
+    with pytest.raises(DBAPIError, match="locked"), engine.begin() as connection:
+        connection.execute(text("DELETE FROM safety_rules"))
+    _alembic(engine, "downgrade", "0041")
+    assert rules() == before
+    with pytest.raises(DBAPIError, match="locked"), engine.begin() as connection:
+        connection.execute(text("DELETE FROM safety_rules"))
+    _alembic(engine, "upgrade", "head")
+    assert rules() == after
+
+
+def test_the_answers_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def there():
+        inspector = inspect(engine)
+        personal = inspector.get_table_names(schema="personal")
+        return "answers" in personal, "answer_paths" in inspector.get_table_names()
+
+    _alembic(engine, "upgrade", "0043")
+    assert there() == (True, True)
+    with engine.connect() as connection:
+        paths = connection.execute(text("SELECT name, enabled FROM answer_paths")).all()
+    assert paths == [("engine", True)]
+    _alembic(engine, "downgrade", "0042")
+    assert there() == (False, False)
+    _alembic(engine, "upgrade", "head")
+    assert there() == (True, True)

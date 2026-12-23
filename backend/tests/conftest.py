@@ -10,6 +10,7 @@ os.environ.setdefault("JG_SECRET_KEY", "test-secret-key-not-for-production")
 os.environ.setdefault("JG_OLLAMA_URL", "http://127.0.0.1:9")
 
 import uuid
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -104,12 +105,18 @@ def fixed_window(monkeypatch):
 TEST_PASSWORD = "test-password-12345"
 
 
+@cache
+def _test_password_hash() -> str:
+    """Hash TEST_PASSWORD one time for each test run, because each hash is slow."""
+    return hash_password(TEST_PASSWORD)
+
+
 def make_user(db, role, area=None, totp=False) -> User:
     """Add an active user with one role. The password is TEST_PASSWORD."""
     user = User(
         email=f"{role}-{uuid.uuid4().hex[:8]}@example.org",
         display_name=f"Test {role}",
-        password_hash=hash_password(TEST_PASSWORD),
+        password_hash=_test_password_hash(),
         totp_enabled=totp,
         is_active=True,
     )

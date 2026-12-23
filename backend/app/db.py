@@ -80,6 +80,12 @@ async def quote_slot(request: Request) -> AsyncIterator[None]:
         yield
 
 
+async def ask_slot(request: Request) -> AsyncIterator[None]:
+    """Let the slow answers with an LLM use only some of the slots, as in quote_slot."""
+    async with request.app.state.ask_slots:
+        yield
+
+
 def get_session(slot: None = Depends(request_slot, scope="function")) -> Iterator[Session]:
     """Give one Session for one request. Commit on success, roll back on error."""
     with Session(get_engine()) as session:

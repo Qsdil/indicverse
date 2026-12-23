@@ -5,7 +5,14 @@ import pytest
 from app.errors import AppError
 from app.modules.engine.conditions import evaluate, validate_expr
 
+
 # One leaf for each value: "t" is true, "f" is false, "u" is unknown (the fact is missing).
+@pytest.fixture(autouse=True)
+def clean_rate_counters():
+    """Replace the fixture of tests/conftest.py. These tests need no database."""
+    yield
+
+
 LEAVES = {
     "true": {"exists": "a"},
     "false": {"exists": "nothing"},
@@ -309,3 +316,8 @@ def test_a_long_in_list_is_rejected():
     with pytest.raises(AppError) as error:
         validate_expr({"in": ["fact", list(range(201))]})
     assert error.value.code == "invalid_condition"
+
+
+def test_the_trace_has_the_expected_value():
+    expr = {"all": [{"gt": ["age", 18]}, {"in": ["role", ["a", "b"]]}, {"exists": "age"}]}
+    assert [step.expected for step in evaluate(expr, {}).trace] == [18, ["a", "b"], None]

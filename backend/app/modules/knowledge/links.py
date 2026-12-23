@@ -170,7 +170,8 @@ def new_link_version(
 ) -> Link:
     """Add a new draft version with all the fields. base_version is the version that changed.
 
-    A released version stays public. An open draft gets the status replaced.
+    The two ends of a link stay the same in all its versions. A released version stays public.
+    An open draft gets the status replaced.
     """
     latest = session.execute(
         select(Link).where(Link.item_id == item_id).order_by(Link.version.desc()).limit(1)
@@ -180,6 +181,8 @@ def new_link_version(
     stale = AppError(409, "stale_version", "A newer version of this link exists.")
     if base_version != latest.version:
         raise stale
+    if (fields["from_item_id"], fields["to_item_id"]) != (latest.from_item_id, latest.to_item_id):
+        raise AppError(422, "link_ends_changed", "The two ends of a link cannot change.")
     values, risk, area = _checked(session, item_id, **fields)
     review = session.execute(
         select(ReviewItem)
@@ -199,6 +202,18 @@ def new_link_version(
         if review.status == "open":
             review.status = latest.status = "replaced"
             replaced = review
+    released_risk = session.execute(
+        select(ReviewItem.risk)
+        .join(Link, (Link.item_id == ReviewItem.item_id) & (Link.version == ReviewItem.version))
+        .where(
+            ReviewItem.item_type == "link",
+            Link.item_id == item_id,
+            Link.status.in_(ACTIVE_STATUSES),
+        )
+    ).scalars()
+    # The risk is never lower than the risk of the released version.
+    if "high" in released_risk:
+        risk = "high"
     row = Link(
         item_id=item_id,
         version=latest.version + 1,
@@ -228,14 +243,19 @@ def new_link_version(
 
 
 def links_of(session: Session, node_item_id: uuid.UUID) -> list[Link]:
-    """Give each version of the links that have the item at one end. This is for staff."""
+    """Give each version of the links that have the item at one end. The newest come first.
+
+    This is for staff.
+    """
     touching = select(Link.item_id).where(
         or_(Link.from_item_id == node_item_id, Link.to_item_id == node_item_id)
     )
     query = select(Link).where(Link.item_id.in_(touching))
     return list(
         session.execute(
-            query.order_by(Link.created_at, Link.item_id, Link.version).limit(LINK_LIMIT)
+            query.order_by(Link.created_at.desc(), Link.item_id, Link.version.desc()).limit(
+                LINK_LIMIT
+            )
         ).scalars()
     )
 

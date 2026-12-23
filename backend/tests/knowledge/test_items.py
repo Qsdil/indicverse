@@ -229,12 +229,15 @@ def test_the_signature_covers_the_content_of_a_node(db, author, reviewer, expert
     assert manifest["items"][0]["content_sha256"] == digest
 
 
-def test_a_release_of_a_node_queues_no_embedding_and_the_job_does_not_fail(
+def test_a_release_of_a_node_queues_its_embedding_and_the_job_does_not_fail(
     db, author, reviewer, expert, releaser
 ):
     node = published(db, author, reviewer, expert, releaser)
-    assert list(db.execute(select(Job).where(Job.type == "embed_items")).scalars()) == []
-    embed_items(db, {"items": [["node", str(node.item_id), 1]]}, FakeEmbedder())
+    job = db.execute(select(Job).where(Job.type == "embed_items")).scalar_one()
+    assert job.payload == {"items": [["node", str(node.item_id), 1]]}
+    embed_items(db, job.payload, FakeEmbedder())
+    # An item that is not found does not stop the job.
+    embed_items(db, {"items": [["node", str(node.item_id), 9]]}, FakeEmbedder())
 
 
 @pytest.mark.parametrize("change", ["data", "label", "code", "area", "type", "library"])
@@ -504,3 +507,87 @@ def test_the_review_answer_of_a_node_has_its_data(client, db, author, reviewer):
     login_as(client, reviewer)
     shown = client.get(f"/api/v1/review/{item.id}").json()["text"]
     assert shown["data"] == node.data
+
+
+def needs(*facts, **fields):
+    return rule_data(needed_facts=list(facts), **fields)
+
+
+AGE = {"name": "age", "kind": "number"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        needs({"name": "age", "kind": "text"}),
+        needs({"name": "age", "kind": "bool"}),
+        # The condition gives the kind.
+        rule_data(condition_expr={"eq": ["age", "old"]}),
+        rule_data(exception_expr={"not": {"in": ["age", [True]]}}),
+    ],
+)
+def test_two_rules_cannot_give_one_fact_two_kinds(db, author, data):
+    first = make(db, author, data=needs(AGE))
+    with pytest.raises(AppError) as error:
+        make(db, author, data=data)
+    assert (error.value.status, error.value.code) == (422, "fact_kind_conflict")
+    assert "'age'" in error.value.message and first.code in error.value.message
+    other = make(db, author, data=needs("height"))
+    assert error_code(lambda: new_version(db, other.item_id, 1, data, author, None)) == (
+        422,
+        "fact_kind_conflict",
+    )
+    # The same kind, and a name with no kind, are good. A new version can change its own kind.
+    make(db, author, data=needs(AGE, "height"))
+    make(db, author, data=needs("age"))
+
+
+def test_a_rule_can_change_the_kind_that_only_it_uses(db, author):
+    rule = make(db, author, data=needs(AGE))
+    changed = new_version(db, rule.item_id, 1, needs({"name": "age"}), author, None)
+    assert changed.version == 2
+
+
+def test_one_rule_cannot_give_one_fact_two_kinds(db, author):
+    data = needs(AGE, condition_expr={"eq": ["age", "old"]})
+    assert error_code(lambda: make(db, author, data=data)) == (422, "fact_kind_conflict")
+
+
+def test_a_personal_rule_of_another_user_does_not_give_a_conflict(db, author):
+    other = make_user(db, "developer", totp=True)
+    make(db, other, data=needs(AGE), library="personal")
+    text_age = needs({"name": "age", "kind": "text"})
+    make(db, author, data=text_age, library="personal")
+    make(db, author, data=text_age)
+
+
+@pytest.mark.parametrize("computable_id", [None, "lilavati.unknown", "lilavati.triangle_area@9"])
+def test_a_computable_rule_needs_a_known_function(db, author, computable_id):
+    data = rule_data(computable_id=computable_id) | {"rule_type": "COMPUTABLE"}
+    assert error_code(lambda: make(db, author, data=data)) == (422, "unknown_computable")
+    data["computable_id"] = "lilavati.triangle_area@1"
+    assert make(db, author, data=data).data["computable_id"] == "lilavati.triangle_area@1"
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        {"any": [{"eq": ["x", 1]}, {"eq": ["x", "one"]}]},
+        {"all": [{"gt": ["x", 1]}, {"not": {"eq": ["x", True]}}]},
+        {"in": ["x", [1, "one"]]},
+    ],
+)
+def test_one_expression_cannot_give_one_fact_two_kinds(db, author, expr):
+    # The engine permits one kind for a fact. It would refuse a good value and ask with no end.
+    for field in ("condition_expr", "exception_expr"):
+        data = rule_data(**{field: expr})
+        assert error_code(lambda data=data: make(db, author, data=data)) == (
+            422,
+            "fact_kind_conflict",
+        )
+
+
+def test_a_fact_name_in_a_condition_has_the_limit_of_a_needed_fact(db, author):
+    data = rule_data(condition_expr={"eq": ["a" * 201, 1]})
+    assert error_code(lambda: make(db, author, data=data)) == (422, "invalid_condition")
+    make(db, author, data=rule_data(condition_expr={"eq": ["a" * 200, 1]}))

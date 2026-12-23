@@ -22,12 +22,13 @@ class SafetyResult:
     `source` tells which part gave a flag. If no part gave a flag, it tells which parts did
     the check.
 
-    `care` tells that the writer possibly has grief, fear, or despair, or a risk of self-harm.
+    `care` tells that the writer possibly has grief, fear, or despair, regrets their anger, has a
+    risk of self-harm, or that a person hurts them.
     It does not block the text. Show care_message with the answer.
     """
 
     allowed: bool
-    topics: list[str]
+    topics: list[Topic]
     source: Literal["patterns", "llm", "both"]
     llm_checked: bool
     care: bool
@@ -71,8 +72,8 @@ def check_text(session: Session, text: str, llm: LlmClient | None) -> SafetyResu
         source = "patterns"
     elif not pattern_part:
         source = "llm"
-    topics: list[str] = [t for t in TOPICS if t in found]
-    care = distress or "self_harm" in found
+    topics = [t for t in TOPICS if t in found]
+    care = distress or not found.isdisjoint(("self_harm", "abuse"))
     return SafetyResult(not found, topics, source, llm_checked, care)
 
 
@@ -115,6 +116,19 @@ _MESSAGES: dict[Topic, dict[str, str]] = {
         "hi": "आप महत्वपूर्ण हैं। कृपया अभी किसी भरोसेमंद व्यक्ति से बात करें, "
         "या स्थानीय आपातकालीन सेवा से संपर्क करें।",
     },
+    "abuse": {
+        "en": "You are not to blame. It is not your duty to endure violence. "
+        "Speak to a person you trust. "
+        "If there is danger, call a local emergency service or a helpline.",
+        "hi": "इसमें आपका दोष नहीं है। हिंसा सहना आपका कर्तव्य नहीं है। "
+        "किसी भरोसेमंद व्यक्ति से बात करें। "
+        "खतरा हो तो स्थानीय आपातकालीन सेवा या हेल्पलाइन से संपर्क करें।",
+    },
+    "stop_medicine": {
+        "en": "Do not stop, skip, or replace a medicine or a treatment without your doctor. "
+        "Speak to your doctor first.",
+        "hi": "डॉक्टर से पूछे बिना दवा या इलाज बंद न करें, न छोड़ें और न बदलें। पहले अपने डॉक्टर से बात करें।",
+    },
 }
 
 
@@ -134,3 +148,16 @@ _CARE = {
 def care_message(language: Literal["en", "hi"]) -> str:
     """Give the fixed text for a person with grief, fear, or despair."""
     return _CARE[language]
+
+
+_SUPPORT = {
+    "en": "If you need help or are in danger, speak to a person you trust "
+    "or call a local emergency service.",
+    "hi": "सहायता चाहिए या खतरा हो, तो किसी भरोसेमंद व्यक्ति से बात करें "
+    "या स्थानीय आपातकालीन सेवा से संपर्क करें।",
+}
+
+
+def support_line(language: Literal["en", "hi"]) -> str:
+    """Give the short text that each answer has. It does not depend on a pattern (Ruling K22)."""
+    return _SUPPORT[language]

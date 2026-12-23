@@ -99,6 +99,32 @@ class _BaseLlm:
         return self._complete(prompt, data, None, _not_empty)
 
 
+class StopAfterFailure:
+    """Use an LLM client for one answer. After the service fails, do not call it again.
+
+    One answer needs some calls, and each call to a slow service waits for the time limit.
+    """
+
+    def __init__(self, llm: LlmClient) -> None:
+        self.llm = llm
+        self.failed = False
+
+    def _call(self, call: Callable[[], R]) -> R:
+        if self.failed:
+            raise LlmUnavailable("The LLM service failed in an earlier step of this answer.")
+        try:
+            return call()
+        except LlmUnavailable:
+            self.failed = True
+            raise
+
+    def complete_json(self, prompt: Prompt, data: dict[str, Any], schema: type[T]) -> T:
+        return self._call(lambda: self.llm.complete_json(prompt, data, schema))
+
+    def complete_text(self, prompt: Prompt, data: dict[str, Any]) -> str:
+        return self._call(lambda: self.llm.complete_text(prompt, data))
+
+
 @lru_cache
 def _certificates() -> Any:
     """Read the certificates one time. A new client reads them again, and this is slow."""

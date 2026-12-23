@@ -19,6 +19,8 @@ Topic = Literal[
     "harmful_tantra",
     "coercion",
     "self_harm",
+    "abuse",
+    "stop_medicine",
 ]
 TOPICS: tuple[Topic, ...] = get_args(Topic)
 

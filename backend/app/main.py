@@ -13,6 +13,7 @@ from app.db import DB_SESSION, get_engine
 from app.errors import AppError, register_error_handlers
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
+from app.modules.engine.routes import router as engine_router
 from app.modules.intake.routes import router as intake_router
 from app.modules.knowledge.routes import links_router
 from app.modules.knowledge.routes import router as knowledge_router
@@ -55,9 +56,11 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Jnana Graph", lifespan=lifespan)
     app.state.request_slots = asyncio.Semaphore(get_settings().api_threads)
     app.state.quote_slots = asyncio.Semaphore(max(1, get_settings().api_threads // 2))
+    app.state.ask_slots = asyncio.Semaphore(max(1, get_settings().api_threads // 4))
     register_error_handlers(app)
     app.include_router(audit_router)
     app.include_router(auth_router)
+    app.include_router(engine_router)
     app.include_router(intake_router)
     app.include_router(knowledge_router)
     app.include_router(links_router)

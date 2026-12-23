@@ -23,8 +23,10 @@ MAX_DEPTH = 10
 MAX_PARTS = 200
 # A longer list in `in` uses much CPU time.
 MAX_IN_ITEMS = 200
+MAX_FACT_NAME = 200
 
 Value = Literal["true", "false", "unknown"]
+FactKind = Literal["text", "number", "bool"]
 
 _NOT: dict[Value, Value] = {"true": "false", "false": "true", "unknown": "unknown"}
 _LEAF_OPS = {"eq", "in", "lt", "gt", "exists"}
@@ -37,6 +39,7 @@ class TraceStep:
 
     `path` is the place of the comparison in the expression, for example `all[1].not`.
     The path of an expression that is one comparison is an empty string.
+    `expected` is the value in the expression. `exists` has no such value.
     `reason` is `fact_missing` or `type_mismatch` when the value is `unknown`. Else it is None.
     """
 
@@ -45,6 +48,7 @@ class TraceStep:
     fact: str
     value: Value
     reason: str | None = None
+    expected: Any = None
 
 
 @dataclass
@@ -142,9 +146,41 @@ def _validate(expr: Any, path: str, depth: int, count: list[int]) -> None:
         raise _fail(path, f"the operator '{op}' is not known")
 
 
+def used_kinds(expr: dict[str, Any]) -> list[tuple[str, FactKind]]:
+    """Give each fact and the kind of each value that a valid expression compares with it.
+
+    `exists` needs no kind.
+    """
+    ((op, arg),) = expr.items()
+    if op in _LIST_OPS:
+        return [pair for item in arg for pair in used_kinds(item)]
+    if op == "not":
+        return used_kinds(arg)
+    if op == "exists":
+        return []
+    name, wanted = arg
+    found: list[tuple[str, FactKind]] = []
+    for value in wanted if op == "in" else [wanted]:
+        if isinstance(value, bool):
+            found.append((name, "bool"))
+        else:
+            found.append((name, "text" if isinstance(value, str) else "number"))
+    return found
+
+
+def fact_kinds(expr: dict[str, Any]) -> dict[str, FactKind]:
+    """Give the kind that a valid expression needs for each fact. The first value decides."""
+    found: dict[str, FactKind] = {}
+    for name, kind in used_kinds(expr):
+        found.setdefault(name, kind)
+    return found
+
+
 def _check_fact(name: Any, path: str) -> None:
     if not isinstance(name, str) or not name:
         raise _fail(path, "a fact name must be a string that is not empty")
+    if len(name) > MAX_FACT_NAME:
+        raise _fail(path, f"a fact name has more than {MAX_FACT_NAME} characters")
 
 
 def evaluate(expr: Any, facts: dict[str, Any]) -> Outcome:
@@ -213,5 +249,5 @@ def _eval(expr: dict[str, Any], facts: dict[str, Any], path: str, outcome: Outco
         value = "true" if fact < wanted else "false"
     else:
         value = "true" if fact > wanted else "false"
-    outcome.trace.append(TraceStep(path, op, name, value, reason))
+    outcome.trace.append(TraceStep(path, op, name, value, reason, wanted))
     return value

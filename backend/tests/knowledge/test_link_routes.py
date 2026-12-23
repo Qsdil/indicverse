@@ -5,11 +5,13 @@ import pytest
 from sqlalchemy import select
 
 from app.modules.audit.models import AuditEntry
+from app.modules.knowledge import links
+from app.modules.knowledge.links import new_link_version
 from app.modules.review.models import ReviewItem
 from app.modules.review.service import authors, decide
 from tests.conftest import login_as, make_user
 from tests.knowledge.test_items import author, expert, make, releaser, reviewer
-from tests.knowledge.test_links import link_review, people, public_link_ids, publish, words
+from tests.knowledge.test_links import link, link_review, people, public_link_ids, publish, words
 
 
 def body(words, **fields):
@@ -105,7 +107,6 @@ def test_a_new_version_cannot_be_a_copy_of_a_different_link(client, headers, wor
 def test_a_released_link_gets_a_new_version_and_the_author_of_a_draft_stays_one(
     client, db, author, headers, words, people
 ):
-    from app.modules.knowledge.links import new_link_version
     from app.modules.knowledge.models import Link
 
     first = post(client, headers, body(words)).json()
@@ -136,3 +137,48 @@ def test_staff_see_the_links_of_an_item(client, db, author, headers, words):
         assert [link["item_id"] for link in shown["links"]] == [made["item_id"]]
     third = make(db, author, type="word")
     assert client.get(f"/api/v1/knowledge/{third.code}").json()["links"] == []
+
+
+def test_the_ends_of_a_link_stay_the_same(client, db, author, headers, words):
+    first = post(client, headers, body(words)).json()
+    third = make(db, author, type="word")
+    for ends in ((words[0], third), (third, words[1]), words[::-1]):
+        data = body(ends, base_version=1, reason="Other ends")
+        assert refused(post(client, headers, data, first["item_id"])) == (422, "link_ends_changed")
+
+
+def test_a_new_version_keeps_the_high_risk_of_the_released_version(db, author, words, people):
+    """Two words give a normal risk. An expert made this review a high risk."""
+    row = link(db, author, *words, type="supports")
+    _review(db, row).risk = "high"
+    _review(db, row).required_approvals = 2
+    publish(db, [*words, row], people)
+    assert row.status == "released"
+    ends = {"from_item_id": words[0].item_id, "to_item_id": words[1].item_id}
+    second = new_link_version(db, row.item_id, 1, author, "Change", type="mentions", **ends)
+    third = new_link_version(db, row.item_id, 2, author, "Again", type="mentions", **ends)
+    for version in (second, third):
+        review = _review(db, version)
+        assert (review.risk, review.required_approvals) == ("high", 2)
+
+
+def test_a_change_of_the_type_of_a_rule_link_keeps_two_approvals(db, author, people):
+    rules = [make(db, author) for _ in range(2)]
+    row = link(db, author, *rules, type="exception_to")
+    publish(db, [*rules, row], people)
+    ends = {"from_item_id": rules[0].item_id, "to_item_id": rules[1].item_id}
+    second = new_link_version(db, row.item_id, 1, author, "Change", type="mentions", **ends)
+    assert (second.type, _review(db, second).required_approvals) == ("mentions", 2)
+
+
+def test_the_newest_links_come_first(db, author, words, monkeypatch):
+    first = link(db, author, *words)
+    ends = {"from_item_id": words[0].item_id, "to_item_id": words[1].item_id}
+    new_link_version(db, first.item_id, 1, author, "Change", type="supports", **ends)
+    last = link(db, author, *words)
+    monkeypatch.setattr(links, "LINK_LIMIT", 2)
+    shown = links.links_of(db, words[0].item_id)
+    assert [(row.item_id, row.version) for row in shown] == [
+        (last.item_id, 1),
+        (first.item_id, 2),
+    ]

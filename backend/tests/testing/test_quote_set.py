@@ -13,6 +13,8 @@ from app.modules.jobs.models import Job
 from app.modules.search.embed import EmbedError, FakeEmbedder, OllamaEmbedder, embed_items
 from app.modules.testing.quote_set import run_quote_set
 from app.modules.testing.semantic import measure_semantic
+from app.modules.texts.importer import ImportBody
+from seed.fetch_sample import CHAPTERS
 from tests.conftest import publish_fixture
 
 SEED = Path(__file__).resolve().parent.parent.parent / "seed"
@@ -48,6 +50,22 @@ def test_gita_sample_is_complete():
     assert [t["ref"] for t in data["translations"]] == expected
     assert data["label"] == "sample"
     assert data["source_url"] and data["retrieved_at"] and data["licence_note"]
+
+
+def test_full_gita_is_complete_and_can_be_imported():
+    data = load(SEED / "gita_full.json")
+    assert Counter(p["chapter"] for p in data["passages"]) == {
+        chapter: count for chapter, (_, count) in CHAPTERS.items()
+    }
+    refs = [p["ref"] for p in data["passages"]]
+    assert len(set(refs)) == 700
+    assert [t["ref"] for t in data["translations"]] == refs
+    assert len(ImportBody.model_validate(data).passages) == 700
+    # The sample is a part of the full file, with the same text.
+    sample = load(SAMPLE)
+    for name in ("passages", "translations"):
+        full = {item["ref"]: item for item in data[name]}
+        assert [full[item["ref"]] for item in sample[name]] == sample[name]
 
 
 def test_quote_set_has_the_necessary_cases():

@@ -4,7 +4,19 @@ import pytest
 from pydantic import BaseModel
 
 from app.errors import AppError
-from app.modules.engine.computable import ComputedResult, computable, run_computable
+from app.modules.engine.computable import (
+    ComputedResult,
+    computable,
+    get_computable,
+    run_computable,
+)
+
+
+@pytest.fixture(autouse=True)
+def clean_rate_counters():
+    """Replace the fixture of tests/conftest.py. These tests need no database."""
+    yield
+
 
 CASES = {
     "rule_of_three": [
@@ -149,3 +161,33 @@ def test_same_id_and_version_cannot_register_two_times():
     register = computable(id="lilavati.rule_of_three", version=1, inputs=Inputs, unit_note="x")
     with pytest.raises(ValueError, match="registered"):
         register(lambda inputs: ComputedResult(F(0), []))
+
+
+def test_an_error_names_the_wrong_inputs():
+    for facts, fields in (
+        ({"base": "five", "height": 2}, ["base"]),
+        ({"base": -1, "height": "x"}, ["base", "height"]),
+    ):
+        with pytest.raises(AppError) as error:
+            _run("triangle_area", facts)
+        assert error.value.extra == {"fields": fields}
+
+
+def test_a_zero_divisor_names_all_the_inputs():
+    facts = {"known_quantity": 0, "known_result": 1, "wanted_quantity": 2}
+    with pytest.raises(AppError) as error:
+        _run("rule_of_three", facts)
+    assert error.value.extra == {"fields": list(facts)}
+
+
+def test_a_reference_has_an_id_and_a_version():
+    rule = get_computable("lilavati.triangle_area")
+    assert (rule.id, rule.version, rule.input_names) == (
+        "lilavati.triangle_area",
+        1,
+        ["base", "height"],
+    )
+    assert "square" in rule.unit_note
+    assert get_computable("lilavati.triangle_area@1") == rule
+    for unknown in ("lilavati.triangle_area@2", "lilavati.triangle_area@x", "other", "@1", ""):
+        assert get_computable(unknown) is None

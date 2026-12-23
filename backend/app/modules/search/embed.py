@@ -10,9 +10,12 @@ from functools import lru_cache
 from typing import Any, Protocol
 
 import httpx
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.modules.jobs.service import JobFailed
+from app.modules.knowledge.models import Node, NodeEmbedding
 from app.modules.search.normalize import text_key
 from app.modules.texts.models import TEXT_MODELS, Passage, PublicText, select_text
 
@@ -25,6 +28,10 @@ WORKER_SECONDS = 60
 # A slow computer can need some minutes to load the model. Ollama stops the load if the client
 # goes away. This limit only prevents a program that waits with no end.
 LOAD_SECONDS = 1800
+
+
+# The model reads about 8000 tokens. A Hindi text has almost one token for each character.
+NODE_TEXT_LIMIT = 6000
 
 
 class EmbedError(Exception):
@@ -154,22 +161,82 @@ def _load(session: Session, item_type: str, item_id: str, version: int) -> Publi
     ).scalar_one_or_none()
 
 
+def node_text(node: Node) -> str:
+    """Give the label and the stated lines of a node. The search key has the same fields."""
+    lines = (node.data.get(name) for name in ("what", "when", "condition", "do", "note"))
+    stated = [line["text"] for line in lines if line and line["text"] != "Not stated"]
+    return " ".join([node.label, *stated])[:NODE_TEXT_LIMIT]
+
+
+def _vectors(nodes: list[Node], embedder: Embedder) -> list[list[float] | None]:
+    """Give the vector of each node. None: the service works, but it refuses this node."""
+    try:
+        return [*embedder.embed([node_text(node) for node in nodes])]
+    except EmbedError:
+        # If the service does not work, this call raises the error, and the job runs again.
+        embedder.embed(["test"])
+    found: list[list[float] | None] = []
+    for node in nodes:
+        try:
+            found += embedder.embed([node_text(node)])
+        except EmbedError:
+            found.append(None)
+    return found
+
+
+def _embed_nodes(session: Session, wanted: list[tuple[str, int]], embedder: Embedder) -> list[str]:
+    """Write the embedding of each node version. A new run of the job writes it again.
+
+    Give the codes of the nodes that the service refused.
+    """
+    rows = session.execute(
+        select(Node).where(
+            tuple_(Node.item_id, Node.version).in_([(uuid.UUID(i), v) for i, v in wanted])
+        )
+    ).scalars()
+    nodes = list(rows)
+    if len(nodes) != len(wanted):
+        log.warning("Embed skipped: %s node versions not found", len(wanted) - len(nodes))
+    refused = []
+    for start in range(0, len(nodes), BATCH_SIZE):
+        batch = nodes[start : start + BATCH_SIZE]
+        for node, vector in zip(batch, _vectors(batch, embedder), strict=True):
+            if vector is None:
+                refused.append(node.code)
+                continue
+            session.merge(
+                NodeEmbedding(node_item_id=node.item_id, version=node.version, embedding=vector)
+            )
+        session.flush()
+    return refused
+
+
 def embed_items(session: Session, payload: dict[str, Any], embedder: Embedder) -> None:
-    """Write the embedding of each listed item. Skip an item that is not found."""
+    """Write the embedding of each listed item. Skip an item that is not found.
+
+    If the service refuses a node, the other items get their embedding. Then the job fails.
+    """
     rows = []
+    nodes = []
     seen = set()
     for item_type, item_id, version in payload["items"]:
         if (item_type, item_id, version) in seen:
             continue
         seen.add((item_type, item_id, version))
+        if item_type == "node":
+            nodes.append((item_id, version))
+            continue
         row = _load(session, item_type, item_id, version)
         if row is None:
             log.warning("Embed skipped: %s %s v%s not found", item_type, item_id, version)
             continue
         rows.append(row)
+    refused = _embed_nodes(session, nodes, embedder) if nodes else []
     for start in range(0, len(rows), BATCH_SIZE):
         batch = rows[start : start + BATCH_SIZE]
         texts = [r.text_dev if isinstance(r, Passage) else r.text for r in batch]
         for row, vector in zip(batch, embedder.embed(texts), strict=True):
             row.embedding = vector
         session.flush()
+    if refused:
+        raise JobFailed(f"The embedding service refused these items: {', '.join(refused)}")
