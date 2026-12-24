@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { AnswerLabel, EngineAnswer, LineName, RuleResult, Statement } from "../api/engine";
+import type { AnswerLabel, Coded, EngineAnswer, LineName, RuleResult, Statement } from "../api/engine";
 import { NOT_STATED } from "../api/types";
 
 // The API sends this text for a line whose passage a person removed.
@@ -19,9 +19,21 @@ export function isStated(result: RuleResult, name: LineName): boolean {
   return text !== undefined && text !== NOT_STATED;
 }
 
-/** The API has no field for a sample. The name of each sample rule tells it. */
-export function isSample(label: string): boolean {
-  return /\(sample\)/i.test(label);
+/**
+ * Give the function that shows an engine text in the language of the page. `nameOf` gives the name
+ * of a fact. A text with no known code stays in English, for example in an old answer.
+ */
+export function useCodedText(nameOf: (fact: string) => string = (fact) => fact) {
+  const { t, i18n } = useTranslation();
+  return (coded: Coded | null | undefined, english: string): { text: string; lang?: "en" } => {
+    if (!coded || !i18n.exists(`coded.${coded.code}`)) return { text: english, lang: "en" };
+    const values = Object.entries(coded.values).map(([name, value]) => {
+      if (!Array.isArray(value)) return [name, value];
+      const names = value.map((one) => (name === "parts" ? t(`rule.lines.${one}`) : nameOf(one)));
+      return [name, names.join(", ")];
+    });
+    return { text: t(`coded.${coded.code}`, Object.fromEntries(values) as Record<string, string>) };
+  };
 }
 
 /** Give the language of an API text that has no language field, from most of its letters. */

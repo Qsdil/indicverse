@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineAnswer } from "../api/engine";
@@ -340,6 +340,25 @@ describe("a slow request", () => {
     expect(within(again).getByRole("radio", { name: "No" })).toBeChecked();
   });
 
+  it.each([
+    ["care", { care: true, care_message: "You are not alone." }, "You are not alone."],
+    ["blocked", { verdict: "blocked" as const, message: "You are important.", care: true }, "You are important."],
+  ])("keeps the %s message of the answer visible during a new question", async (_, change, text) => {
+    const wait = held(errorAnswer(500, "server"));
+    stub({ [ASK]: [{ body: asked() }, wait.answer], [FACTS]: { body: answer([], change) } });
+    await ask();
+    await screen.findByRole("heading", { name: "Check the facts" });
+    await confirm();
+    await answerRegion();
+    await userEvent.type(questionField(), " And my job.");
+    await send();
+    expect(screen.queryByRole("region", { name: "Your answer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("note", { name: "Important" })).toHaveTextContent(text);
+    await wait.release();
+    expect(await answerRegion()).toHaveTextContent(text);
+    expect(screen.getAllByRole("note", { name: "Important" })).toHaveLength(1);
+  });
+
   it("marks the facts and the answer after a change of the question", async () => {
     const { region } = await answered(answer([rule()]));
     const text = "You changed the question. Select Continue to use the new question.";
@@ -510,7 +529,7 @@ describe("the answer", () => {
     const computed = rule({
       rule_type: "COMPUTABLE",
       lines: { what: line("multiply") },
-      computed: { id: "x", version: 1, value: "7/2", steps: ["Multiply 7 by 1.", "Divide by 2."], unit_note: "One unit." },
+      computed: { id: "x", version: 1, value: "7/2", steps: ["Multiply 7 by 1.", "Divide by 2."], unit_note: "One unit.", step_codes: [], unit_note_code: null },
     });
     const body = answer([computed]);
     body.statements.unshift({ text: "Result: 7/2.", label: "APPROVED", sources: ["RULE-0001"], origin: "rule" });
@@ -520,11 +539,84 @@ describe("the answer", () => {
     expect(region).toHaveTextContent("One unit.");
   });
 
+  it("shows the texts of a calculation in the language of the page", async () => {
+    const computed = rule({
+      rule_type: "COMPUTABLE",
+      computed: {
+        id: "x",
+        version: 1,
+        value: "7/2",
+        steps: ["English step."],
+        unit_note: "English unit.",
+        step_codes: [{ code: "divide_by_known", values: { product: "7", known: "2", value: "7/2" } }],
+        unit_note_code: "unit_of_known_result",
+      },
+    });
+    const { region } = await answered(answer([computed]));
+    expect(region).toHaveTextContent("Divide by the known quantity: 7 / 2 = 7/2.");
+    await act(() => i18n.changeLanguage("hi"));
+    expect(region).toHaveTextContent("ज्ञात मात्रा से भाग दें: 7 / 2 = 7/2।");
+    expect(region).toHaveTextContent("उत्तर की इकाई ज्ञात परिणाम की इकाई है।");
+    expect(region).not.toHaveTextContent("English");
+  });
+
+  it("shows the note of a rule in the language of the page", async () => {
+    const unread = rule({
+      outcome: "shown_only",
+      note: "English note.",
+      note_code: { code: "text_not_examined", values: { parts: ["condition", "exception"] } },
+    });
+    const refused = rule({
+      item_id: "r2",
+      code: "RULE-0002",
+      outcome: "needs_facts",
+      note: "English note.",
+      note_code: { code: "computable_bad_input", values: { fields: ["fears_result"] } },
+    });
+    const { region } = await answered(answer([unread, refused]));
+    expect(region).toHaveTextContent("The application cannot examine these parts of the rule: Condition, Exception. Read the text.");
+    expect(region).toHaveTextContent("The value is not correct for: Do you worry about the result of your work?");
+    await act(() => i18n.changeLanguage("hi"));
+    expect(region).toHaveTextContent("ऐप नियम के इन भागों की जाँच नहीं कर सकता: शर्त, अपवाद। पाठ पढ़ें।");
+    expect(region).not.toHaveTextContent("English");
+  });
+
+  it("shows the English note of an answer that has no code, or an unknown code", async () => {
+    const { region } = await answered(
+      answer([
+        rule({ note: "An old note." }),
+        rule({ item_id: "r2", code: "RULE-0002", note: "A new note.", note_code: { code: "not_known_here", values: {} } }),
+      ]),
+    );
+    expect(within(region).getByText("An old note.")).toHaveAttribute("lang", "en");
+    expect(within(region).getByText("A new note.")).toHaveAttribute("lang", "en");
+  });
+
+  it("tells near the rules that more exceptions exist", async () => {
+    const { region } = await answered(
+      answer([rule()], {
+        exceptions_complete: false,
+        exceptions_note: "English note.",
+        exceptions_note_code: { code: "exceptions_not_complete", values: {} },
+      }),
+    );
+    const note = within(region).getByText("More approved exceptions to these rules exist. This answer does not show them.");
+    const advice = within(region).getByRole("region", { name: "What to do" });
+    expect(note.compareDocumentPosition(advice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(() => i18n.changeLanguage("hi"));
+    expect(region).toHaveTextContent("इन नियमों के और भी स्वीकृत अपवाद हैं। यह उत्तर उन्हें नहीं दिखाता है।");
+  });
+
+  it("does not tell about more exceptions if the answer has all of them", async () => {
+    const { region } = await answered(answer([rule()]));
+    expect(region).not.toHaveTextContent("More approved exceptions");
+  });
+
   it("marks a sample rule, a personal rule, and a rule with a removed reference", async () => {
     const { region } = await answered(
       answer([
         rule({
-          label: "Fear / डर (sample)",
+          is_sample: true,
           library: "personal",
           marks: ["reference removed", "update pending"],
           lines: { do: line("reference removed", { label: "TEXT", passage_item_id: "p9" }) },
@@ -640,12 +732,19 @@ describe("the answer", () => {
     expect(within(todo).getAllByText("Do", { selector: "dt" })).toHaveLength(1);
   });
 
+  it("starts a personal rule from the verses of the answer", async () => {
+    const { region } = await answered(answer([rule()]));
+    await userEvent.click(within(region).getByRole("link", { name: "Make your own rule from these verses" }));
+    const start = await screen.findByRole("region", { name: "Start a rule" });
+    expect(start).toHaveTextContent("BG 2.47");
+  });
+
   it("marks each sample rule in the first warning, also for equal texts", async () => {
     const excluded = { outcome: "does_not_apply", excluded: true } as const;
     const { region } = await answered(
       answer([
-        rule({ ...excluded, label: "Fear (sample)" }),
-        rule({ ...excluded, item_id: "r2", code: "RULE-0002", label: "Anger (sample)" }),
+        rule({ ...excluded, label: "Fear", is_sample: true }),
+        rule({ ...excluded, item_id: "r2", code: "RULE-0002", label: "Anger", is_sample: true }),
         rule({ ...excluded, item_id: "r3", code: "RULE-0003", label: "Praise" }),
       ]),
     );

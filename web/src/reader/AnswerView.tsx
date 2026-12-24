@@ -1,5 +1,6 @@
 import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import { RULE_LINES, type CitedPassage, type EngineAnswer, type RuleResult } from "../api/engine";
 import type { UiLanguage } from "../api/types";
 import { CreditsRow } from "../components/CreditsRow";
@@ -8,9 +9,10 @@ import { Nameboard } from "../components/Nameboard";
 import { PageImages } from "../components/PageImages";
 import { RefHandle } from "../components/RefHandle";
 import { RuleLines, RuleLink, RuleMarks } from "../components/RuleLines";
-import { answerLabel, isRemoved, isSample, ruleHandle, textLang, useRuleText } from "../components/ruleText";
+import { answerLabel, isRemoved, ruleHandle, textLang, useCodedText, useRuleText } from "../components/ruleText";
 import { RuleTrace } from "../components/RuleTrace";
 import { FirstWarnings, SchoolGroups } from "../components/SchoolGroups";
+import type { ForgeState } from "../staff/ForgePage";
 
 type QuestionOf = (fact: string) => string;
 
@@ -31,6 +33,18 @@ export function SafeBox({ language, texts }: { language: UiLanguage; texts: (str
         ) : null,
       )}
     </div>
+  );
+}
+
+/** The blocked message or the care message of an answer. It can show without the answer. */
+export function AnswerSafety({ answer }: { answer: EngineAnswer }) {
+  const blocked = answer.verdict === "blocked";
+  if (!blocked && !answer.care) return null;
+  return (
+    <SafeBox
+      language={answer.language}
+      texts={[blocked ? answer.message : null, answer.care_message, answer.support]}
+    />
   );
 }
 
@@ -73,6 +87,7 @@ function RuleArticle({ result, questionOf }: { result: RuleResult; questionOf: Q
   const show = useRuleText();
   const id = useId();
   const reason = reasonKey(result);
+  const note = useCodedText(questionOf)(result.note_code, result.note ?? "");
   const removed = isRemoved(result);
   // A rule that does not apply has only some lines.
   const names = RULE_LINES.filter((name) => result.lines[name] || result.outcome === "applies");
@@ -88,9 +103,8 @@ function RuleArticle({ result, questionOf }: { result: RuleResult; questionOf: Q
       ) : (
         <>
           {reason ? <p className="rule-reason">{t(reason)}</p> : null}
-          {isSample(result.label) ? <p>{t("rule.sampleHelp")}</p> : null}
-          {/* The engine writes the note only in English. */}
-          {result.note ? <p lang="en">{result.note}</p> : null}
+          {result.is_sample ? <p>{t("rule.sampleHelp")}</p> : null}
+          {result.note ? <p lang={note.lang}>{note.text}</p> : null}
           {result.passages.map((passage) => (
             <Passage key={passage.item_id} passage={passage} />
           ))}
@@ -236,6 +250,32 @@ function Message({ answer }: { answer: EngineAnswer }) {
   );
 }
 
+/** A reader has no other page that finds a verse, so a personal rule starts from an answer. */
+function OwnRule({ results }: { results: RuleResult[] }) {
+  const { t } = useTranslation();
+  const passages = new Map(
+    results.flatMap((result) => result.passages.map(({ item_id, ref }) => [item_id, { item_id, ref }] as const)),
+  );
+  if (passages.size === 0) return null;
+  return (
+    <p>
+      <Link className="rule-link" to="/forge" state={{ passages: [...passages.values()] } satisfies ForgeState}>
+        {t("answer.ownRule")}
+      </Link>
+    </p>
+  );
+}
+
+/** A limit can drop an approved exception. The reader must know this before the advice (Ruling K86). */
+function MoreExceptions({ answer }: { answer: EngineAnswer }) {
+  const { text, lang } = useCodedText()(answer.exceptions_note_code, answer.exceptions_note ?? "");
+  return (
+    <p className="answer-message" lang={lang}>
+      {text}
+    </p>
+  );
+}
+
 interface AnswerViewProps {
   answer: EngineAnswer;
   /** A text that tells what the user changed after this answer. */
@@ -259,12 +299,7 @@ export function AnswerView({ answer, changed, questionOf, headingRef, onGoToFact
         {t("answer.title")}
       </h2>
       {changed ? <p className="answer-message">{changed}</p> : null}
-      {blocked || answer.care ? (
-        <SafeBox
-          language={answer.language}
-          texts={[blocked ? answer.message : null, answer.care_message, answer.support]}
-        />
-      ) : null}
+      <AnswerSafety answer={answer} />
       {blocked ? null : (
         <>
           <FirstWarnings answer={answer} />
@@ -278,6 +313,7 @@ export function AnswerView({ answer, changed, questionOf, headingRef, onGoToFact
             </div>
           ) : null}
           {answer.search_complete ? null : <p>{t("answer.searchPart")}</p>}
+          {answer.exceptions_complete ? null : <MoreExceptions answer={answer} />}
           <SchoolGroups answer={answer} outcome="applies" />
           <SchoolGroups answer={answer} outcome="shown_only" />
           <Reasons answer={answer} results={outcome("applies").filter((result) => !isRemoved(result))} />
@@ -286,6 +322,7 @@ export function AnswerView({ answer, changed, questionOf, headingRef, onGoToFact
           <RuleSection title={t("answer.sources")} results={shown} questionOf={questionOf} />
           <RuleSection title={t("answer.needFacts")} results={outcome("needs_facts")} questionOf={questionOf} />
           <RuleSection title={t("answer.notApply")} results={outcome("does_not_apply")} questionOf={questionOf} />
+          <OwnRule results={shown.filter((result) => !isRemoved(result))} />
           <Legend />
           {answer.care ? null : (
             <p className="support-line" lang={answer.language}>

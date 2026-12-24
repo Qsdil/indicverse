@@ -22,19 +22,19 @@ describe("StaffLayout", () => {
   it("hides Users for reviewer", async () => {
     stubApi({ me: withRole("reviewer") });
     renderAt("/staff");
-    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading"]);
+    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading", "Knowledge", "Rule Forge", "Rule updates"]);
   });
 
   it("shows Audit, but not Releases or Users, to a developer", async () => {
     stubApi({ me: withRole("developer") });
     renderAt("/staff");
-    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading", "Audit"]);
+    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading", "Knowledge", "Rule Forge", "Rule updates", "Bin", "Audit"]);
   });
 
   it("shows all items to a superadmin", async () => {
     stubApi({ me: withRole("superadmin") });
     renderAt("/staff");
-    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading", "Releases", "Audit", "Users"]);
+    expect(await menuItems()).toEqual(["Register", "Intake", "Review", "Reading", "Knowledge", "Rule Forge", "Rule updates", "Releases", "Bin", "Audit", "Users"]);
   });
 
   it("opens a page and marks it in the menu with one /auth/me check", async () => {

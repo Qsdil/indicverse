@@ -2,10 +2,14 @@
 """The Rule Forge: a private temporary draft, the decision of an expert, and the store."""
 
 import json
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
+import uvicorn
 from sqlalchemy import func, select, text
 
 from app.modules.audit.models import AuditEntry
@@ -13,7 +17,7 @@ from app.modules.engine.run import Problem, run_engine
 from app.modules.engine.select import eligible_rules, select_rules
 from app.modules.engine.situation import Facts
 from app.modules.forge import service
-from app.modules.forge.models import ForgeDraft
+from app.modules.forge.models import ForgeDraft, ForgeJudgement
 from app.modules.knowledge.models import Node
 from app.modules.llm.client import FakeLlm, LlmUnavailable, get_llm
 from app.modules.releases.service import create_release, list_candidates
@@ -41,6 +45,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
 from tests.knowledge.test_links import link, people, publish
 
 ANGER = {"what": {"text": "Anger comes from desire."}, "do": {"text": "Wait before you speak."}}
+JUDGEMENT = "The verse tells that anger comes from desire."
 QUESTIONS = ["Does the verse support this line?"]
 
 
@@ -76,6 +81,11 @@ def asked(db, draft, owner):
 def expert_approved(db, draft, owner, expert):
     asked(db, draft, owner)
     return service.expert_decision(db, draft, expert, True, None, draft.revision)
+
+
+def judged(client, draft, headers, text=JUDGEMENT):
+    url = f"/api/v1/forge/drafts/{draft.id}/judgement"
+    return client.post(url, json={"judgement": text}, headers=headers)
 
 
 def candidates(db, user):
@@ -278,6 +288,7 @@ def test_a_new_text_during_the_review_goes_back_to_the_expert(
     read = draft.revision
     new_text(db, passage, author, people)
     headers = login_as(client, expert)
+    judged(client, draft, headers)
     url = f"/api/v1/forge/drafts/{draft.id}/expert-decision"
     first = client.post(url, json={"approve": True, "revision": read}, headers=headers)
     assert (first.status_code, first.json()["state"]) == (200, "expert_review")
@@ -309,7 +320,9 @@ def test_draft_is_private(client, db, draft, owner, expert, releaser, author):
         headers = login_as(client, user)
         assert client.get(url).status_code == 404
         assert client.get("/api/v1/forge/drafts").json() == []
-        assert client.put(url, json={"label": "X"}, headers=headers).status_code == 404
+        assert (
+            client.put(url, json={"label": "X", "revision": 1}, headers=headers).status_code == 404
+        )
         body = {"choice": "reject"}
         assert client.post(f"{url}/decision", json=body, headers=headers).status_code == 404
     login_as(client, expert)
@@ -333,12 +346,13 @@ def test_only_an_expert_of_the_area_sees_a_draft_and_only_for_the_review(
     assert client.get(url).status_code == 404
     assert client.get("/api/v1/forge/reviews").json() == []
     headers = login_as(client, expert)
+    assert judged(client, draft, headers).status_code == 200
     [row] = client.get("/api/v1/forge/reviews").json()
     assert (row["id"], row["questions"]) == (str(draft.id), QUESTIONS)
     shown = client.get(url).json()
     assert shown["passages"][0]["text"] and shown["passages"][0]["translation"]
     # An expert decides, but does not change the draft.
-    assert client.put(url, json={"label": "X"}, headers=headers).status_code == 403
+    assert client.put(url, json={"label": "X", "revision": 1}, headers=headers).status_code == 403
     body = {"choice": "reject"}
     assert client.post(f"{url}/decision", json=body, headers=headers).status_code == 403
     body = {"approve": False, "note": "Add a condition.", "revision": row["revision"]}
@@ -806,6 +820,7 @@ def test_llm_down_keeps_manual_editing(client, db, owner, passage):
         refused = post(f"{url}/{step}")
         assert (refused.status_code, refused.json()["error"]["code"]) == (503, "llm_unavailable")
     body = {
+        "revision": started.json()["revision"],
         "label": "Anger",
         "connection": "citation",
         "claims": [text_line(passage.item_id)],
@@ -902,6 +917,7 @@ def test_the_routes_from_the_passages_to_a_personal_rule(client, db, owner, expe
     assert client.get(f"/api/v1/forge/drafts{url}/conflicts").json() == []
     revision = post(f"{url}/ask-expert", questions=QUESTIONS).json()["revision"]
     headers = login_as(client, expert)
+    assert post(f"{url}/judgement", judgement=JUDGEMENT).status_code == 200
     assert post(f"{url}/expert-decision", approve=True, revision=revision).status_code == 200
     headers = login_as(client, owner)
     stored = post(f"{url}/decision", choice="store", library="personal").json()
@@ -986,7 +1002,7 @@ def test_the_routes_refuse_wrong_input(client, db, owner, passage, draft):
         {"rule": rule_data(evidence_groups=[5])},
         {"rule": rule_data(evidence_groups=[[{}]])},
     ):
-        content = json.dumps(body)
+        content = json.dumps({"revision": draft.revision, **body})
         sent = {**headers, "Content-Type": "application/json"}
         changed = client.put(url, content=content, headers=sent)
         assert changed.status_code == 422, (body, changed.text)
@@ -1004,3 +1020,224 @@ def test_the_llm_steps_have_the_limit_of_the_questions(client, db, owner, draft,
     url = f"/api/v1/forge/drafts/{draft.id}/claims"
     codes = [client.post(url, headers=headers).status_code for _ in range(11)]
     assert codes == [503] * 10 + [429]
+
+
+def test_an_old_page_does_not_replace_a_newer_text(client, db, draft, owner):
+    """Two tabs of one owner: the page sends the revision that it read (Ruling K81)."""
+    headers = login_as(client, owner)
+    url = f"/api/v1/forge/drafts/{draft.id}"
+    read = client.get(url).json()["revision"]
+    first = client.put(url, json={"revision": read, "label": "New"}, headers=headers)
+    assert (first.status_code, first.json()["revision"]) == (200, read + 1)
+    old = client.put(url, json={"revision": read, "label": "Old"}, headers=headers)
+    assert (old.status_code, old.json()["error"]["code"]) == (409, "stale_version")
+    assert client.get(url).json()["label"] == "New"
+    # A page that does not tell its revision could replace a newer text.
+    assert client.put(url, json={"label": "Old"}, headers=headers).status_code == 422
+
+
+def test_a_draft_tells_which_lines_have_a_safety_flag(client, db, draft, owner):
+    login_as(client, owner)
+    url = f"/api/v1/forge/drafts/{draft.id}"
+    assert client.get(url).json()["safety_flags"] == []
+    unsafe = {**ANGER, "do": {"text": "Take 5 mg of the medicine each day."}}
+    service.edit_draft(db, draft, owner, rule=rule_data(**unsafe))
+    [flag] = client.get(url).json()["safety_flags"]
+    assert (flag["line"], flag["topics"]) == ("do", ["dose"])
+
+
+def test_a_reader_finds_a_released_verse_by_its_reference(client, db, owner, passage):
+    login_as(client, owner)
+
+    def find(ref):
+        return client.get("/api/v1/forge/passages", params={"ref": ref})
+
+    for ref in (passage.ref, passage.ref.replace("BG", "Gita")):
+        [found] = find(ref).json()
+        assert (found["item_id"], found["ref"]) == (str(passage.item_id), passage.ref)
+        assert (found["text"], found["edition_code"]) == (passage.text_dev, "BG-SAMPLE")
+        assert found["translation"]
+    assert find("BG 18.99").json() == []
+    wrong = find("anger")
+    assert (wrong.status_code, wrong.json()["error"]["code"]) == (422, "invalid_reference")
+    passage.status = "stale"
+    db.flush()
+    assert find(passage.ref).json() == []
+    client.cookies.clear()
+    assert find(passage.ref).status_code == 401
+
+
+# The judgement of the expert (R5)
+
+
+def test_an_expert_judges_the_verses_before_the_text_shows(client, db, draft, owner, expert):
+    asked(db, draft, owner)
+    url = f"/api/v1/forge/drafts/{draft.id}"
+    headers = login_as(client, expert)
+    words = ("Anger", ANGER["do"]["text"], QUESTIONS[0])
+    for page in (url, "/api/v1/forge/reviews"):
+        shown = client.get(page).text
+        assert not [text for text in words if text in shown], page
+    hidden = client.get(url).json()
+    assert (hidden["judgement_needed"], hidden["no_source"], hidden["judgement"]) == (
+        True,
+        False,
+        None,
+    )
+    assert (hidden["label"], hidden["rule"], hidden["claims"]) == (None, None, [])
+    assert hidden["passages"][0]["text"] and hidden["revision"] == draft.revision
+    body = {"approve": True, "revision": draft.revision}
+    early = client.post(f"{url}/expert-decision", json=body, headers=headers)
+    assert (early.status_code, early.json()["error"]["code"]) == (409, "judgement_required")
+    assert client.get(f"{url}/conflicts").json()["error"]["code"] == "judgement_required"
+
+    shown = judged(client, draft, headers).json()
+    assert (shown["judgement_needed"], shown["judgement"]) == (False, JUDGEMENT)
+    assert (shown["label"], shown["questions"]) == ("Anger", QUESTIONS)
+    again = judged(client, draft, headers, "The rule is right.")
+    assert (again.status_code, again.json()["error"]["code"]) == (409, "already_judged")
+    assert client.get(url).json()["judgement"] == JUDGEMENT
+    body = {"approve": False, "note": "Add a limit.", "revision": draft.revision}
+    assert client.post(f"{url}/expert-decision", json=body, headers=headers).status_code == 200
+    # The owner gets the judgement and the note in their own fields.
+    login_as(client, owner)
+    back = client.get(url).json()
+    assert (back["judgement"], back["expert_note"]) == (JUDGEMENT, "Add a limit.")
+
+
+def test_the_owner_sees_the_judgement_only_after_the_review(client, db, draft, owner, expert):
+    asked(db, draft, owner)
+    judged(client, draft, login_as(client, expert))
+    headers = login_as(client, owner)
+    shown = client.get(f"/api/v1/forge/drafts/{draft.id}").json()
+    assert (shown["label"], shown["judgement_needed"], shown["judgement"]) == ("Anger", False, None)
+    assert judged(client, draft, headers).status_code == 403
+
+
+def test_a_draft_with_no_released_verse_tells_this(client, db, draft, owner, expert, passage):
+    asked(db, draft, owner)
+    passage.status = "stale"
+    db.flush()
+    headers = login_as(client, expert)
+    for shown in (
+        client.get(f"/api/v1/forge/drafts/{draft.id}").json(),
+        client.get("/api/v1/forge/reviews").json()[0],
+    ):
+        assert (shown["no_source"], shown["judgement_needed"]) == (True, False)
+        assert shown["label"] == "Anger"
+    refused = judged(client, draft, headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "judgement_not_needed")
+
+
+def test_the_delete_of_a_draft_deletes_the_judgement(client, db, draft, owner, expert):
+    asked(db, draft, owner)
+    assert judged(client, draft, login_as(client, expert)).status_code == 200
+    count = select(func.count()).select_from(ForgeJudgement)
+    assert db.execute(count).scalar_one() == 1
+    service.decide(db, draft, owner, "reject")
+    assert db.execute(count).scalar_one() == 0
+
+
+# The state of an LLM step
+
+DO_ACT = {"claims": [llm_line("Act.")]}
+
+
+def state_of(client, draft):
+    shown = client.get(f"/api/v1/forge/drafts/{draft.id}").json()
+    return shown["llm_step"], shown["llm_error"]
+
+
+def test_a_draft_tells_that_an_llm_step_runs_and_since_when(client, db, draft, owner):
+    login_as(client, owner)
+    assert state_of(client, draft) == (None, None)
+    before, seen = datetime.now(UTC), []
+    llm = DuringTheCall([DO_ACT], lambda: seen.append(state_of(client, draft)))
+    service.draft_claims(db, draft, owner, llm)
+    [(step, error)] = seen
+    assert (step["step"], error) == ("claims", None)
+    assert before <= datetime.fromisoformat(step["since"]) <= datetime.now(UTC)
+    assert state_of(client, draft) == (None, None)
+    [row] = client.get("/api/v1/forge/drafts").json()
+    assert row["llm_step"] is None
+
+
+@pytest.mark.parametrize("reply", [LlmUnavailable("Down."), {"claims": []}])
+def test_a_page_that_is_loaded_again_shows_the_error_of_the_step(client, db, draft, owner, reply):
+    login_as(client, owner)
+    call = lambda: service.draft_claims(db, draft, owner, FakeLlm([reply]))  # noqa: E731
+    assert error_code(call) == (503, "llm_unavailable")
+    assert state_of(client, draft) == (None, "llm_unavailable")
+    service.edit_draft(db, draft, owner, doubts=["My doubt."])
+    assert state_of(client, draft) == (None, None)
+
+
+def test_only_one_llm_step_runs_on_a_draft(db, draft, owner):
+    codes = []
+
+    def second():
+        codes.append(error_code(lambda: service.draft_rule(db, draft, owner, FakeLlm([]))))
+        db.rollback()
+
+    service.draft_claims(db, draft, owner, DuringTheCall([DO_ACT], second))
+    assert codes == [(409, "llm_step_runs")]
+    assert draft.claims[0]["text"] == "Act."
+
+
+@pytest.mark.parametrize("change", ["edit", "ask_expert"])
+def test_a_change_of_the_draft_ends_the_llm_step(client, db, draft, owner, change):
+    login_as(client, owner)
+    seen = []
+
+    def action():
+        if change == "edit":
+            service.edit_draft(db, draft, owner, doubts=["My doubt."])
+        else:
+            asked(db, draft, owner)
+        db.commit()
+        seen.append(state_of(client, draft))
+
+    call = lambda: service.draft_claims(db, draft, owner, DuringTheCall([DO_ACT], action))  # noqa: E731
+    assert error_code(call) == (409, "stale_version")
+    # The late answer of the LLM also changes nothing.
+    assert [*seen, state_of(client, draft)] == [(None, None)] * 2
+
+
+def test_a_step_of_a_stopped_process_does_not_block_the_draft(client, db, draft, owner):
+    login_as(client, owner)
+    draft.llm_step, draft.llm_started_at = "claims", datetime.now(UTC) - service.llm_step_limit()
+    db.flush()
+    assert state_of(client, draft) == (None, "llm_unavailable")
+    service.draft_claims(db, draft, owner, FakeLlm([DO_ACT]))
+    assert (state_of(client, draft), draft.claims[0]["text"]) == ((None, None), "Act.")
+
+
+def test_a_step_gives_its_result_after_the_web_server_stops_the_request(client, db, draft, owner):
+    """nginx ends a request after 120 s. The api continues, and the page reads the draft again."""
+    release = threading.Event()
+    llm = DuringTheCall([DO_ACT], lambda: release.wait(60))
+    client.app.dependency_overrides[get_llm] = lambda: llm
+    headers = login_as(client, owner)
+    server = uvicorn.Server(
+        uvicorn.Config(client.app, host="127.0.0.1", port=0, lifespan="off", log_level="error")
+    )
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        while not server.started:
+            time.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        with pytest.raises(httpx.ReadTimeout):
+            httpx.post(
+                f"http://127.0.0.1:{port}/api/v1/forge/drafts/{draft.id}/claims",
+                headers=headers,
+                cookies=dict(client.cookies),
+                timeout=httpx.Timeout(30, read=1),
+            )
+    finally:
+        release.set()
+        # The server waits for its open requests before it stops.
+        server.should_exit = True
+        thread.join(60)
+    db.expire_all()
+    assert (draft.claims[0]["text"], draft.llm_step) == ("Act.", None)

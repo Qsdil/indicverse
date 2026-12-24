@@ -6,7 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.errors import AppError
-from app.modules.engine.computable import get_computable, run_computable
+from app.modules.engine.computable import Coded, get_computable, run_computable
 from app.modules.engine.conditions import Outcome, evaluate
 from app.modules.knowledge.types import NOT_STATED
 
@@ -35,6 +35,10 @@ class Computed(BaseModel):
     value: str
     steps: list[str]
     unit_note: str
+    # The codes and the values of these texts, for a text in a different language. An answer from
+    # before these fields has no codes.
+    step_codes: list[Coded] = []
+    unit_note_code: str | None = None
 
 
 class Check(BaseModel):
@@ -47,6 +51,7 @@ class Check(BaseModel):
     computed: Computed | None = None
     # Why a computable rule refused a value, or why the code cannot examine a rule.
     note: str | None = None
+    note_code: Coded | None = None
 
 
 def _steps(part: Part, outcome: Outcome, facts: dict[str, Any]) -> list[Step]:
@@ -65,7 +70,7 @@ def _steps(part: Part, outcome: Outcome, facts: dict[str, Any]) -> list[Step]:
     ]
 
 
-def _only_texts(data: Mapping[str, Any]) -> str | None:
+def _only_texts(data: Mapping[str, Any]) -> tuple[str | None, Coded | None]:
     """Tell which parts of a rule have a text and no expression."""
     parts = [
         part
@@ -74,9 +79,10 @@ def _only_texts(data: Mapping[str, Any]) -> str | None:
         and (data.get(part) or {}).get("text", "").strip() not in ("", NOT_STATED)
     ]
     if not parts:
-        return None
+        return None, None
     names = " and the ".join(parts)
-    return f"The application cannot examine the {names} of this rule. Read the text."
+    text = f"The application cannot examine the {names} of this rule. Read the text."
+    return text, Coded(code="text_not_examined", values={"parts": parts})
 
 
 def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
@@ -102,9 +108,9 @@ def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
     if values["condition"] == "false" or values["exception"] == "true":
         excluded = values["exception"] == "true"
         return Check(outcome="does_not_apply", trace=trace, excluded=excluded)
-    note = _only_texts(data)
+    note, code = _only_texts(data)
     if note or (data["rule_type"] == "CONDITIONAL" and condition is None):
-        return Check(outcome="shown_only", trace=trace, note=note)
+        return Check(outcome="shown_only", trace=trace, note=note, note_code=code)
     ask = [
         step.fact for step in trace if values[step.part] == "unknown" and step.value == "unknown"
     ]
@@ -114,11 +120,17 @@ def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
 
 
 def _result(
-    trace: list[Step], ask: list[str], computed: Computed | None = None, note: str | None = None
+    trace: list[Step],
+    ask: list[str],
+    computed: Computed | None = None,
+    note: str | None = None,
+    note_code: Coded | None = None,
 ) -> Check:
     ask = list(dict.fromkeys(ask))
     outcome: RuleOutcome = "needs_facts" if ask else "applies"
-    return Check(outcome=outcome, trace=trace, ask=ask, computed=computed, note=note)
+    return Check(
+        outcome=outcome, trace=trace, ask=ask, computed=computed, note=note, note_code=note_code
+    )
 
 
 def _calculate(
@@ -131,9 +143,11 @@ def _calculate(
     try:
         found = run_computable(rule.id, rule.version, facts)
     except AppError as error:
-        if error.code != "computable_bad_input" or not error.extra:
+        if error.code not in ("computable_bad_input", "computable_zero_divisor") or not error.extra:
             raise
-        return _result(trace, ask + error.extra["fields"], note=error.message)
+        fields = error.extra["fields"]
+        code = Coded(code=error.code, values={"fields": fields})
+        return _result(trace, ask + fields, note=error.message, note_code=code)
     if isinstance(found, list):
         return _result(trace, ask + found)
     if ask:
@@ -144,5 +158,7 @@ def _calculate(
         value=str(found.value),
         steps=found.steps,
         unit_note=rule.unit_note,
+        step_codes=found.step_codes,
+        unit_note_code=rule.unit_note_code,
     )
     return _result(trace, [], computed)

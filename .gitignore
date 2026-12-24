@@ -1,3 +1,6 @@
+# Added by code-review-graph
+.code-review-graph/
+
 # Logs
 logs
 *.log
@@ -21,7 +24,26 @@ dist/
 # OS specific
 .DS_Store
 
+# Task files
+# tasks.json
+# tasks/ 
 
+# Local work folders
+.claude/worktrees/
+.superpowers/
 .venv/
 data/
 __pycache__/
+
+# Coverage data
+.coverage
+.coverage.*
+
+# Backups, the signing key, and the model that README.md writes here
+/jnana-files.tar
+/jnana-*.dump
+/models.tar
+
+# The output of the end-to-end tests
+/e2e/test-results/
+/e2e/playwright-report/

@@ -1,0 +1,204 @@
+/* The dialogs, the bin, the rule updates, and the notices. */
+.staff-dialog {
+  width: min(640px, calc(100vw - 2 * var(--staff-space-3)));
+  max-height: calc(100vh - 2 * var(--staff-space-4));
+  padding: var(--staff-space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.staff-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 50%, transparent);
+}
+
+.staff-dialog h2 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.staff-dialog-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--staff-space-3);
+  margin-top: var(--staff-space-3);
+}
+
+.staff-dialog p,
+.staff-dialog .staff-part {
+  margin: 0;
+}
+
+.staff-dialog .button-danger:disabled {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+/* The only filled danger button: the second step of a purge (DESIGN.md Section 10). */
+.staff-dialog .button-purge {
+  min-height: 44px;
+  padding: 0 var(--staff-space-4);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger);
+  color: var(--surface);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.staff-dialog .button-purge:disabled {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+.staff-lines {
+  max-height: 30vh;
+  margin: 0;
+  padding: var(--staff-space-2) var(--staff-space-3) var(--staff-space-2) var(--staff-space-5);
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+}
+
+.staff-effect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--staff-space-3);
+}
+
+.staff-effect .staff-badge {
+  white-space: normal;
+}
+
+.staff-struck s,
+.staff-struck s .ref-handle {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+/* The two versions are side by side when each one has 300px. */
+.staff-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--staff-space-5);
+}
+
+.staff-compare > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: start;
+  gap: var(--staff-space-3);
+  padding-top: var(--staff-space-3);
+  border-top: 1px solid var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.staff-choices {
+  display: grid;
+  gap: var(--staff-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.staff-choices legend {
+  padding: 0;
+  font-weight: 700;
+}
+
+.staff-choice {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--staff-space-2);
+}
+
+.staff-choice input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--rail-blue);
+}
+
+.staff-choice label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.staff-main .staff-choice p {
+  grid-column: 2;
+  max-width: 70ch;
+  margin: 0;
+}
+
+.staff-notices .staff-logout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--staff-space-1);
+}
+
+.staff-notices svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The bar can have two lines on a phone. */
+.staff-bar {
+  position: relative;
+}
+
+/* The panel is below the bar, at the full width of a phone. */
+.staff-notice-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 2;
+  width: min(400px, 100%);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: var(--staff-space-3);
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.staff-notice-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-notice-panel li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.staff-notice-panel p {
+  margin: var(--staff-space-2) 0 0;
+}
+
+.top-bar .staff-notice-panel a {
+  color: var(--rail-blue);
+}
+
+.top-bar .staff-notice-panel a:focus-visible {
+  outline-color: var(--rail-blue);
+}

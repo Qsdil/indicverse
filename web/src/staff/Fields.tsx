@@ -34,7 +34,7 @@ export function NoteField({ label, ...input }: LabelProps & ComponentProps<"text
 }
 
 interface SelectFieldProps extends LabelProps, ComponentProps<"select"> {
-  options: { value: string; text: string }[];
+  options: { value: string; text: string; disabled?: boolean }[];
   /** Start with no value, so that the user must select one. */
   choose?: boolean;
 }
@@ -47,8 +47,8 @@ export function SelectField({ label, options, choose, ...select }: SelectFieldPr
       <label htmlFor={id}>{label}</label>
       <select id={id} required={choose} {...select}>
         {choose ? <option value="">{t("staff.choose")}</option> : null}
-        {options.map(({ value, text }) => (
-          <option key={value} value={value}>
+        {options.map(({ value, text, disabled }) => (
+          <option key={value} value={value} disabled={disabled}>
             {text}
           </option>
         ))}

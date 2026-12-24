@@ -5,7 +5,7 @@ import { ApiError, apiFetch } from "../api/client";
 import { FactForm, focusFirstFact } from "../components/FactForm";
 import { PageTitle } from "../staff/PageTitle";
 import { hasCode, useStaffSession } from "../staff/session";
-import { AnswerView, SafeBox } from "./AnswerView";
+import { AnswerSafety, AnswerView, SafeBox } from "./AnswerView";
 
 // MAX_QUERY in backend/app/modules/engine/select.py.
 const MAX_QUESTION = 2000;
@@ -245,6 +245,8 @@ export function AskPage() {
       {asked?.care && !answer ? (
         <SafeBox language={asked.language} texts={[asked.care_message, asked.support]} />
       ) : null}
+      {/* A new question hides the old answer. Its safety message stays until the new answer. */}
+      {answer && busy === "ask" ? <AnswerSafety answer={answer} /> : null}
       {situation && situation.asked.situation_id !== null ? (
         // The old facts are not for the new question. They come back if its request fails.
         <section className="ask-facts" aria-labelledby={`${id}-facts`} hidden={busy === "ask"}>

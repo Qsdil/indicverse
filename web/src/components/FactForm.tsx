@@ -2,19 +2,11 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, typ
 import { useTranslation } from "react-i18next";
 import { TEXT_FACTS, type FactQuestion, type Facts, type FactValue, type TextFact } from "../api/engine";
 import { NOT_STATED } from "../api/types";
+import { entryOf, readNumber } from "./factEntry";
 import { textLang } from "./ruleText";
 import "./FactForm.css";
 
 const MAX_TEXT = 500;
-// JavaScript changes a number with more digits, and then a calculation would be wrong.
-const MAX_DIGITS = 15;
-
-/** Give the number of a text, or null. Devanagari digits are also digits. */
-function readNumber(text: string): number | null {
-  const plain = text.replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x966));
-  if (!/^-?\d+(\.\d+)?$/.test(plain)) return null;
-  return plain.replace(/\D/g, "").replace(/^0+/, "").length > MAX_DIGITS ? null : Number(plain);
-}
 
 /** Give the value of an entry, or undefined for an entry that is not stated or not correct. */
 function readValue(fact: FactQuestion, entry: string): FactValue | undefined {
@@ -22,11 +14,6 @@ function readValue(fact: FactQuestion, entry: string): FactValue | undefined {
   if (fact.kind === "bool") return entry === "yes" ? true : entry === "no" ? false : undefined;
   if (fact.kind === "number") return readNumber(entry) ?? undefined;
   return fact.choices.length === 0 || fact.choices.includes(entry) ? entry : undefined;
-}
-
-function entryOf(value: FactValue): string {
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  return String(value);
 }
 
 interface FieldProps {

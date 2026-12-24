@@ -110,3 +110,27 @@ describe("AuditPage names", () => {
     expect(second).toHaveTextContent("SuperAdmin");
   });
 });
+
+describe("AuditPage target types", () => {
+  it("has a label and a filter for each target type of the backend", async () => {
+    const types = {
+      page: "Page",
+      translation: "Translation",
+      commentary: "Commentary",
+      dictionary: "Dictionary",
+      node: "Knowledge item",
+      link: "Link",
+      forge_draft: "Forge draft",
+      area: "Area",
+      answer_path: "Answer path",
+      test_set: "Test set",
+    };
+    open({ [ALL]: { body: Object.keys(types).map((target_type, id) => entry(id, { target_type })) } });
+    const rows = within(await screen.findByRole("table", { name: "Audit entries" })).getAllByRole("row").slice(1);
+    const filter = screen.getByLabelText("Target type");
+    Object.entries(types).forEach(([type, label], index) => {
+      expect(within(rows[index]).getAllByRole("cell")[2]).toHaveTextContent(`${label}target-${index}`);
+      expect(within(filter).getByRole("option", { name: label })).toHaveValue(type);
+    });
+  });
+});

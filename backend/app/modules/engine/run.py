@@ -8,10 +8,13 @@ check of the answer. The LLM is optional.
 import logging
 import re
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select, tuple_
+from sqlalchemy import any_, literal
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
 from app.modules.auth.models import User
@@ -30,7 +33,14 @@ from app.modules.engine.answers import (
 from app.modules.engine.apply import apply_rule
 from app.modules.engine.explain import explain
 from app.modules.engine.router import Route, check_premise, route
-from app.modules.engine.select import Candidate, Selection, check_query, select_rules
+from app.modules.engine.select import (
+    Candidate,
+    LoadedBy,
+    RuleLink,
+    check_query,
+    make_candidate,
+    select_rules,
+)
 from app.modules.engine.situation import (
     TEXT_FIELDS,
     AllowedFacts,
@@ -45,15 +55,18 @@ from app.modules.engine.situation import (
     missing_facts,
 )
 from app.modules.knowledge.links import public_links
-from app.modules.knowledge.models import Link, LinkType, Node
+from app.modules.knowledge.models import Link, Node
 from app.modules.knowledge.service import public_nodes
 from app.modules.knowledge.types import NOT_STATED, merge_facts, rule_facts
 from app.modules.llm.client import LlmClient, StopAfterFailure
+from app.modules.safety.rules import Topic
 from app.modules.safety.service import (
     MAX_TEXT,
+    Pattern,
     SafetyResult,
     care_message,
     check_text,
+    load_patterns,
     support_line,
 )
 from app.modules.search.embed import Embedder
@@ -61,6 +74,8 @@ from app.modules.search.embed import Embedder
 log = logging.getLogger(__name__)
 
 ENGINE = "engine"
+# An exception of an exception of an exception is the last one that the engine loads.
+MAX_EXCEPTION_STEPS = 3
 _SENTENCE = re.compile(r"[^.!?।॥\n]+[.!?।॥]?")
 
 
@@ -92,7 +107,12 @@ class Asked(BaseModel):
     answer: Answer | None = None
 
 
-def check_texts(session: Session, texts: list[str], client: LlmClient | None) -> SafetyResult:
+def check_texts(
+    session: Session,
+    texts: list[str],
+    client: LlmClient | None,
+    patterns: Sequence[Pattern] | None = None,
+) -> SafetyResult:
     """Examine some texts. One check has a maximum length, so long texts need some checks."""
     parts = [""]
     for text in texts:
@@ -100,30 +120,34 @@ def check_texts(session: Session, texts: list[str], client: LlmClient | None) ->
             parts.append(text)
         else:
             parts[-1] = f"{parts[-1]}. {text}" if parts[-1] else text
-    results = [check_text(session, part, client) for part in parts]
+    results = [check_text(session, part, client, patterns) for part in parts]
     first = next((result for result in results if not result.allowed), results[0])
     topics = list(dict.fromkeys(topic for result in results for topic in result.topics))
     return replace(first, topics=topics, care=any(result.care for result in results))
 
 
-def _rule_texts(node: Node) -> list[str]:
-    """Give each text of a rule or a claim that a user or the LLM can see."""
-    lines = [
-        line["text"] for line in node.data.values() if isinstance(line, dict) and "text" in line
+def _named_texts(node_type: str, label: str, data: dict[str, Any]) -> list[tuple[str, str]]:
+    """Give each text of a rule or a claim that a user or the LLM can see, with its place."""
+    texts = [("label", label), ("school", data.get("school", NOT_STATED))]
+    texts += [
+        (name, line["text"])
+        for name, line in data.items()
+        if isinstance(line, dict) and "text" in line
     ]
-    texts = [node.label, node.data.get("school", NOT_STATED), *lines]
-    for fact in rule_facts(node.data).values() if node.type == "rule" else ():
+    for name, fact in rule_facts(data).items() if node_type == "rule" else ():
         if fact is not None:
-            texts += [fact.question_en or "", fact.question_hi or "", *fact.choices]
-    return [text for text in texts if text and text != NOT_STATED]
+            said = [fact.question_en or "", fact.question_hi or "", *fact.choices]
+            texts += [(f"needed_facts.{name}", text) for text in said]
+    return [(name, text) for name, text in texts if text and text != NOT_STATED]
 
 
-def is_safe(session: Session, node: Node) -> bool:
+def is_safe(session: Session, node: Node, patterns: Sequence[Pattern] | None = None) -> bool:
     """Examine the texts of an item with the locked patterns (Ruling K44).
 
     A person approved a shared item, so an error of the small LLM must not remove it.
     """
-    found = check_texts(session, _rule_texts(node), None)
+    texts = [text for _, text in _named_texts(node.type, node.label, node.data)]
+    found = check_texts(session, texts, None, patterns)
     if not found.allowed:
         topics = ",".join(found.topics)
         log.warning(
@@ -132,14 +156,90 @@ def is_safe(session: Session, node: Node) -> bool:
     return found.allowed
 
 
+class SafetyFlag(BaseModel):
+    """A line with a blocked topic. The engine does not use the item (Ruling K44)."""
+
+    # `label`, `school`, the name of a line, `needed_facts.<name>`, or `rule`. `rule`: only the
+    # lines together give the flag.
+    line: str
+    topics: list[Topic]
+
+
+def safety_flags(
+    session: Session,
+    node_type: str,
+    label: str,
+    data: dict[str, Any],
+    patterns: Sequence[Pattern] | None = None,
+) -> list[SafetyFlag]:
+    """Tell the author which lines stop the use of an item. It is the check of is_safe."""
+    texts = _named_texts(node_type, label, data)
+    found = check_texts(session, [text for _, text in texts], None, patterns)
+    if found.allowed:
+        return []
+    flags: dict[str, list[Topic]] = {}
+    for name, text in texts:
+        for topic in check_texts(session, [text], None, patterns).topics:
+            if topic not in flags.setdefault(name, []):
+                flags[name].append(topic)
+    known = {topic for topics in flags.values() for topic in topics}
+    flags["rule"] = [topic for topic in found.topics if topic not in known]
+    return [SafetyFlag(line=name, topics=topics) for name, topics in flags.items() if topics]
+
+
+# The two ends of a link: the start and the end.
+Pair = tuple[uuid.UUID, uuid.UUID]
+
+
+@dataclass(frozen=True)
+class _Selected:
+    """The safe candidates of a query. The found rules come first, then the loaded rules."""
+
+    route: Route
+    candidates: list[Candidate]
+    # The version of each candidate.
+    nodes: dict[uuid.UUID, Node]
+    links: dict[RuleLink, list[Pair]]
+    embedding_ok: bool
+    # False if the step limit dropped an exception that an answer can show (Ruling K86).
+    exceptions_complete: bool
+
+    def links_of(self, link_type: RuleLink) -> list[Pair]:
+        """Give the two ends of each released link of this type between the candidates."""
+        pairs = self.links[link_type]
+        return [pair for pair in pairs if pair[0] in self.nodes and pair[1] in self.nodes]
+
+
+def _rule_links(session: Session, rules: Collection[uuid.UUID]) -> dict[RuleLink, list[Pair]]:
+    """Give the two ends of each released exception and contradiction between the rules."""
+    links: dict[RuleLink, list[Pair]] = {"exception_to": [], "contradicts": []}
+    if len(rules) < 2:
+        return links
+    ids = any_(literal(list(rules), ARRAY(UUID(as_uuid=True))))
+    query = public_links(session).where(
+        Link.type.in_(links), Link.from_item_id == ids, Link.to_item_id == ids
+    )
+    query = query.order_by(Link.created_at, Link.item_id)
+    for link in session.execute(query).scalars():
+        links["exception_to" if link.type == "exception_to" else "contradicts"].append(
+            (link.from_item_id, link.to_item_id)
+        )
+    return links
+
+
 def _select(
     session: Session,
     problem: Problem,
     user_id: uuid.UUID | None,
     llm: LlmClient | None,
     embedder: Embedder | None,
-) -> tuple[Route, Selection, dict[uuid.UUID, Node]]:
-    """Give the class of the query, the safe candidates, and the version of each one."""
+) -> _Selected:
+    """Give the class of the query, the safe candidates, and the version of each one.
+
+    The search can miss a rule that changes a found rule. So load the contradictions of each found
+    rule, one step only, and then the exceptions of all these rules. Each loaded rule is one of the
+    rules that the selection permits, and it is safe. The walk stops at each other rule.
+    """
     found = route(problem.query, llm)
     selection = select_rules(
         session,
@@ -149,11 +249,50 @@ def _select(
         use_graph=found.use_graph,
         embedder=embedder,
     )
-    keys = [(candidate.item_id, candidate.version) for candidate in selection.candidates]
-    rows = session.execute(select(Node).where(tuple_(Node.item_id, Node.version).in_(keys)))
-    nodes = {node.item_id: node for node in rows.scalars() if is_safe(session, node)}
-    safe = [candidate for candidate in selection.candidates if candidate.item_id in nodes]
-    return found, replace(selection, candidates=safe), nodes
+    rules = selection.rules
+    patterns = load_patterns(session)
+    links = _rule_links(session, rules)
+    candidates: list[Candidate] = []
+    nodes: dict[uuid.UUID, Node] = {}
+    # A rule comes only one time. So a cycle of links ends.
+    seen: set[uuid.UUID] = set()
+
+    def add(candidate: Candidate) -> bool:
+        """Keep the candidate if it is safe and new."""
+        node = rules[candidate.item_id]
+        if node.item_id in seen:
+            return False
+        seen.add(node.item_id)
+        if not is_safe(session, node, patterns):
+            return False
+        nodes[node.item_id] = node
+        candidates.append(candidate)
+        return True
+
+    def follow(link: RuleLink, pairs: list[Pair], ends: set[uuid.UUID]) -> set[uuid.UUID]:
+        """Load the start of each link that goes to one of the ends. Give the new rules."""
+        return {
+            start
+            for start, end in pairs
+            if end in ends
+            and add(
+                make_candidate(rules[start], 0.0, [], LoadedBy(link=link, rule=rules[end].code))
+            )
+        }
+
+    for candidate in selection.candidates:
+        add(candidate)
+    # The two rules of a contradiction are equal.
+    both = [pair for start, end in links["contradicts"] for pair in ((start, end), (end, start))]
+    ends = set(nodes)
+    ends |= follow("contradicts", both, ends)
+    for _ in range(MAX_EXCEPTION_STEPS):
+        ends = follow("exception_to", links["exception_to"], ends)
+    dropped = any(
+        end in ends and start not in seen and is_safe(session, rules[start], patterns)
+        for start, end in links["exception_to"]
+    )
+    return _Selected(found, candidates, nodes, links, selection.embedding_ok, not dropped)
 
 
 def ask(
@@ -182,7 +321,7 @@ def ask(
     allowed = known_facts(session, user.id)
     facts = extract_facts(query, language, client, allowed)
     problem = Problem(query, language, facts)
-    _, selection, _ = _select(session, problem, user.id, client, embedder)
+    selected = _select(session, problem, user.id, client, embedder)
     row = create_situation(session, user_id=user.id, query=query, language=language, facts=facts)
     asked.situation_id = row.id
     asked.facts = facts
@@ -191,7 +330,7 @@ def ask(
     asked.known = [
         fact for fact in known if check_texts(session, [fact.question, *fact.choices], None).allowed
     ]
-    asked.questions = missing_facts(selection.candidates, facts, language)
+    asked.questions = missing_facts(selected.candidates, facts, language)
     asked.llm_available = client is not None and not client.failed
     return asked
 
@@ -238,26 +377,18 @@ def _check_rules(
         node = nodes[candidate.item_id]
         check = apply_rule(node.data, facts.values)
         checks.append(
-            RuleCheck(item_id=node.item_id, version=node.version, code=node.code, check=check)
+            RuleCheck(
+                item_id=node.item_id,
+                version=node.version,
+                code=node.code,
+                check=check,
+                loaded_by=candidate.loaded_by,
+            )
         )
         if check.ask:
             used = rule_facts(node.data)
             needed[node.code] = {name: used.get(name) for name in check.ask}
     return checks, needed
-
-
-def _rule_links(
-    session: Session, checks: list[RuleCheck], link_type: LinkType
-) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """Give the two ends of each released link of this type between the rules."""
-    ids = [ref.item_id for ref in checks]
-    if len(ids) < 2:
-        return []
-    query = public_links(session).where(
-        Link.type == link_type, Link.from_item_id.in_(ids), Link.to_item_id.in_(ids)
-    )
-    links = session.execute(query.order_by(Link.created_at, Link.item_id)).scalars()
-    return [(link.from_item_id, link.to_item_id) for link in links]
 
 
 def _verdict(checks: list[RuleCheck]) -> Verdict:
@@ -289,23 +420,26 @@ def _decide(
     safety = check_texts(session, _user_texts(problem), client)
     if not safety.allowed:
         return blocked(problem.language, safety)
-    found, selection, nodes = _select(session, problem, user_id, client, embedder)
-    checks, needed = _check_rules(selection.candidates, nodes, problem.facts)
+    selected = _select(session, problem, user_id, client, embedder)
+    if not selected.exceptions_complete:
+        log.warning("engine.exceptions_dropped steps=%d", MAX_EXCEPTION_STEPS)
+    checks, needed = _check_rules(selected.candidates, selected.nodes, problem.facts)
     decision = Decision(
         language=problem.language,
         verdict=_verdict(checks),
         care=safety.care,
-        query_class=found.query_class,
+        query_class=selected.route.query_class,
         facts=problem.facts,
         checks=checks,
-        contradictions=_rule_links(session, checks, "contradicts"),
-        exceptions=_rule_links(session, checks, "exception_to"),
+        contradictions=selected.links_of("contradicts"),
+        exceptions=selected.links_of("exception_to"),
         questions=[
             fact_question(name, fact, problem.language)
             for name, fact in merge_facts(needed.values()).items()
         ],
         premises=_claims_of(session, problem.query),
-        search_complete=selection.embedding_ok,
+        search_complete=selected.embedding_ok,
+        exceptions_complete=selected.exceptions_complete,
     )
     answer = build_answer(session, decision)
     shown = {

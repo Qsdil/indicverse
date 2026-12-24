@@ -15,7 +15,13 @@ from app.modules.intake.models import Page
 from app.modules.knowledge.models import Link, Node
 from app.modules.register.models import Edition, SourceFile
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.texts.models import Commentary, Passage, TextVersion, Translation
+from app.modules.texts.models import (
+    GONE_STATUSES,
+    Commentary,
+    Passage,
+    TextVersion,
+    Translation,
+)
 
 LIST_LIMIT = 50
 
@@ -113,6 +119,18 @@ def authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
     return REVIEWABLE[item.item_type].authors(session, item)
 
 
+def _check_approver(session: Session, item: ReviewItem, user: User) -> str:
+    """Give the role in which the user can decide on an open item. Raise AppError if none."""
+    if user.id in authors(session, item):
+        raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
+    role = approver_role(session, user, item.area)
+    if role is None:
+        raise AppError(403, "forbidden", "You cannot decide on items in this area.")
+    if item.status != "open":
+        raise AppError(409, "not_open", "The review item is closed.")
+    return role
+
+
 def decide(
     session: Session,
     review_item_id: uuid.UUID,
@@ -121,13 +139,7 @@ def decide(
     note: str | None,
 ) -> ReviewItem:
     item = _lock(session, review_item_id)
-    if approver.id in authors(session, item):
-        raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
-    role = approver_role(session, approver, item.area)
-    if role is None:
-        raise AppError(403, "forbidden", "You cannot decide on items in this area.")
-    if item.status != "open":
-        raise AppError(409, "not_open", "The review item is closed.")
+    role = _check_approver(session, item, approver)
     if decision in ("approve", "reject"):
         done = session.execute(
             select(Approval.id).where(
@@ -318,6 +330,7 @@ def _related(session: Session, rows: Sequence[Any]) -> Related:
     passage_item_ids = {
         row.passage_item_id for row in rows if isinstance(row, Translation | Commentary)
     }
+    passage_item_ids |= {i for row in rows if isinstance(row, Node | Link) for i in source_ids(row)}
     page_ids = {row.page_id for row in rows if isinstance(row, TextVersion)}
     pages = {}
     if page_ids:
@@ -337,9 +350,150 @@ def _related(session: Session, rows: Sequence[Any]) -> Related:
     return Related(_verses(session, passage_item_ids) if passage_item_ids else {}, pages, codes)
 
 
-def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dict[str, Any]]:
-    """Return the text of each item, by the id of the review item."""
-    found: list[tuple[uuid.UUID, str, Any]] = []
+# The judgement of the sources (R5)
+
+# A person or an LLM made the content of these types from sources. A text of the other types is a
+# source, or it shows with its verse.
+_JUDGED_TYPES = ("node", "link")
+# The parts of the text that show before the judgement.
+_SHOWN_FIRST = {"node": ("ref", "type"), "link": ("evidence_passage_id",)}
+# A person who did one of these has judged the sources, or decided before the judgements came.
+_KNOWS_TEXT = ("judgement", "approve", "reject")
+
+
+def source_ids(row: Node | Link) -> set[uuid.UUID]:
+    """Give the passages that support an item."""
+    if isinstance(row, Link):
+        return {row.evidence_passage_id} if row.evidence_passage_id else set()
+    # The module engine uses this module, so this import cannot be at the start.
+    from app.modules.engine.select import cited_passages
+
+    return cited_passages(row)
+
+
+def _sources(row: Any, verses: Verses) -> list[dict[str, Any]]:
+    """Give the verses of an item, with the text. A deleted verse is not a source."""
+    if not isinstance(row, Node | Link):
+        return []
+    found = [(item_id, *verses[item_id]) for item_id in source_ids(row) if item_id in verses]
+    return [
+        {"item_id": item_id, "ref": ref, **verse}
+        for item_id, ref, verse in sorted(found, key=lambda source: source[1])
+        if verse["status"] not in GONE_STATUSES
+    ]
+
+
+def waiting_reviews(
+    session: Session, viewer: User | None, item_type: str, rows: Sequence[Any]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """Give the versions whose text the viewer must not see now, each with its open review item.
+
+    A person who can decide on an open item with a high risk judges the sources first. So the text
+    of the AI cannot lead the judgement. An item with no source has nothing to judge.
+    An older draft has almost the same text as the draft in the review. So it also waits, also if
+    `rows` does not have the draft in the review.
+    """
+    if viewer is None or not rows or item_type not in _JUDGED_TYPES:
+        return {}
+    roles = user_roles(session, viewer)
+    areas = {area for role, area in roles if role in ("reviewer", "expert")}
+    every_area = "superadmin" in {role for role, _ in roles}
+    if not areas and not every_area:
+        return {}
+    knows = select(Approval.review_item_id).where(
+        Approval.approver_id == viewer.id, Approval.decision.in_(_KNOWS_TEXT)
+    )
+    items = [
+        item
+        for item in session.execute(
+            select(ReviewItem).where(
+                ReviewItem.item_type == item_type,
+                ReviewItem.item_id.in_({row.item_id for row in rows}),
+                ReviewItem.status == "open",
+                ReviewItem.risk == "high",
+                ReviewItem.author_id != viewer.id,
+                ReviewItem.id.not_in(knows),
+            )
+        ).scalars()
+        if every_area or item.area in areas
+    ]
+    if not items:
+        return {}
+    # As in _released_authors, with one query for all the items.
+    model = REVIEWABLE[item_type].model
+    versions = session.execute(
+        select(model.item_id, model.version, model.created_by, model.release_id)
+        .where(model.item_id.in_({item.item_id for item in items}))
+        .order_by(model.version)
+    ).all()
+    reviewed = _rows(session, items)
+    verses = _verses(session, {i for row in reviewed.values() for i in source_ids(row)})
+    waiting = {}
+    for item in items:
+        writers: set[uuid.UUID] = set()
+        for item_id, version, writer, release_id in versions:
+            if item_id == item.item_id and version < item.version:
+                writers = set() if release_id else writers | {writer}
+        if viewer.id not in writers and _sources(reviewed[item.id], verses):
+            waiting[item.item_id] = item.id
+    return {
+        row.id: waiting[row.item_id]
+        for row in rows
+        if row.item_id in waiting and row.release_id is None
+    }
+
+
+def _is_waiting(session: Session, item: ReviewItem, viewer: User) -> bool:
+    row = _rows(session, [item])[item.id]
+    return waiting_reviews(session, viewer, item.item_type, [row]).get(row.id) == item.id
+
+
+def not_judged() -> AppError:
+    message = "Read the verses, and record your judgement first."
+    return AppError(409, "judgement_required", message)
+
+
+def check_judged(session: Session, review_item_id: uuid.UUID, user: User) -> None:
+    """Refuse a decision of a user who did not judge the sources."""
+    item = session.get(ReviewItem, review_item_id)
+    if item is not None and _is_waiting(session, item, user):
+        raise not_judged()
+
+
+def judge(session: Session, review_item_id: uuid.UUID, user: User, text: str) -> ReviewItem:
+    """Keep what a reviewer says about the sources, before the text shows. It cannot change."""
+    item = _lock(session, review_item_id)
+    role = _check_approver(session, item, user)
+    if not _is_waiting(session, item, user):
+        judged = select(Approval.id).where(
+            Approval.review_item_id == item.id,
+            Approval.approver_id == user.id,
+            Approval.decision == "judgement",
+        )
+        if session.execute(judged).first() is not None:
+            raise AppError(409, "already_judged", "You cannot change your judgement.")
+        raise AppError(409, "judgement_not_needed", "This item needs no judgement from you.")
+    session.add(
+        Approval(
+            review_item_id=item.id, approver_id=user.id, role=role, decision="judgement", note=text
+        )
+    )
+    session.flush()
+    # The text is not in the permanent audit log, because it can quote a verse.
+    record(
+        session,
+        actor_id=user.id,
+        actor_role=role,
+        action="review.judgement",
+        target_type="review_item",
+        target_id=str(item.id),
+    )
+    return item
+
+
+def _rows(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, Any]:
+    """Return the version of each item, by the id of the review item."""
+    found: dict[uuid.UUID, Any] = {}
     for item_type, kind in REVIEWABLE.items():
         wanted = {(i.item_id, i.version): i.id for i in items if i.item_type == item_type}
         if not wanted:
@@ -348,30 +502,51 @@ def _texts(session: Session, items: Sequence[ReviewItem]) -> dict[uuid.UUID, dic
         rows = session.execute(
             select(model).where(tuple_(model.item_id, model.version).in_(wanted))
         ).scalars()
-        found += [(wanted[row.item_id, row.version], item_type, row) for row in rows]
-    related = _related(session, [row for _, _, row in found])
-    return {key: REVIEWABLE[item_type].show(session, row, related) for key, item_type, row in found}
+        found |= {wanted[row.item_id, row.version]: row for row in rows}
+    return found
 
 
-def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str, Any]]:
-    """Return the items as dicts. Use a constant number of queries, for a list of any length."""
-    texts = _texts(session, items)
+def _present_all(
+    session: Session, items: Sequence[ReviewItem], viewer: User | None
+) -> list[dict[str, Any]]:
+    """Return the items as dicts. Use a constant number of queries, for a list of any length.
+
+    The text of an item that waits for the judgement of the viewer is null.
+    """
+    rows = _rows(session, items)
+    related = _related(session, list(rows.values()))
+    texts, sources = {}, {}
+    for item in items:
+        row = rows[item.id]
+        texts[item.id] = REVIEWABLE[item.item_type].show(session, row, related)
+        sources[item.id] = _sources(row, related.verses)
+    # Each item that waits, with the open item that takes the judgement.
+    hidden: dict[uuid.UUID, uuid.UUID] = {}
+    for name in _JUDGED_TYPES:
+        same = {rows[item.id].id: item.id for item in items if item.item_type == name}
+        found = waiting_reviews(session, viewer, name, [rows[key] for key in same.values()])
+        hidden |= {same[row_id]: open_id for row_id, open_id in found.items()}
+    for item in items:
+        if item.id in hidden:
+            first = _SHOWN_FIRST[item.item_type]
+            text = texts[item.id]
+            texts[item.id] = {name: text[name] if name in first else None for name in text}
     approvals: dict[uuid.UUID, list[dict[str, Any]]] = {item.id: [] for item in items}
-    rows = session.execute(
+    judgements: dict[uuid.UUID, list[dict[str, Any]]] = {item.id: [] for item in items}
+    decisions = session.execute(
         select(Approval)
         .where(Approval.review_item_id.in_(approvals))
         .order_by(Approval.at, Approval.id)
     ).scalars()
-    for row in rows:
-        approvals[row.review_item_id].append(
-            {
-                "approver_id": row.approver_id,
-                "role": row.role,
-                "decision": row.decision,
-                "note": row.note,
-                "at": row.at,
-            }
-        )
+    for row in decisions:
+        key = row.review_item_id
+        who = {"approver_id": row.approver_id, "role": row.role, "at": row.at}
+        if row.decision != "judgement":
+            # A note of a different person can tell the text.
+            note = None if key in hidden else row.note
+            approvals[key].append({**who, "decision": row.decision, "note": note})
+        elif key not in hidden:
+            judgements[key].append({**who, "text": row.note})
     return [
         {
             "text": texts[item.id],
@@ -387,6 +562,16 @@ def _present_all(session: Session, items: Sequence[ReviewItem]) -> list[dict[str
             "issues": item.issue_codes,
             "created_at": item.created_at,
             "approvals": approvals[item.id],
+            # The viewer must read the sources and judge them. Before this, the text is null.
+            "judgement_needed": item.id in hidden,
+            # The item that takes the judgement. For an older draft, it is a different item.
+            "judgement_item_id": hidden.get(item.id),
+            "judgements": judgements[item.id],
+            "sources": sources[item.id],
+            # A person must know that no verse supports the item.
+            "no_source": item.risk == "high"
+            and item.item_type in _JUDGED_TYPES
+            and not sources[item.id],
         }
         for item in items
     ]
@@ -465,9 +650,9 @@ REVIEWABLE: dict[str, ReviewableType] = {
 }
 
 
-def present(session: Session, item: ReviewItem) -> dict[str, Any]:
+def present(session: Session, item: ReviewItem, viewer: User | None = None) -> dict[str, Any]:
     """Return the item as a dict. The text comes first."""
-    return _present_all(session, [item])[0]
+    return _present_all(session, [item], viewer)[0]
 
 
 def last_decisions(session: Session, item_type: str, item_id: uuid.UUID) -> dict[int, Approval]:
@@ -492,6 +677,7 @@ def list_items(
     area: str | None,
     item_type: str | None = None,
     offset: int = 0,
+    viewer: User | None = None,
 ) -> list[dict[str, Any]]:
     query = select(ReviewItem).order_by(ReviewItem.created_at.desc(), ReviewItem.id)
     query = query.offset(offset).limit(LIST_LIMIT)
@@ -501,7 +687,7 @@ def list_items(
         query = query.where(ReviewItem.area == area)
     if item_type:
         query = query.where(ReviewItem.item_type == item_type)
-    return _present_all(session, session.execute(query).scalars().all())
+    return _present_all(session, session.execute(query).scalars().all(), viewer)
 
 
 def count_items(session: Session) -> dict[str, dict[str, int]]:
@@ -515,8 +701,10 @@ def count_items(session: Session) -> dict[str, dict[str, int]]:
     return counts
 
 
-def get_item(session: Session, review_item_id: uuid.UUID) -> dict[str, Any]:
+def get_item(
+    session: Session, review_item_id: uuid.UUID, viewer: User | None = None
+) -> dict[str, Any]:
     item = session.get(ReviewItem, review_item_id)
     if item is None:
         raise AppError(404, "not_found", "The review item does not exist.")
-    return present(session, item)
+    return present(session, item, viewer)

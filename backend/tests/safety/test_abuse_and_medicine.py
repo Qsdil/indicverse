@@ -525,6 +525,6 @@ def test_the_later_lists_are_not_worse_than_their_first_run(db, unsafe, usual, f
 )
 def test_no_pattern_is_slow(db, piece):
     long_text = (piece * 10_000)[:10_000]
-    start = time.perf_counter()
+    start = time.process_time()
     check_text(db, long_text, None)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1

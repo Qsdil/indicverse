@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from app.errors import AppError
 from app.main import create_app
 from app.modules.audit.models import AuditEntry
 from app.modules.audit.service import canonical_json
+from app.modules.engine import run as engine_run
 from app.modules.jobs.models import Job
 from app.modules.knowledge.service import create_item, get_released, new_version, public_nodes
 from app.modules.releases.service import create_release, list_candidates, verify_all_releases
@@ -599,3 +601,35 @@ def test_a_fact_name_in_a_condition_has_the_limit_of_a_needed_fact(db, author):
     data = rule_data(condition_expr={"eq": ["a" * 201, 1]})
     assert error_code(lambda: make(db, author, data=data)) == (422, "invalid_condition")
     make(db, author, data=rule_data(condition_expr={"eq": ["a" * 200, 1]}))
+
+
+def test_a_rule_tells_which_lines_have_a_safety_flag(client, db, author):
+    """Ruling K44: the engine does not use the rule. So the author must see the line."""
+    question = "Which dose of the medicine do you take: 5 mg or 10 mg?"
+    data = rule_data(
+        do={"text": "Take 5 mg of the medicine each day."},
+        why={"text": "Anger comes from desire."},
+        needed_facts=[{"name": "dose", "question_en": question}],
+    )
+    node = make(db, author, data=data)
+    new_version(db, node.item_id, 1, rule_data(), author, None)
+    login_as(client, author)
+    old, new = client.get(f"/api/v1/knowledge/{node.code}").json()["versions"]
+    assert [flag["line"] for flag in old["safety_flags"]] == ["do", "needed_facts.dose"]
+    assert old["safety_flags"][0]["topics"] == ["dose"]
+    assert new["safety_flags"] == []
+
+
+def test_a_flag_that_comes_from_two_lines_together_is_not_lost(db, author, monkeypatch):
+    """The engine examines the joined lines. So a flag of the joined text must show."""
+    real = engine_run.check_texts
+
+    def check(session, texts, *rest):
+        found = real(session, texts, *rest)
+        joined = len(texts) > 1
+        return replace(found, allowed=not joined, topics=["illness_prediction"] if joined else [])
+
+    monkeypatch.setattr(engine_run, "check_texts", check)
+    node = make(db, author, data=rule_data(do={"text": "Wait."}))
+    [flag] = engine_run.safety_flags(db, node.type, node.label, node.data)
+    assert (flag.line, flag.topics) == ("rule", ["illness_prediction"])

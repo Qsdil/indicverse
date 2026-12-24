@@ -97,6 +97,14 @@ class NotificationOut(BaseModel):
     kind: str
     data: dict[str, Any]
     created_at: datetime
+    # None: the user did not read it.
+    read_at: datetime | None
+
+
+class ReadBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=service.LIST_LIMIT)
 
 
 @router.get("", response_model=list[BinOut])
@@ -157,4 +165,13 @@ def purge_route(
 def notifications_route(
     user: User = Depends(current_user), session: Session = DB_SESSION
 ) -> list[Notification]:
+    return service.list_notifications(session, user)
+
+
+@notifications_router.post("/read", response_model=list[NotificationOut])
+def read_route(
+    body: ReadBody, user: User = Depends(current_user), session: Session = DB_SESSION
+) -> list[Notification]:
+    """Mark some notifications as read. The answer is the new list."""
+    service.read_notifications(session, user, body.ids)
     return service.list_notifications(session, user)

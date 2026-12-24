@@ -8,6 +8,8 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from app.modules.engine.apply import Computed, RuleOutcome, Step
+from app.modules.engine.computable import Coded
+from app.modules.engine.select import LoadedBy
 from app.modules.knowledge.types import NOT_STATED
 from app.modules.search.normalize import text_key
 
@@ -54,6 +56,12 @@ class RuleResult(BaseModel):
     passages: list[PassageOut] = []
     computed: Computed | None = None
     note: str | None = None
+    # The code and the values of `note`, for a text in a different language.
+    note_code: Coded | None = None
+    # The link through which the rule came. None: the search found the rule.
+    loaded_by: LoadedBy | None = None
+    # The rule comes from the file of the sample rules. No expert wrote it.
+    is_sample: bool = False
     marks: list[Mark] = []
     # The codes of the rules that also apply and that are an exception to this rule.
     exceptions: list[str] = []

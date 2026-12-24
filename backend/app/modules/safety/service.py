@@ -1,5 +1,6 @@
 """The safety check of a query and of a final answer, and the fixed safe messages."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -13,6 +14,8 @@ from app.modules.safety.models import SafetyRule
 from app.modules.safety.rules import DISTRESS, TOPICS, Topic, fold_text, matches
 
 MAX_TEXT = 10_000
+# The topic, the pattern, and the kind of a safety rule.
+Pattern = tuple[str, str, str]
 
 
 @dataclass
@@ -45,14 +48,31 @@ class _Flags(BaseModel):
         return valid or value
 
 
-def check_text(session: Session, text: str, llm: LlmClient | None) -> SafetyResult:
-    """Check a text with the locked patterns and with the LLM. One flag blocks the text."""
+def load_patterns(session: Session) -> list[Pattern]:
+    """Read the locked patterns one time, to check many texts with them."""
+    rows = session.execute(select(SafetyRule.topic, SafetyRule.pattern, SafetyRule.kind))
+    return [(topic, pattern, kind) for topic, pattern, kind in rows]
+
+
+def check_text(
+    session: Session,
+    text: str,
+    llm: LlmClient | None,
+    patterns: Sequence[Pattern] | None = None,
+) -> SafetyResult:
+    """Check a text with the locked patterns and with the LLM. One flag blocks the text.
+
+    `patterns` is the result of load_patterns. Without it, the function reads the patterns.
+    """
     # A cut text could hide an unsafe end. Do not accept a longer text.
     if len(text) > MAX_TEXT:
         raise AppError(422, "text_too_long", f"Give a maximum of {MAX_TEXT} characters.")
     folded = fold_text(text)
-    rows = session.execute(select(SafetyRule.topic, SafetyRule.pattern, SafetyRule.kind))
-    by_patterns = {topic for topic, pattern, kind in rows if matches(topic, pattern, kind, folded)}
+    if patterns is None:
+        patterns = load_patterns(session)
+    by_patterns = {
+        topic for topic, pattern, kind in patterns if matches(topic, pattern, kind, folded)
+    }
     distress = DISTRESS in by_patterns
     by_patterns.discard(DISTRESS)
     by_llm: set[str] = set()

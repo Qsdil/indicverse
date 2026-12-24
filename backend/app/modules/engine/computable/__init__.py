@@ -2,6 +2,7 @@
 
 from app.modules.engine.computable import lilavati
 from app.modules.engine.computable.registry import (
+    Coded,
     ComputableRule,
     ComputedResult,
     computable,
@@ -10,6 +11,7 @@ from app.modules.engine.computable.registry import (
 )
 
 __all__ = [
+    "Coded",
     "ComputableRule",
     "ComputedResult",
     "computable",

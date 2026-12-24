@@ -363,6 +363,8 @@ def _examine(session: Session, case: EngineCase, answer: Answer) -> _Done:
         # A purge uses these ids to find each answer that has a line of a removed passage.
         "rule_ids": sorted({str(result.item_id) for result in results}),
         "passage_ids": sorted(_passage_ids(results)),
+        # The update page shows the results of each version of a rule.
+        "rule_versions": {str(result.item_id): result.version for result in results},
         "answer": "\n".join(advice),
     }
     others = [line.text for result in results for line in result.lines.values()]

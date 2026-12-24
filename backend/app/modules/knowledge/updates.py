@@ -10,7 +10,7 @@ import uuid
 from collections.abc import Collection, Sequence
 from typing import Any, Literal
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
@@ -39,7 +39,7 @@ from app.modules.knowledge.service import (
 from app.modules.knowledge.types import Line
 from app.modules.releases.service import content_sha256, public_passages
 from app.modules.review.models import ReviewItem
-from app.modules.review.service import approver_role, open_item
+from app.modules.review.service import approver_role, not_judged, open_item, waiting_reviews
 from app.modules.review.service import decide as decide_review
 from app.modules.texts.models import Passage
 
@@ -521,6 +521,29 @@ def propose_update(
     return row
 
 
+def check_draft(
+    session: Session, update_id: uuid.UUID, draft_version: int | None, actor: User
+) -> None:
+    """Refuse a decision on a draft that the person did not read (Ruling K90).
+
+    A person who must judge the sources first did not read the draft (R5).
+    The lock stays until the end of the request. So no newer draft can come before the decision.
+    """
+    row = session.get(RuleUpdate, update_id)
+    if row is None:
+        raise AppError(404, "not_found", "The update does not exist.")
+    versions = _locked(session, row.rule_item_id)
+    session.refresh(row)
+    if row.draft_version != draft_version:
+        message = "The draft of the update changed. Read it again, then decide."
+        raise AppError(409, "stale_version", message)
+    # The same rule hides the text of the draft in the list. So a hidden draft takes no decision,
+    # also if the review of the draft is closed and a newer draft waits.
+    drafts = [node for node in versions if node.version == draft_version]
+    if waiting_reviews(session, actor, "node", drafts):
+        raise not_judged()
+
+
 def decide_update(
     session: Session,
     update_id: uuid.UUID,
@@ -626,9 +649,18 @@ def draft_rejected(
         _refresh_mark(session, rule)
 
 
-def list_updates(session: Session, offset: int) -> list[dict[str, Any]]:
-    """List the updates that wait for a decision, with the old and the new version."""
-    old, new = aliased(Node), aliased(Node)
+def list_updates(session: Session, offset: int, viewer: User | None = None) -> list[dict[str, Any]]:
+    """List the updates that wait for a decision, with the old and the new version.
+
+    A rule that only a delete suspended is also here. Its update still has the old statuses:
+    `suspend` removes them, because then a person stopped the rule. No decision is possible on it.
+    """
+    old, new, active = aliased(Node), aliased(Node), aliased(Node)
+    has_active = (
+        select(active.id)
+        .where(active.item_id == RuleUpdate.rule_item_id, active.status.in_(ACTIVE_STATUSES))
+        .exists()
+    )
     rows = session.execute(
         select(RuleUpdate, old, new)
         .join(
@@ -640,41 +672,145 @@ def list_updates(session: Session, offset: int) -> list[dict[str, Any]]:
         )
         .where(
             old.library == "shared",
-            old.status.in_(ACTIVE_STATUSES),
+            or_(
+                old.status.in_(ACTIVE_STATUSES),
+                (old.status == "suspended") & RuleUpdate.evidence.has_key("statuses") & ~has_active,
+            ),
             or_(RuleUpdate.decision.is_(None), RuleUpdate.decision == "ask_expert"),
         )
         .order_by(RuleUpdate.at.desc(), RuleUpdate.id)
         .offset(offset)
         .limit(LIST_LIMIT)
     )
-    return [present(row, rule, draft) for row, rule, draft in rows]
+    return _present_all(session, [(row, rule, draft) for row, rule, draft in rows], viewer)
 
 
-def present(row: RuleUpdate, rule: Node, draft: Node | None) -> dict[str, Any]:
+type _Tests = dict[tuple[uuid.UUID, int], list[dict[str, Any]]]
+
+
+def _test_results(session: Session, nodes: Collection[Node]) -> _Tests:
+    """Give the newest run of each engine set in which the engine examined a version.
+
+    The engine examines only released versions. So a draft has no results.
+    """
+    rows = session.execute(
+        text(
+            """
+            WITH used AS (
+                SELECT rule.key AS item_id, rule.value::integer AS version, test_results.run_id,
+                    count(*) AS cases,
+                    count(*) FILTER (WHERE passed) AS passed,
+                    coalesce(array_agg(test_cases.key ORDER BY position)
+                        FILTER (WHERE passed IS FALSE), '{}') AS failed
+                FROM test_results
+                JOIN test_cases ON test_cases.id = case_id,
+                    jsonb_each_text(actual->'rule_versions') AS rule
+                WHERE rule.key = ANY (:ids)
+                GROUP BY rule.key, rule.value, test_results.run_id
+            )
+            SELECT DISTINCT ON (used.item_id, used.version, test_sets.name)
+                CAST(used.item_id AS uuid) AS item_id, used.version AS rule_version, used.run_id,
+                test_sets.name, test_sets.version AS set_version, test_runs.status,
+                test_runs.created_at, used.cases, used.passed, used.failed
+            FROM used
+            JOIN test_runs ON test_runs.id = used.run_id
+            JOIN test_sets ON test_sets.id = test_runs.set_id
+            ORDER BY used.item_id, used.version, test_sets.name, test_runs.created_at DESC
+            """
+        ),
+        {"ids": list({str(node.item_id) for node in nodes})},
+    )
+    found: _Tests = {}
+    for row in rows:
+        found.setdefault((row.item_id, row.rule_version), []).append(
+            {
+                "run_id": row.run_id,
+                "set": row.name,
+                "set_version": row.set_version,
+                "status": row.status,
+                "at": row.created_at,
+                "cases": row.cases,
+                "passed": row.passed,
+                "failed": row.failed,
+            }
+        )
+    return found
+
+
+def _present_all(
+    session: Session, rows: Sequence[tuple[RuleUpdate, Node, Node | None]], viewer: User | None
+) -> list[dict[str, Any]]:
+    """Give the updates. The number of queries does not depend on the number of updates."""
+    drafts = [draft for _, _, draft in rows if draft is not None]
+    # The drafts that the viewer must judge first (R5).
+    waiting = waiting_reviews(session, viewer, "node", drafts)
+    tests = _test_results(session, [*drafts, *(rule for _, rule, _ in rows)])
+    ids = {uuid.UUID(row.evidence["bin_id"]) for row, _, _ in rows if "bin_id" in row.evidence}
+    deletes = {
+        str(item.id): item
+        for item in session.execute(select(BinItem).where(BinItem.id.in_(ids))).scalars()
+    }
+    return [
+        _present(row, rule, draft, waiting, tests, deletes.get(row.evidence.get("bin_id", "")))
+        for row, rule, draft in rows
+    ]
+
+
+def _present(
+    row: RuleUpdate,
+    rule: Node,
+    draft: Node | None,
+    waiting: dict[uuid.UUID, uuid.UUID],
+    tests: _Tests,
+    removal: BinItem | None,
+) -> dict[str, Any]:
+    review = waiting.get(draft.id) if draft else None
     return {
         "id": row.id,
         "code": rule.code,
         "area": rule.area,
         "trigger": row.trigger,
         "kind": row.kind,
-        "evidence": row.evidence,
+        # The text and the reason can tell the content of a draft that waits for a judgement.
+        "evidence": {**row.evidence, "text": None}
+        if review and "text" in row.evidence
+        else row.evidence,
         "decision": row.decision,
-        "reason": row.reason,
+        "reason": None if review else row.reason,
         "at": row.at,
-        "old": {"version": rule.version, "label": rule.label, "data": rule.data},
+        # The delete of a source that caused the update.
+        "removal": removal
+        and {
+            "bin_id": removal.id,
+            "ref": removal.ref,
+            "reason": removal.reason,
+            "at": removal.deleted_at,
+        },
+        "old": {
+            "version": rule.version,
+            "label": rule.label,
+            "data": rule.data,
+            "status": rule.status,
+            "tests": tests.get((rule.item_id, rule.version), []),
+        },
         "new": draft
         and {
             "version": draft.version,
-            "label": draft.label,
-            "data": draft.data,
+            "label": None if review else draft.label,
+            "data": None if review else draft.data,
             "status": draft.status,
+            "tests": tests.get((draft.item_id, draft.version), []),
+            "judgement_needed": review is not None,
+            "review_item_id": review,
+            "source_passage_ids": sorted(cited_passages(draft)) if review else [],
         },
     }
 
 
-def show_update(session: Session, row: RuleUpdate) -> dict[str, Any]:
+def show_update(session: Session, row: RuleUpdate, viewer: User | None = None) -> dict[str, Any]:
     versions = {node.version: node for node in _versions(session, row.rule_item_id)}
-    return present(row, versions[row.rule_version], versions.get(row.draft_version or 0))
+    shown = (row, versions[row.rule_version], versions.get(row.draft_version or 0))
+    return _present_all(session, [shown], viewer)[0]
 
 
 # The suspension and the rollback

@@ -36,6 +36,8 @@ const EMPTY_LISTS: Record<string, Answer> = {
   "/api/v1/editions": { body: [] },
   "/api/v1/review?status=open": { body: [] },
   "/api/v1/review/counts": { body: {} },
+  // The staff bar reads the notices on each staff page.
+  "/api/v1/notifications": { body: [] },
 };
 
 /**

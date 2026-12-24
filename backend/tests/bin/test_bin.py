@@ -19,7 +19,7 @@ from app.modules.engine.models import Situation, StoredAnswer
 from app.modules.engine.run import Problem, run_engine
 from app.modules.engine.situation import Facts
 from app.modules.forge import service as forge
-from app.modules.forge.models import ForgeDraft
+from app.modules.forge.models import ForgeDraft, ForgeJudgement
 from app.modules.intake.models import Page
 from app.modules.knowledge import updates
 from app.modules.knowledge.links import evidence_states, new_link_version
@@ -31,7 +31,7 @@ from app.modules.quote.service import check_quote
 from app.modules.register.models import Edition, SourceFile
 from app.modules.releases.service import create_release, verify_all_releases
 from app.modules.review.models import Approval, ReviewItem
-from app.modules.review.service import decide, list_items
+from app.modules.review.service import decide, judge, list_items
 from app.modules.search.embed import FakeEmbedder, embed_items
 from app.modules.testing import runner
 from app.modules.testing.models import CaseResult, CaseSet, SetCase, SetRun
@@ -578,6 +578,21 @@ def spread(db, author, people, passage, other):
     )
     update.reason = NOTE
 
+    # A reviewer judges the evidence of a link, and quotes it. An older version has a quote too.
+    for number in (1, 2):
+        fields = {"type": "contradicts", "evidence_passage_id": item_id}
+        if number == 1:
+            bond = link(db, author, plain, named, **fields)
+        else:
+            ends = {"from_item_id": plain.item_id, "to_item_id": named.item_id}
+            bond = new_link_version(db, bond.item_id, 1, author, None, **ends, **fields)
+        item = db.execute(
+            select(ReviewItem).where(
+                ReviewItem.item_id == bond.item_id, ReviewItem.version == number
+            )
+        ).scalar_one()
+        judge(db, item.id, expert, f"The link {number} is about {NOTE}")
+
     # The drafts of two users. In one, the line lost its passage before.
     reader = make_user(db, "reader")
     for owner in (reader, author):
@@ -592,6 +607,7 @@ def spread(db, author, people, passage, other):
             counter_cases=[MEANING],
         )
         draft.questions, draft.expert_note = [f"Is it {PADAS[0]}?"], NOTE
+        db.add(ForgeJudgement(draft_id=draft.id, expert_id=people[1].id, text=f"I read {NOTE}"))
     lost = {"text": "The memory goes.", "label": "INFERENCE", "passage_item_id": None}
     draft.claims = [lost]
     draft.rule = {**draft.rule, "how": lost}
@@ -727,6 +743,7 @@ def test_purge_leaves_no_content(db, author, people, spread):
         "personal.forge_drafts.claims",
         "personal.forge_drafts.rule",
         "personal.forge_drafts.expert_note",
+        "personal.forge_judgements.text",
         "personal.answers.body",
         "personal.situations.query",
         "personal.situations.facts",
@@ -737,6 +754,8 @@ def test_purge_leaves_no_content(db, author, people, spread):
     done = purge(db, removed.id, code, people[2])
     assert columns_with(db, content) == set()
     assert done.remaining == []
+    judged = select(Approval.note).where(Approval.decision == "judgement")
+    assert db.execute(judged).scalars().all() == ["reference removed"] * 2
     # The active items with the content left the answers. The other items stay.
     assert done.lost == [rule.code]
     assert (rule.status, plain.status, spread["named"].status) == ("purged", "stale", "purged")
@@ -973,3 +992,67 @@ def test_a_test_run_with_a_purge_keeps_no_answers(db, author, people, passage, m
     call = lambda: runner.run_test_set(db, "purge", "engine", llm=None, embedder=None)  # noqa: E731
     assert error_code(call) == (409, "purge_during_run")
     assert db.execute(select(SetRun)).first() is None
+
+
+def test_an_update_tells_the_reason_and_the_date_of_the_delete(db, author, people, passage, other):
+    rule = rule_of(db, author, people, passage, other)
+    row = delete(db, passage, author)
+    [shown] = updates.list_updates(db, 0)
+    assert (shown["code"], shown["old"]["status"]) == (rule.code, "stale")
+    assert shown["removal"] == {
+        "bin_id": row.id,
+        "ref": passage.ref,
+        "reason": WHY,
+        "at": row.deleted_at,
+    }
+    updates.propose_update(
+        db, rule.item_id, trigger="expert_note", kind="narrows", evidence="A limit.", actor=author
+    )
+    assert [each["removal"] is None for each in updates.list_updates(db, 0)] == [True, False]
+
+
+def test_the_updates_have_the_rules_that_only_a_delete_suspended(
+    db, author, people, passage, other
+):
+    rule = rule_of(db, author, people, passage)
+    by_person = rule_of(db, author, people, passage, label="Speech")
+    delete(db, passage, author)
+    updates.suspend(db, by_person.code, "Unsafe.", people[2])
+    [shown] = updates.list_updates(db, 0)
+    assert (shown["code"], shown["old"]["status"], shown["new"]) == (rule.code, "suspended", None)
+    assert shown["removal"]["reason"] == WHY
+    # A newer version with other evidence answers the delete.
+    data = rule_data(**SAID, evidence_groups=groups(other))
+    second = new_version(db, rule.item_id, 1, data, author, None)
+    approve(db, second, *people[:2])
+    release(db, second, people[2])
+    assert updates.list_updates(db, 0) == []
+
+
+def test_each_user_has_a_read_state_for_a_notification(client, db, author, people, passage):
+    delete(db, passage, author)
+    url = "/api/v1/notifications"
+    login_as(client, people[2])
+    [foreign] = client.get(url).json()
+    headers = login_as(client, people[1])
+    [note] = client.get(url).json()
+    assert note["read_at"] is None
+    ids = {"ids": [note["id"], foreign["id"], str(uuid.uuid4())]}
+    [read] = client.post(f"{url}/read", json=ids, headers=headers).json()
+    assert (read["id"], read["read_at"] is None) == (note["id"], False)
+    # A second read keeps the first time.
+    assert client.post(f"{url}/read", json=ids, headers=headers).json() == [read]
+    assert client.get(url).json() == [read]
+    assert client.post(f"{url}/read", json={"ids": []}, headers=headers).status_code == 422
+    login_as(client, people[2])
+    assert client.get(url).json()[0]["read_at"] is None
+
+
+def test_a_purged_rule_is_not_in_the_updates(db, author, people, spread):
+    """Only a delete suspended the rule, and a purge then removed its text."""
+    named = spread["named"]
+    removed = delete(db, spread["row"], author)
+    assert named.code in [row["code"] for row in updates.list_updates(db, 0)]
+    purge(db, removed.id, "BG 90.1", people[2])
+    assert named.status == "purged"
+    assert named.code not in [row["code"] for row in updates.list_updates(db, 0)]

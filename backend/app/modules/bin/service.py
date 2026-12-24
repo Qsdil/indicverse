@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Text as SqlText
-from sqlalchemy import and_, any_, cast, func, literal, or_, select, text, tuple_
+from sqlalchemy import and_, any_, cast, func, literal, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
@@ -650,6 +650,27 @@ def purge(
             "lines": page_lines.removed,
         },
     ).scalar_one()
+    # purge_reference does the approvals of the texts and of the nodes, but not of the links.
+    session.execute(
+        text(
+            "UPDATE approvals SET note = 'reference removed' FROM review_items"
+            " WHERE review_items.id = review_item_id AND review_items.item_type = 'link'"
+            " AND purge_match(note, ARRAY(SELECT purge_key(key)"
+            " FROM unnest(CAST(:keys AS text[])) AS key)) AND review_items.item_id IN ("
+            "SELECT item_id FROM links WHERE evidence_passage_id = :source)"
+        ),
+        {"keys": keys, "source": _passage_of(rows[0])},
+    )
+    # A judgement of a forge draft can also quote the text.
+    session.execute(
+        text(
+            "UPDATE personal.forge_judgements SET text = 'reference removed'"
+            " WHERE purge_match(text, ARRAY(SELECT purge_key(key)"
+            " FROM unnest(CAST(:keys AS text[])) AS key)) AND draft_id IN ("
+            "SELECT id FROM personal.forge_drafts WHERE :source = ANY (passage_item_ids))"
+        ),
+        {"keys": keys, "source": _passage_of(rows[0])},
+    )
     # The function changed rows that the session has in memory.
     session.expire_all()
     # A translation can have its own row in the bin from an earlier delete.
@@ -694,3 +715,16 @@ def list_notifications(session: Session, user: User) -> list[Notification]:
     query = select(Notification).where(Notification.user_id == user.id)
     query = query.order_by(Notification.created_at.desc(), Notification.id)
     return list(session.execute(query.limit(LIST_LIMIT)).scalars())
+
+
+def read_notifications(session: Session, user: User, ids: Sequence[uuid.UUID]) -> None:
+    """Mark notifications of the user as read. An id of a different user changes nothing."""
+    session.execute(
+        update(Notification)
+        .where(
+            Notification.id.in_(ids),
+            Notification.user_id == user.id,
+            Notification.read_at.is_(None),
+        )
+        .values(read_at=datetime.now(UTC))
+    )

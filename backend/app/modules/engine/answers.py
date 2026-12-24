@@ -10,11 +10,12 @@ from collections.abc import Collection, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel
-from sqlalchemy import and_, func, select, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists, func, select, tuple_
+from sqlalchemy.orm import Session, aliased
 
 from app.errors import AppError
 from app.modules.engine.apply import Check
+from app.modules.engine.computable import Coded
 from app.modules.engine.models import AnswerPath, AreaSetting, StoredAnswer
 from app.modules.engine.resolve import (
     REFERENCE_REMOVED,
@@ -27,7 +28,7 @@ from app.modules.engine.resolve import (
     resolve,
 )
 from app.modules.engine.router import QueryClass
-from app.modules.engine.select import PERSONAL_STATUSES, cited_passages
+from app.modules.engine.select import PERSONAL_STATUSES, LoadedBy, cited_passages
 from app.modules.engine.situation import FactQuestion, Facts, Language
 from app.modules.knowledge.models import ACTIVE_STATUSES, Node
 from app.modules.knowledge.types import NOT_STATED
@@ -37,6 +38,7 @@ from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages
 from app.modules.safety.rules import Topic
 from app.modules.safety.service import care_message, safe_message, support_line
+from app.modules.testing.samples import REASON as SAMPLE_REASON
 from app.modules.texts.models import Passage
 
 Verdict = Literal["answered", "needs_facts", "no_rule", "blocked", "path_off"]
@@ -74,6 +76,10 @@ _PATH_OFF = {
 RULES_REMOVED = {
     "en": "The rules of this answer are no longer in the library. Ask again.",
     "hi": "इस उत्तर के नियम अब पुस्तकालय में नहीं हैं। फिर से पूछें।",
+}
+_MORE_EXCEPTIONS = {
+    "en": "More approved exceptions to these rules exist. This answer does not show them.",
+    "hi": "इन नियमों के और भी स्वीकृत अपवाद हैं। यह उत्तर उन्हें नहीं दिखाता है।",
 }
 _RESULT = {"en": "Result: {}.", "hi": "परिणाम: {}।"}
 # The most important message comes first.
@@ -124,6 +130,10 @@ class Answer(BaseModel):
     llm_used: bool
     # False if the embedding service failed. Then a rule with different words is possibly missing.
     search_complete: bool
+    # False if the engine did not load all the approved exceptions. Then the note tells it.
+    exceptions_complete: bool
+    exceptions_note: str | None
+    exceptions_note_code: Coded | None
     rule_versions: list[dict[str, Any]]
 
 
@@ -135,6 +145,7 @@ class ItemRef(BaseModel):
 class RuleCheck(ItemRef):
     code: str
     check: Check
+    loaded_by: LoadedBy | None = None
     # The passages that the answer showed at the time of the run.
     passages: list[uuid.UUID] = []
 
@@ -163,6 +174,7 @@ class Decision(BaseModel):
     # The sentences of the LLM after the guards.
     explanation: list[Statement] = []
     search_complete: bool = True
+    exceptions_complete: bool = True
 
 
 class _Sources:
@@ -172,15 +184,25 @@ class _Sources:
         keys = {(ref.item_id, ref.version) for ref in refs}
         # The flag tells if a shared item is public: a valid release and a public area.
         self.nodes: dict[tuple[uuid.UUID, int], tuple[Node, bool]] = {}
+        self.samples: set[uuid.UUID] = set()
         if keys:
             public = and_(Release.valid.is_(True), AreaSetting.public.is_(True))
+            # The loader of the sample rules writes this reason in version 1. A new version keeps
+            # the name of the sample, and the system can also make it. So it is also a sample.
+            first = aliased(Node)
+            sample = exists().where(
+                first.item_id == Node.item_id, first.version == 1, first.reason == SAMPLE_REASON
+            )
             rows = session.execute(
-                select(Node, func.coalesce(public, False))
+                select(Node, func.coalesce(public, False), sample)
                 .outerjoin(Release, Release.id == Node.release_id)
                 .outerjoin(AreaSetting, AreaSetting.area == Node.area)
                 .where(tuple_(Node.item_id, Node.version).in_(keys))
             )
-            self.nodes = {(node.item_id, node.version): (node, flag) for node, flag in rows}
+            for node, flag, is_sample in rows:
+                self.nodes[(node.item_id, node.version)] = (node, flag)
+                if is_sample:
+                    self.samples.add(node.item_id)
         self.cited = {key: cited_passages(node) for key, (node, _) in self.nodes.items()}
         wanted = {item_id for found in self.cited.values() for item_id in found}
         self.passages = _passages(session, wanted, language)
@@ -266,6 +288,8 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
             rule_type="",
             library="",
             outcome=check.outcome,
+            loaded_by=ref.loaded_by,
+            is_sample=ref.item_id in sources.samples,
             marks=marks,
         )
     node, _ = sources.nodes[(ref.item_id, ref.version)]
@@ -285,6 +309,9 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
         passages=sources.shown(ref),
         computed=check.computed,
         note=check.note,
+        note_code=check.note_code,
+        loaded_by=ref.loaded_by,
+        is_sample=node.item_id in sources.samples,
         marks=marks,
     )
 
@@ -409,6 +436,13 @@ def build_answer(
         premises=premises,
         llm_used=bool(explanation),
         search_complete=decision.search_complete,
+        exceptions_complete=decision.exceptions_complete,
+        exceptions_note=None
+        if decision.exceptions_complete
+        else _MORE_EXCEPTIONS[decision.language],
+        exceptions_note_code=None
+        if decision.exceptions_complete
+        else Coded(code="exceptions_not_complete"),
         rule_versions=rule_versions(decision),
     )
 

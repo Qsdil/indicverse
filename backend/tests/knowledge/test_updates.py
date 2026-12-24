@@ -15,6 +15,7 @@ from app.modules.releases.service import create_release, list_candidates, verify
 from app.modules.review.models import ReviewItem
 from app.modules.review.service import decide
 from app.modules.search.embed import FakeEmbedder
+from app.modules.testing.models import CaseResult, CaseSet, SetCase, SetRun
 from app.modules.texts.models import Passage
 from app.modules.texts.service import edit_passage
 from tests.conftest import login_as, make_user
@@ -412,10 +413,134 @@ def test_the_update_routes(client, db, author, reviewer, passage, rule):
     assert (shown["code"], shown["old"]["version"], shown["new"]["version"]) == (rule.code, 1, 2)
     assert shown["new"]["data"]["exception"]["text"] == "In danger, speak."
     headers = login_as(client, reviewer)
+    # The reviewer judges the verse first (R5).
+    [hidden] = client.get(url).json()
+    assert hidden["old"] == shown["old"]
+    assert (hidden["new"]["label"], hidden["new"]["data"]) == (None, None)
+    assert (hidden["new"]["version"], hidden["new"]["judgement_needed"]) == (2, True)
+    assert hidden["new"]["source_passage_ids"] == [str(passage.item_id)]
+    judgement = f"/api/v1/review/{hidden['new']['review_item_id']}/judgement"
+    client.post(judgement, json={"judgement": "It is about anger."}, headers=headers)
+    assert client.get(url).json() == [shown]
     decision = f"{url}/{shown['id']}/decision"
-    done = client.post(decision, json={"decision": "reject"}, headers=headers)
+    done = client.post(decision, json={"decision": "reject", "draft_version": 2}, headers=headers)
     assert (done.status_code, done.json()["decision"]) == (200, "reject")
     headers = login_as(client, author)
     again = client.post(url, json=body, headers=headers)
     assert (again.status_code, again.json()["error"]["code"]) == (409, "evidence_rejected")
     assert client.get(url).json() == []
+
+
+@pytest.mark.parametrize("choice", ["accept", "edit", "reject", "keep_both", "ask_expert"])
+def test_a_decision_is_about_the_draft_that_the_page_read(
+    client, db, author, reviewer, passage, rule, choice
+):
+    update = propose(db, rule, author, data=cites(passage))
+    second = new_version(db, rule.item_id, 2, cites(passage), author, None)
+    headers = login_as(client, reviewer)
+    [shown] = client.get("/api/v1/rule-updates").json()
+    judgement = f"/api/v1/review/{shown['new']['review_item_id']}/judgement"
+    client.post(judgement, json={"judgement": "It is about anger."}, headers=headers)
+    url = f"/api/v1/rule-updates/{update.id}/decision"
+    body = {"decision": choice, **({"data": cites(passage)} if choice == "edit" else {})}
+    for old in (2, None):
+        wrong = client.post(url, json={**body, "draft_version": old}, headers=headers)
+        assert (wrong.status_code, wrong.json()["error"]["code"]) == (409, "stale_version")
+    # A page that does not tell what it read is also wrong.
+    assert client.post(url, json=body, headers=headers).status_code == 422
+    db.refresh(update)
+    assert (update.decision, update.draft_version, second.status) == (None, 3, "draft")
+    done = client.post(url, json={**body, "draft_version": 3}, headers=headers)
+    assert (done.status_code, done.json()["decision"]) == (200, choice)
+
+
+def test_a_decision_on_an_update_with_no_draft_has_a_null_version(
+    client, db, author, reviewer, rule
+):
+    update = propose(db, rule, author)
+    headers = login_as(client, reviewer)
+    url = f"/api/v1/rule-updates/{update.id}/decision"
+    body = {"decision": "reject", "draft_version": 2}
+    assert client.post(url, json=body, headers=headers).status_code == 409
+    body["draft_version"] = None
+    assert client.post(url, json=body, headers=headers).status_code == 200
+
+
+def test_a_review_decision_cannot_approve_a_newer_version(
+    client, db, author, reviewer, passage, rule
+):
+    """Each version has its own review item. A new version closes the item of the old one."""
+    propose(db, rule, author, data=cites(passage))
+    review = db.execute(
+        select(ReviewItem.id).where(ReviewItem.item_id == rule.item_id, ReviewItem.version == 2)
+    ).scalar_one()
+    second = new_version(db, rule.item_id, 2, cites(passage), author, None)
+    headers = login_as(client, reviewer)
+    url = f"/api/v1/review/{review}/decision"
+    refused = client.post(url, json={"decision": "approve"}, headers=headers)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "not_open")
+    assert second.status == "draft"
+
+
+# What the update page needs
+
+
+def add_run(db, author, results, name="Gita", version=1):
+    """Store a run of an engine set. Each result has the rule versions of one case."""
+    row = CaseSet(name=name, version=version, kind="engine", label="L")
+    db.add(row)
+    db.flush()
+    run = SetRun(set_id=row.id, path="engine", git_version="g", status="failed", metrics={})
+    db.add(run)
+    db.flush()
+    for number, (passed, used) in enumerate(results, start=1):
+        case = SetCase(set_id=row.id, position=number, key=f"case-{number}", data={})
+        db.add(case)
+        db.flush()
+        actual = {"rule_versions": {str(rule.item_id): v for rule, v in used}}
+        db.add(
+            CaseResult(run_id=run.id, case_id=case.id, passed=passed, expected={}, actual=actual)
+        )
+    db.flush()
+    return run
+
+
+def test_an_update_has_the_test_results_of_the_two_versions(db, author, people, passage, rule):
+    other = published(db, author, *people, data=rule_data(), label="Other")
+    propose(db, rule, author, data=cites(passage))
+    [shown] = updates.list_updates(db, 0)
+    assert (shown["old"]["tests"], shown["new"]["tests"]) == ([], [])
+    add_run(db, author, [(False, [(rule, 1)])])
+    new = add_run(
+        db,
+        author,
+        [(True, [(rule, 1), (other, 1)]), (False, [(rule, 1)]), (False, [(other, 1)])],
+        version=2,
+    )
+    second = add_run(db, author, [(True, [(rule, 2)])], name="Food")
+    [shown] = updates.list_updates(db, 0)
+    # Only the newest run of each set, and only the cases in which the engine examined the version.
+    assert shown["old"]["tests"] == [
+        {
+            "run_id": new.id,
+            "set": "Gita",
+            "set_version": 2,
+            "status": "failed",
+            "at": new.created_at,
+            "cases": 2,
+            "passed": 1,
+            "failed": ["case-2"],
+        }
+    ]
+    assert [test["run_id"] for test in shown["new"]["tests"]] == [second.id]
+
+
+def test_the_versions_tell_which_ones_had_a_release(client, db, author, people, passage, rule):
+    second = new_version(db, rule.item_id, 1, cites(passage), author, None)
+    approve(db, second, *people[:2])
+    release(db, second, people[2])
+    updates.suspend(db, rule.code, "Possibly unsafe.", people[2])
+    new_version(db, rule.item_id, 2, cites(passage), author, None)
+    login_as(client, author)
+    shown = client.get(f"/api/v1/knowledge/{rule.code}").json()["versions"]
+    assert [row["had_release"] for row in shown] == [True, True, False]

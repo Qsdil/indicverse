@@ -6,7 +6,18 @@ import { ApiError, apiFetch, apiUpload, setCsrfToken } from "../api/client";
 export type StaffRole = "reviewer" | "expert" | "developer" | "superadmin";
 const STAFF_ROLES: string[] = ["reviewer", "expert", "developer", "superadmin"] satisfies StaffRole[];
 
-export type StaffPage = "register" | "intake" | "review" | "reading" | "releases" | "audit" | "users";
+export type StaffPage =
+  | "register"
+  | "intake"
+  | "review"
+  | "reading"
+  | "knowledge"
+  | "forge"
+  | "updates"
+  | "releases"
+  | "bin"
+  | "audit"
+  | "users";
 
 /** The roles that the server permits for each page. */
 export const PAGE_ROLES: Record<StaffPage, StaffRole[]> = {
@@ -14,7 +25,11 @@ export const PAGE_ROLES: Record<StaffPage, StaffRole[]> = {
   intake: ["reviewer", "expert", "developer", "superadmin"],
   review: ["reviewer", "expert", "developer", "superadmin"],
   reading: ["reviewer", "expert", "developer", "superadmin"],
+  knowledge: ["reviewer", "expert", "developer", "superadmin"],
+  forge: ["reviewer", "expert", "developer", "superadmin"],
+  updates: ["reviewer", "expert", "developer", "superadmin"],
   releases: ["superadmin"],
+  bin: ["developer", "superadmin"],
   audit: ["developer", "superadmin"],
   users: ["superadmin"],
 };
@@ -88,7 +103,7 @@ export function errorKey(error: unknown) {
 }
 
 /** The pages for each user with an account. */
-const READER_PATH = /^\/(ask|my-rules)$/;
+const READER_PATH = /^\/(ask|my-rules|forge(\/[0-9a-f-]{36})?)$/;
 
 export function isReaderPath(path: string): boolean {
   return READER_PATH.test(path);
@@ -160,7 +175,7 @@ export function useMe() {
  * - 403 `csrf`: it reads the session again, and then throws the error. It never sends the request
  *   again, because the session can have a different user. The user must check the entry first.
  */
-function useStaffSend() {
+export function useStaffSend() {
   const { from, refresh } = useStaffSession();
   const navigate = useNavigate();
   const mounted = useRef(false);

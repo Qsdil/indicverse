@@ -2,7 +2,11 @@ import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, Route, Routes } from "react-router";
 import { AuditPage } from "./AuditPage";
+import { BinPage } from "./BinPage";
+import { ForgeDraftPage } from "./ForgeDraftPage";
+import { ForgePage } from "./ForgePage";
 import { IntakePage } from "./IntakePage";
+import { KnowledgePage } from "./KnowledgePage";
 import { LoginPage } from "./LoginPage";
 import { PageTextPage } from "./PageTextPage";
 import { PageTitle } from "./PageTitle";
@@ -11,6 +15,7 @@ import { RegisterPage } from "./RegisterPage";
 import { ReleasesPage } from "./ReleasesPage";
 import { RequireStaff } from "./RequireStaff";
 import { ReviewPage } from "./ReviewPage";
+import { RuleUpdatePage } from "./RuleUpdatePage";
 import { hasRole, PAGE_ROLES, useStaffUser, type StaffPage } from "./session";
 import { StaffLayout } from "./StaffLayout";
 import { TotpPage } from "./TotpPage";
@@ -21,7 +26,11 @@ const PAGES: Record<StaffPage, ComponentType> = {
   intake: IntakePage,
   review: ReviewPage,
   reading: ReadingPage,
+  knowledge: KnowledgePage,
+  forge: ForgePage,
+  updates: RuleUpdatePage,
   releases: ReleasesPage,
+  bin: BinPage,
   audit: AuditPage,
   users: UsersPage,
 };
@@ -57,6 +66,11 @@ export function StaffRoutes() {
           {/* Each staff role can read and save the text of a page. */}
           <Route path="pages/:pageId/text" element={<PageTextPage />} />
           <Route path="reading" element={<GuardedPage page="reading" />} />
+          <Route path="knowledge" element={<GuardedPage page="knowledge" />} />
+          <Route path="forge" element={<GuardedPage page="forge" />} />
+          <Route path="forge/:draftId" element={<ForgeDraftPage />} />
+          <Route path="updates" element={<GuardedPage page="updates" />} />
+          <Route path="bin" element={<GuardedPage page="bin" />} />
           <Route path="releases" element={<GuardedPage page="releases" />} />
           <Route path="audit" element={<GuardedPage page="audit" />} />
           <Route path="users" element={<GuardedPage page="users" />} />

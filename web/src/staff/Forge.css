@@ -1,0 +1,90 @@
+/* The Rule Forge. The staff pages and the reader pages show it. */
+.forge-text {
+  max-width: 70ch;
+}
+
+.forge-area {
+  max-width: 800px;
+}
+
+.forge-editor {
+  display: contents;
+  min-width: 0;
+}
+
+.staff-part > .button-secondary,
+.staff-part > .button-primary,
+.staff-part > .button-danger,
+.staff-part > .staff-link,
+.staff-part > .mark {
+  justify-self: start;
+}
+
+.forge-verses,
+.forge-drafts,
+.forge-conflicts {
+  width: 100%;
+}
+
+.forge-verses li,
+.forge-drafts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--staff-space-4);
+  min-height: 44px;
+  padding: var(--staff-space-1) 0;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.forge-conflicts li {
+  display: grid;
+  gap: var(--staff-space-2);
+  padding: var(--staff-space-4) 0;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.forge-verse {
+  display: grid;
+  gap: var(--staff-space-2);
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+
+.forge-verse-text {
+  font-family: var(--font-verse);
+  font-size: var(--verse-size-staff);
+  line-height: var(--verse-line-height);
+}
+
+.forge-texts {
+  display: grid;
+  gap: var(--staff-space-2);
+  max-width: 75ch;
+  margin: 0;
+  padding-left: var(--staff-space-5);
+  overflow-wrap: anywhere;
+}
+
+.forge-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--staff-space-2) var(--staff-space-4);
+  margin: var(--staff-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.forge-steps li {
+  display: grid;
+  justify-items: start;
+  padding-top: var(--staff-space-2);
+  border-top: 1px solid var(--rule);
+}
+
+.forge-steps li[aria-current] {
+  border-top-color: var(--ink);
+  font-weight: 700;
+}

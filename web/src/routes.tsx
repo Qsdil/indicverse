@@ -15,6 +15,8 @@ const loadReader = () => import("./reader/ReaderRoutes");
 const ReaderLayout = lazy(() => loadReader().then((module) => ({ default: module.ReaderLayout })));
 const AskPage = lazy(() => loadReader().then((module) => ({ default: module.AskPage })));
 const MyRulesPage = lazy(() => loadReader().then((module) => ({ default: module.MyRulesPage })));
+const ReaderForge = lazy(() => loadReader().then((module) => ({ default: module.ReaderForge })));
+const ReaderDraft = lazy(() => loadReader().then((module) => ({ default: module.ReaderDraft })));
 
 function PageLoading() {
   return (
@@ -36,6 +38,8 @@ export const routes: RouteObject[] = [
     children: [
       { path: "/ask", element: <AskPage /> },
       { path: "/my-rules", element: <MyRulesPage /> },
+      { path: "/forge", element: <ReaderForge /> },
+      { path: "/forge/:draftId", element: <ReaderDraft /> },
     ],
   },
   {

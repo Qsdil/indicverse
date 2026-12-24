@@ -117,6 +117,8 @@ export function rule(change: Partial<RuleResult> = {}): RuleResult {
     passages: [PASSAGE],
     computed: null,
     note: null,
+    note_code: null,
+    is_sample: false,
     marks: [],
     exceptions: [],
     ...change,
@@ -165,6 +167,9 @@ export function answer(
     premises: [],
     llm_used: false,
     search_complete: true,
+    exceptions_complete: true,
+    exceptions_note: null,
+    exceptions_note_code: null,
     ...change,
   };
 }

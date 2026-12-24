@@ -10,6 +10,7 @@ from app.db import Base
 
 Connection = Literal["citation", "commentary", "same_concept", "analogy"]
 CONNECTIONS = get_args(Connection)
+LlmStep = Literal["claims", "rule"]
 State = Literal["temp", "expert_review", "expert_approved", "user_approved", "stored"]
 
 
@@ -48,7 +49,28 @@ class ForgeDraft(Base):
     expert_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     # Each edit adds 1. An expert decides on the revision that they read.
     revision: Mapped[int] = mapped_column(Integer, default=1)
+    # The LLM step that runs now, and its start. A stopped process can leave them (see llm_state).
+    llm_step: Mapped[str | None] = mapped_column(String(20))
+    llm_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The error code of the last step. The next step or a change of the draft removes it.
+    llm_error: Mapped[str | None] = mapped_column(String(50))
     # The code of the rule after the store.
     node_code: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ForgeJudgement(Base):
+    """What an expert says about the verses, before the expert sees the draft (R5)."""
+
+    __tablename__ = "forge_judgements"
+    __table_args__ = {"schema": "personal"}
+
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("personal.forge_drafts.id", ondelete="CASCADE"), primary_key=True
+    )
+    expert_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

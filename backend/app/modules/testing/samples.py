@@ -16,6 +16,7 @@ from app.modules.register.models import Edition
 from app.modules.releases.service import public_passages
 from app.modules.texts.models import Passage
 
+# Do not change this text. The engine finds a sample rule in the database with it.
 REASON = "Sample rule. No expert examined it. An expert must replace or approve it."
 
 

@@ -46,6 +46,11 @@ function item(n: number, changes: object = {}) {
     author_id: "author",
     created_at: "2026-12-01T10:00:00Z",
     approvals: [],
+    judgement_needed: false,
+    judgement_item_id: null,
+    judgements: [],
+    sources: [],
+    no_source: false,
     issues: [],
     ...changes,
   };
@@ -433,6 +438,23 @@ describe("ReviewPage shortcuts and the visible text", () => {
     fireEvent.scroll(window);
     place(-1500, 2000);
     fireEvent.scroll(window);
+    await userEvent.keyboard("a");
+    await screen.findByText("BG 2.47: the decision is saved.");
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("sees a scroll that occurs immediately after the text shows", async () => {
+    place(900, 2000);
+    const shown = new MutationObserver(() => {
+      if (!screen.queryByRole("region", { name: "BG 2.47" })) return;
+      shown.disconnect();
+      place(100, 2000);
+      window.dispatchEvent(new Event("scroll"));
+      place(-1500, 2000);
+    });
+    shown.observe(document.body, { childList: true, subtree: true });
+    open(answers);
+    await detail();
     await userEvent.keyboard("a");
     await screen.findByText("BG 2.47: the decision is saved.");
     expect(scrolled).not.toHaveBeenCalled();

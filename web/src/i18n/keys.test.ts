@@ -21,3 +21,9 @@ it("refuses a value that is not a text", () => {
   expect(() => keys({ a: 1 })).toThrow("The value of a is not a text.");
   expect(keys({ a: { b: "text" }, c: "text" })).toEqual(["a.b", "c"]);
 });
+
+it("tells in Hindi that a save replaces the newer draft", () => {
+  for (const text of [hi.forge.readKeptOld, hi.forge.restoredOld]) {
+    expect(text).toContain("आपका पाठ नए मसौदे की जगह ले लेगा");
+  }
+});

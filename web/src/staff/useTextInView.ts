@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 /** The space above the text after a scroll, so that the title stays visible. See StaffPages.css. */
 const TITLE_SPACE = 64;
@@ -25,7 +25,8 @@ export function useTextInView(itemId: string | undefined) {
     return below && bottom <= view + 1;
   }, []);
 
-  useEffect(() => {
+  // A layout effect adds the listener before the text shows, so that the page sees the first scroll.
+  useLayoutEffect(() => {
     startSeen.current = false;
     check();
     window.addEventListener("scroll", check, { passive: true });

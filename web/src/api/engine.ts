@@ -1,5 +1,4 @@
-// These types match the JSON of the Ask routes (backend/app/modules/engine) and of
-// GET /api/v1/knowledge (backend/app/modules/knowledge/routes.py).
+// These types match the JSON of the Ask routes (backend/app/modules/engine).
 import type { EditionInfo, Nameboard, QuoteCredits, QuoteTranslation, UiLanguage } from "./types";
 
 export type FactKind = "text" | "number" | "bool";
@@ -60,12 +59,21 @@ export interface TraceStep {
   reason: "fact_missing" | "type_mismatch" | null;
 }
 
+/** A stable code of an engine text, with its values. The page translates it. */
+export interface Coded {
+  code: string;
+  values: Record<string, string | string[]>;
+}
+
 export interface Computed {
   id: string;
   version: number;
   value: string;
+  /** The English texts. An answer from before the codes has only these. */
   steps: string[];
   unit_note: string;
+  step_codes: Coded[];
+  unit_note_code: string | null;
 }
 
 export interface CitedPassage {
@@ -98,8 +106,11 @@ export interface RuleResult {
   lines: Partial<Record<LineName, RuleLine>>;
   passages: CitedPassage[];
   computed: Computed | null;
-  /** An English text of the engine. */
+  /** An English text of the engine. An answer from before the codes has only this. */
   note: string | null;
+  note_code: Coded | null;
+  /** No expert wrote this rule. */
+  is_sample: boolean;
   marks: RuleMark[];
   /** The codes of the rules that also apply and that are an exception to this rule. */
   exceptions: string[];
@@ -153,6 +164,10 @@ export interface EngineAnswer {
   premises: Premise[];
   llm_used: boolean;
   search_complete: boolean;
+  /** False if a limit dropped an approved exception of a rule. */
+  exceptions_complete: boolean;
+  exceptions_note: string | null;
+  exceptions_note_code: Coded | null;
 }
 
 /** The answer of POST /api/v1/ask. A blocked question has an answer and no situation. */
@@ -180,15 +195,3 @@ export type NodeStatus =
   | "stale"
   | "suspended"
   | "purged";
-
-/** A rule in the list of GET /api/v1/knowledge. */
-export interface KnowledgeRule {
-  item_id: string;
-  version: number;
-  code: string;
-  label: string;
-  data: { school?: string } & Partial<Record<LineName, RuleLine>>;
-  area: string;
-  status: NodeStatus;
-  library: "shared" | "personal";
-}

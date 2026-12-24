@@ -10,6 +10,7 @@ from app.db import DB_SESSION
 from app.errors import AppError
 from app.modules.auth.deps import require_roles, user_roles
 from app.modules.auth.models import TOTP_ROLES, Area, User
+from app.modules.engine.run import SafetyFlag, safety_flags
 from app.modules.knowledge import links, service, updates
 from app.modules.knowledge.models import (
     Library,
@@ -22,6 +23,8 @@ from app.modules.knowledge.models import (
     UpdateKind,
 )
 from app.modules.knowledge.types import NOT_STATED, Storable
+from app.modules.review.service import source_ids, waiting_reviews
+from app.modules.safety.service import load_patterns
 from app.modules.texts.importer import NoNul, Text
 
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
@@ -63,8 +66,9 @@ class NodeOut(BaseModel):
     version: int
     type: str
     code: str
-    label: str
-    data: dict[str, Any]
+    # The label, the data, and the reason are null before the judgement of the reader.
+    label: str | None
+    data: dict[str, Any] | None
     area: str
     status: str
     library: str
@@ -72,6 +76,17 @@ class NodeOut(BaseModel):
     created_by: uuid.UUID
     created_at: datetime
     reason: str | None
+    # A rollback needs a version that had a release.
+    had_release: bool
+    # The reader must judge the sources first (R5), with the route of the review item.
+    judgement_needed: bool = False
+    review_item_id: uuid.UUID | None = None
+    source_passage_ids: list[uuid.UUID] = []
+
+
+class VersionOut(NodeOut):
+    # The lines that stop the use of a rule or a claim. The engine does not use such an item.
+    safety_flags: list[SafetyFlag] = []
 
 
 class LinkBody(BaseModel):
@@ -97,22 +112,25 @@ class LinkOut(BaseModel):
 
     item_id: uuid.UUID
     version: int
-    from_item_id: uuid.UUID
-    to_item_id: uuid.UUID
-    type: str
-    weight: float
+    # These fields are null before the judgement of the reader, as in NodeOut.
+    from_item_id: uuid.UUID | None
+    to_item_id: uuid.UUID | None
+    type: str | None
+    weight: float | None
+    origin_source: str | None
+    origin_version: str | None
     evidence_passage_id: uuid.UUID | None
-    origin_source: str
-    origin_version: str
     status: str
     created_by: uuid.UUID
     created_at: datetime
+    judgement_needed: bool = False
+    review_item_id: uuid.UUID | None = None
 
 
 class ItemOut(BaseModel):
     code: str
     item_id: uuid.UUID
-    versions: list[NodeOut]
+    versions: list[VersionOut]
     # Only staff see links. A personal item has none.
     links: list[LinkOut] = []
 
@@ -143,6 +161,8 @@ class UpdateDecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: UpdateDecision
+    # `new.version` that the page read. None: the update has no draft.
+    draft_version: int | None
     reason: Reason = None
     data: dict[str, Any] | None = None
 
@@ -151,14 +171,44 @@ def _is_staff(session: Session, user: User) -> bool:
     return any(role in TOTP_ROLES for role, _ in user_roles(session, user))
 
 
+def _show_nodes[T: NodeOut](
+    session: Session, actor: User, rows: list[Node], model: type[T]
+) -> list[T]:
+    """Give the versions. Hide the text of each one that waits for a judgement of the actor."""
+    waiting = waiting_reviews(session, actor, "node", rows)
+    found = []
+    for row in rows:
+        shown = model.model_validate(row)
+        if row.id in waiting:
+            shown.label = shown.data = shown.reason = None
+            shown.judgement_needed, shown.review_item_id = True, waiting[row.id]
+            shown.source_passage_ids = sorted(source_ids(row))
+        found.append(shown)
+    return found
+
+
+def _show_links(session: Session, actor: User, rows: list[Link]) -> list[LinkOut]:
+    waiting = waiting_reviews(session, actor, "link", rows)
+    found = []
+    for row in rows:
+        shown = LinkOut.model_validate(row)
+        if row.id in waiting:
+            shown.from_item_id = shown.to_item_id = shown.type = shown.weight = None
+            shown.origin_source = shown.origin_version = None
+            shown.judgement_needed, shown.review_item_id = True, waiting[row.id]
+        found.append(shown)
+    return found
+
+
 @router.get("", response_model=list[NodeOut])
 def list_route(
     type: NodeType | None = None,
     offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: User = any_user,
     session: Session = DB_SESSION,
-) -> list[Node]:
-    return service.list_items(session, actor, type, offset, _is_staff(session, actor))
+) -> list[NodeOut]:
+    rows = service.list_items(session, actor, type, offset, _is_staff(session, actor))
+    return _show_nodes(session, actor, rows, NodeOut)
 
 
 @router.post("", status_code=201, response_model=NodeOut)
@@ -172,11 +222,20 @@ def get_route(code: NoNul, actor: User = any_user, session: Session = DB_SESSION
     staff = _is_staff(session, actor)
     if rows[0].library == "shared" and not staff:
         raise AppError(403, "forbidden", "You do not have the necessary role.")
+    versions = _show_nodes(session, actor, rows, VersionOut)
+    # The engine examines the text of rules and claims only.
+    if rows[0].type in ("rule", "claim"):
+        patterns = load_patterns(session)
+        for row, shown in zip(rows, versions, strict=True):
+            if not shown.judgement_needed:
+                shown.safety_flags = safety_flags(session, row.type, row.label, row.data, patterns)
     return {
         "code": code,
         "item_id": rows[0].item_id,
-        "versions": rows,
-        "links": links.links_of(session, rows[0].item_id) if staff else [],
+        "versions": versions,
+        "links": _show_links(session, actor, links.links_of(session, rows[0].item_id))
+        if staff
+        else [],
     }
 
 
@@ -234,7 +293,7 @@ def list_updates_route(
     actor: User = staff,
     session: Session = DB_SESSION,
 ) -> list[dict[str, Any]]:
-    return updates.list_updates(session, offset)
+    return updates.list_updates(session, offset, actor)
 
 
 @updates_router.post("", status_code=201, response_model=None)
@@ -245,7 +304,7 @@ def propose_route(
     if row is None:
         message = "A person rejected this evidence for this rule. Give different evidence."
         raise AppError(409, "evidence_rejected", message)
-    return updates.show_update(session, row)
+    return updates.show_update(session, row, actor)
 
 
 @updates_router.post("/{update_id}/decision", response_model=None)
@@ -255,5 +314,6 @@ def decide_update_route(
     actor: User = Depends(require_roles("reviewer", "expert", "superadmin")),
     session: Session = DB_SESSION,
 ) -> dict[str, Any]:
+    updates.check_draft(session, update_id, body.draft_version, actor)
     row = updates.decide_update(session, update_id, body.decision, actor, body.reason, body.data)
-    return updates.show_update(session, row)
+    return updates.show_update(session, row, actor)

@@ -16,3 +16,12 @@ export const TAGS = [
   "other_traditions",
   "unplaced",
 ];
+
+/** The name of a language in the user language. */
+export function languageName(code: string, ui: string): string {
+  try {
+    return new Intl.DisplayNames(ui, { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}

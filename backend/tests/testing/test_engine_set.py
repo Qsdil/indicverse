@@ -454,6 +454,9 @@ def test_failed_case_shows_expected_and_actual(db, author, library):
     assert wrong.actual["verdict"] == "answered"
     assert (wrong.actual["rules"], wrong.actual["computed"]) == ([TRIANGLE], ["15/2"])
     assert wrong.actual["reasons"] == ["computed"]
+    # The update page shows the results of each version of a rule.
+    assert wrong.actual["rule_versions"].keys() == set(wrong.actual["rule_ids"])
+    assert set(wrong.actual["rule_versions"].values()) == {1}
     assert found["case-3"].actual["rules"] == [FEAR]
     assert found["case-3"].actual["reasons"] == ["rules"]
     # A false condition is not an exception.

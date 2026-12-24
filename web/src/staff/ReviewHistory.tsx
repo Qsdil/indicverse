@@ -17,18 +17,21 @@ interface PassageVersion {
 }
 
 /** Why a version is old: a reviewer rejected it, or a newer version is there. */
-type End = { kind: "rejected" } | { kind: "replaced" | "newer"; by: PassageVersion };
+type End<T> = { kind: "rejected" } | { kind: "replaced" | "newer"; by: T };
+
+// A version with one of these states had a release. "stale" is still in use.
+const HAD_RELEASE = ["released", "stale", "replaced", "suspended", "purged"];
 
 /** Give null for a version that is not old. A released version stays public until a new release. */
-function endOf(row: PassageVersion, versions: PassageVersion[]): End | null {
+export function endOf<T extends { version: number; status: string }>(row: T, versions: T[]): End<T> | null {
   if (row.status === "rejected") return { kind: "rejected" };
-  if (row.status === "released") return null;
+  if (row.status === "released" || row.status === "stale") return null;
   const newer = versions
     .filter(({ version }) => version > row.version)
     .sort((a, b) => a.version - b.version);
   if (row.status === "replaced") {
     // Only a released version replaces a version. A rejected version between them did not.
-    const by = newer.find(({ status }) => status === "released" || status === "replaced");
+    const by = newer.find(({ status }) => HAD_RELEASE.includes(status));
     return by ? { kind: "replaced", by } : null;
   }
   // A rejected version did not replace this version, so it does not make this version old.
@@ -41,7 +44,7 @@ function MaybeDate({ value }: { value: string | null }) {
 }
 
 /** The reason and the date of the end of a version. */
-function EndText({ end, row }: { end: End; row: PassageVersion }) {
+function EndText({ end, row }: { end: End<PassageVersion>; row: PassageVersion }) {
   const { t } = useTranslation();
   if (end.kind === "rejected") {
     return (

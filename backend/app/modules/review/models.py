@@ -12,7 +12,8 @@ ReviewStatus = Literal["open", "approved", "rejected", "replaced"]
 
 ItemType = Literal["passage", "translation", "commentary", "page_text", "node", "link"]
 ITEM_TYPES = get_args(ItemType)
-DECISIONS = ("approve", "reject", "add_detail", "ask_expert")
+# The judgement of the sources is also a row of the approvals. `note` has its text.
+DECISIONS = ("approve", "reject", "add_detail", "ask_expert", "judgement")
 
 
 def _now() -> datetime:

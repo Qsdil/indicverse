@@ -11,3 +11,15 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
 });
+
+// jsdom has no modal dialog. The browser also traps the focus in a modal dialog.
+if (!("showModal" in HTMLDialogElement.prototype)) {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+}

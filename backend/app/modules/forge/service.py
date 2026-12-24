@@ -8,7 +8,8 @@ stores it, also in the personal library.
 """
 
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -17,6 +18,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError, create_model
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.errors import AppError
 from app.modules.audit.models import AuditEntry
 from app.modules.audit.service import record
@@ -25,15 +27,17 @@ from app.modules.auth.models import AREAS, User
 from app.modules.engine.answers import RULE_LINES
 from app.modules.engine.run import check_texts, is_safe
 from app.modules.engine.select import MAX_QUERY, eligible_rules, select_rules
-from app.modules.forge.models import CONNECTIONS, ForgeDraft, State
+from app.modules.forge.models import CONNECTIONS, ForgeDraft, ForgeJudgement, LlmStep, State
 from app.modules.knowledge.links import public_links
 from app.modules.knowledge.models import Library, Link
 from app.modules.knowledge.service import checked_data, create_item, role_of
 from app.modules.knowledge.types import NOT_STATED, Line, is_storable
 from app.modules.llm.client import LlmClient, LlmError, Prompt, load_prompt
 from app.modules.llm.guards import guard_source_text
+from app.modules.register.models import Edition, Source
 from app.modules.releases.service import public_passages, public_translations
 from app.modules.search.embed import Embedder
+from app.modules.search.reference import parse_reference
 from app.modules.texts.models import Passage, Translation
 
 DRAFT_DAYS = 30
@@ -263,6 +267,62 @@ def list_reviews(session: Session, expert: User) -> list[ForgeDraft]:
     return list(session.execute(query.limit(2 * MAX_OPEN)).scalars())
 
 
+@dataclass(frozen=True)
+class Judging:
+    """What a person knows about the judgements of some drafts, by the id of the draft."""
+
+    # The person must judge the verses first (R5). The text of the draft does not show.
+    waiting: set[uuid.UUID]
+    # No released verse supports the draft. So there is nothing to judge.
+    no_source: set[uuid.UUID]
+    # The judgement of the expert. The owner sees the newest one after the review.
+    texts: dict[uuid.UUID, str]
+
+
+def judging(session: Session, drafts: Sequence[ForgeDraft], viewer: User) -> Judging:
+    rows = session.execute(
+        select(ForgeJudgement)
+        .where(ForgeJudgement.draft_id.in_([draft.id for draft in drafts]))
+        .order_by(ForgeJudgement.at)
+    ).scalars()
+    owned = {draft.id: draft.state for draft in drafts if draft.owner_id == viewer.id}
+    texts = {
+        row.draft_id: row.text
+        for row in rows
+        if (
+            owned[row.draft_id] != "expert_review"
+            if row.draft_id in owned
+            else row.expert_id == viewer.id
+        )
+    }
+    used = {item_id for draft in drafts for item_id in draft.passage_item_ids}
+    query = public_passages(session).with_only_columns(Passage.item_id)
+    released = set(session.execute(query.where(Passage.item_id.in_(used))).scalars())
+    no_source = {draft.id for draft in drafts if released.isdisjoint(draft.passage_item_ids)}
+    waiting = {draft.id for draft in drafts} - owned.keys() - texts.keys() - no_source
+    return Judging(waiting, no_source, texts)
+
+
+def check_judged(session: Session, draft: ForgeDraft, viewer: User) -> None:
+    """Refuse a step of an expert who did not judge the verses."""
+    if draft.id in judging(session, [draft], viewer).waiting:
+        message = "Read the verses, and record your judgement first."
+        raise AppError(409, "judgement_required", message)
+
+
+def judge(session: Session, draft: ForgeDraft, expert: User, text: str) -> None:
+    """Keep what the expert says about the verses, before the draft shows. It cannot change."""
+    _check_expert(session, draft, expert)
+    found = judging(session, [draft], expert)
+    if draft.id in found.texts:
+        raise AppError(409, "already_judged", "You cannot change your judgement.")
+    if draft.id not in found.waiting:
+        raise AppError(409, "judgement_not_needed", "The draft has no released verse to judge.")
+    session.add(ForgeJudgement(draft_id=draft.id, expert_id=expert.id, text=text))
+    session.flush()
+    _record(session, draft, "judgement", expert)
+
+
 def sources(session: Session, item_ids: Sequence[uuid.UUID]) -> list[dict[str, Any]]:
     """Give the released passages, with one translation each, in the same sequence."""
     found = session.execute(public_passages(session).where(Passage.item_id.in_(item_ids)))
@@ -285,6 +345,29 @@ def sources(session: Session, item_ids: Sequence[uuid.UUID]) -> list[dict[str, A
         for item_id in item_ids
         if item_id in rows
     ]
+
+
+def find_passages(session: Session, ref: str) -> list[dict[str, Any]]:
+    """Give the released verse of each edition for a reference, for example "BG 2.47"."""
+    parsed = parse_reference(session, ref)
+    if parsed is None:
+        raise AppError(422, "invalid_reference", "Write a reference, for example BG 2.47.")
+    editions = {
+        item_id: {"edition_code": code, "edition_title": title}
+        for item_id, code, title in session.execute(
+            public_passages(session)
+            .join(Edition, Edition.id == Passage.edition_id)
+            .join(Source, Source.id == Edition.source_id)
+            .with_only_columns(Passage.item_id, Edition.code, Edition.title)
+            .where(
+                Source.code == parsed.source_code,
+                Passage.chapter == parsed.chapter,
+                Passage.verse == parsed.verse,
+            )
+            .order_by(Edition.code)
+        )
+    }
+    return [{**row, **editions[row["item_id"]]} for row in sources(session, list(editions))]
 
 
 def _record(session: Session, draft: ForgeDraft, action: str, actor: User) -> None:
@@ -371,12 +454,19 @@ def _open_changes(
     return [change for change in old if not is_part(change) or is_open(change)] + list(new)
 
 
-def edit_draft(session: Session, draft: ForgeDraft, actor: User, **fields: Any) -> ForgeDraft:
+def edit_draft(
+    session: Session, draft: ForgeDraft, actor: User, revision: int | None = None, **fields: Any
+) -> ForgeDraft:
     """Change some parts of a temporary draft: label, connection, claims, rule, doubts, and
-    counter_cases. The service examines the lines and the form of the rule."""
+    counter_cases. The service examines the lines and the form of the rule.
+
+    `revision` is the one that the page read. An old page must not replace a newer text.
+    """
     _check_owner(draft, actor)
     if draft.state != "temp":
         raise _wrong_state(draft)
+    if revision is not None and revision != draft.revision:
+        raise AppError(409, "stale_version", "The draft changed. Read it again.")
     changes = [LineChange(**change) for change in draft.line_changes]
     if "claims" in fields:
         fields["claims"], more = _check_claims(session, fields["claims"], draft.passage_item_ids)
@@ -396,6 +486,7 @@ def edit_draft(session: Session, draft: ForgeDraft, actor: User, **fields: Any) 
     draft.revision += 1
     # The note is about the old content.
     draft.expert_note = None
+    _end_llm_step(draft)
     session.flush()
     return draft
 
@@ -455,6 +546,8 @@ def advance(session: Session, draft: ForgeDraft, action: Action, actor: User) ->
         return draft
     _record(session, draft, action, actor)
     draft.state = after or draft.state
+    if after:
+        _end_llm_step(draft)
     if action == "expert_approve":
         draft.expert_id = actor.id
     if after == "temp":
@@ -677,17 +770,45 @@ def _no_llm_draft() -> AppError:
     return AppError(503, "llm_unavailable", message)
 
 
+def llm_step_limit() -> timedelta:
+    """Give the longest time of a step: two calls of the LLM, and the work before and after."""
+    return timedelta(seconds=2 * get_settings().llm_timeout + 60)
+
+
+def llm_state(draft: ForgeDraft) -> tuple[LlmStep, datetime] | str | None:
+    """Give the step that runs now with its start, or the error code of the last step."""
+    if draft.llm_step is None or draft.llm_started_at is None:
+        return draft.llm_error
+    if datetime.now(UTC) - draft.llm_started_at >= llm_step_limit():
+        # The process stopped during the step.
+        return _no_llm_draft().code
+    return ("claims" if draft.llm_step == "claims" else "rule"), draft.llm_started_at
+
+
+def _end_llm_step(draft: ForgeDraft, error: str | None = None) -> None:
+    draft.llm_step = draft.llm_started_at = None
+    draft.llm_error = error
+
+
 class _Writer:
     """Ask the LLM about the passages of a draft, and make its texts safe.
 
     The LLM can need some minutes. So `ask` ends the transaction first, and the step holds no lock
     and no connection of the database. After it, `lock` examines that the draft is the same.
+    The draft tells that the step runs. So a page that did not get the answer reads the draft again.
     """
 
-    def __init__(self, session: Session, draft: ForgeDraft, owner: User, llm: LlmClient) -> None:
+    def __init__(
+        self, session: Session, draft: ForgeDraft, owner: User, llm: LlmClient, step: LlmStep
+    ) -> None:
         _check_owner(draft, owner)
+        # Two requests at the same time must not start two steps.
+        draft = get_draft(session, draft.id, owner, lock=True)
         if draft.state != "temp":
             raise _wrong_state(draft)
+        if isinstance(llm_state(draft), tuple):
+            message = "The LLM writes a part of this draft now. Wait for the result."
+            raise AppError(409, "llm_step_runs", message)
         self.session = session
         self.draft_id = draft.id
         self.revision = draft.revision
@@ -697,14 +818,27 @@ class _Writer:
             message = "The draft has no released passage now. The LLM needs one."
             raise AppError(409, "passage_not_released", message)
         self.verses = [passage["text"] for passage in self.passages]
+        self.started = datetime.now(UTC)
+        draft.llm_step, draft.llm_started_at, draft.llm_error = step, self.started, None
+        session.flush()
 
     def lock(self, owner: User) -> ForgeDraft:
         """Lock the draft for the change. A text for an old revision must not replace a new one."""
         draft = get_draft(self.session, self.draft_id, owner, lock=True)
-        if (draft.revision, draft.state) != (self.revision, "temp"):
+        same = (draft.revision, draft.state, draft.llm_started_at)
+        if same != (self.revision, "temp", self.started):
             message = "The draft changed while the LLM wrote this part. Read it again."
             raise AppError(409, "stale_version", message)
         return draft
+
+    def fail(self, error: str) -> None:
+        """End the step with an error, if no other action ended it."""
+        query = select(ForgeDraft).where(
+            ForgeDraft.id == self.draft_id, ForgeDraft.llm_started_at == self.started
+        )
+        draft = self.session.execute(query.with_for_update()).scalar_one_or_none()
+        if draft is not None:
+            _end_llm_step(draft, error)
 
     def ask[T: BaseModel](self, prompt: Prompt, data: dict[str, Any], schema: type[T]) -> T:
         shown = [
@@ -748,20 +882,36 @@ class _Writer:
         }
 
 
+@contextmanager
+def _llm_step(
+    session: Session, draft: ForgeDraft, owner: User, llm: LlmClient, step: LlmStep
+) -> Iterator[_Writer]:
+    """Do one step of the LLM. After an error, the draft keeps the error code for the page."""
+    writer = _Writer(session, draft, owner, llm, step)
+    try:
+        yield writer
+    except Exception as error:
+        session.rollback()
+        writer.fail(error.code if isinstance(error, AppError) else _no_llm_draft().code)
+        # The request rolls back after the error.
+        session.commit()
+        raise
+
+
 def draft_claims(session: Session, draft: ForgeDraft, owner: User, llm: LlmClient) -> ForgeDraft:
     """Let the LLM tell what each verse says, and why the verses belong together."""
-    writer = _Writer(session, draft, owner, llm)
-    reply = writer.ask(load_prompt("forge_claims"), {}, _LlmClaims)
-    draft = writer.lock(owner)
-    lines = [writer.line(claim) for claim in reply.claims[:MAX_LLM_ITEMS]]
-    claims = [line for line in lines if line["text"] != NOT_STATED]
-    if not claims:
-        # An empty reply must not replace the claims of the user.
-        raise _no_llm_draft()
-    fields: dict[str, Any] = {"claims": claims}
-    if reply.connection in CONNECTIONS:
-        fields["connection"] = reply.connection
-    return edit_draft(session, draft, owner, **fields)
+    with _llm_step(session, draft, owner, llm, "claims") as writer:
+        reply = writer.ask(load_prompt("forge_claims"), {}, _LlmClaims)
+        draft = writer.lock(owner)
+        lines = [writer.line(claim) for claim in reply.claims[:MAX_LLM_ITEMS]]
+        claims = [line for line in lines if line["text"] != NOT_STATED]
+        if not claims:
+            # An empty reply must not replace the claims of the user.
+            raise _no_llm_draft()
+        fields: dict[str, Any] = {"claims": claims}
+        if reply.connection in CONNECTIONS:
+            fields["connection"] = reply.connection
+        return edit_draft(session, draft, owner, **fields)
 
 
 def draft_rule(session: Session, draft: ForgeDraft, owner: User, llm: LlmClient) -> ForgeDraft:
@@ -769,23 +919,23 @@ def draft_rule(session: Session, draft: ForgeDraft, owner: User, llm: LlmClient)
 
     The LLM writes no condition expression. The type and the expressions of the user stay.
     """
-    writer = _Writer(session, draft, owner, llm)
-    data = {
-        "connection": draft.connection,
-        "claims": [{"text": claim["text"], "label": claim["label"]} for claim in draft.claims],
-    }
-    reply = writer.ask(load_prompt("forge_rule"), data, _LlmRuleLines)
-    draft = writer.lock(owner)
-    lines = {name: writer.line(getattr(reply, name)) for name in RULE_LINES}
-    if all(line["text"] == NOT_STATED for line in lines.values()):
-        # An empty reply must not replace the lines of the user.
-        raise _no_llm_draft()
-    fields: dict[str, Any] = {
-        "rule": {**(draft.rule or {"rule_type": "INTERPRETIVE"}), **lines},
-        "doubts": writer.texts(reply.doubts),
-        "counter_cases": writer.texts(reply.counter_cases),
-    }
-    label = writer.text(reply.label)[:MAX_LABEL]
-    if label != NOT_STATED:
-        fields["label"] = label
-    return edit_draft(session, draft, owner, **fields)
+    with _llm_step(session, draft, owner, llm, "rule") as writer:
+        data = {
+            "connection": draft.connection,
+            "claims": [{"text": claim["text"], "label": claim["label"]} for claim in draft.claims],
+        }
+        reply = writer.ask(load_prompt("forge_rule"), data, _LlmRuleLines)
+        draft = writer.lock(owner)
+        lines = {name: writer.line(getattr(reply, name)) for name in RULE_LINES}
+        if all(line["text"] == NOT_STATED for line in lines.values()):
+            # An empty reply must not replace the lines of the user.
+            raise _no_llm_draft()
+        fields: dict[str, Any] = {
+            "rule": {**(draft.rule or {"rule_type": "INTERPRETIVE"}), **lines},
+            "doubts": writer.texts(reply.doubts),
+            "counter_cases": writer.texts(reply.counter_cases),
+        }
+        label = writer.text(reply.label)[:MAX_LABEL]
+        if label != NOT_STATED:
+            fields["label"] = label
+        return edit_draft(session, draft, owner, **fields)

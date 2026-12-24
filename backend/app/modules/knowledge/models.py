@@ -81,6 +81,10 @@ class Node(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
+    @property
+    def had_release(self) -> bool:
+        return self.release_id is not None
+
 
 class Link(Base):
     """One version of a link between two knowledge items."""

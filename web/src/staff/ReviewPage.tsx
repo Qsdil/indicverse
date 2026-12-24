@@ -2,13 +2,17 @@ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "rea
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { RefHandle } from "../components/RefHandle";
+import { DataView } from "../components/RuleEditor";
 import { readSaved, save } from "../storage";
 import { CheckField, NoteField, SelectField } from "./Fields";
+import { AreaField, ModelNotice, Section } from "./ForgeParts";
 import { useAction, useLoad } from "./hooks";
+import { LeaveWarning, useKept } from "./LeaveWarning";
 import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import {
   ITEM_TYPES,
+  needsJudgement,
   permission,
   STATE_ICONS,
   textKey,
@@ -19,18 +23,25 @@ import {
 } from "./review";
 import { ReviewHistory } from "./ReviewHistory";
 import { hasCode, useStaffRequest, useStaffUser } from "./session";
+import { VerseList } from "./SourceVerses";
 import { useTextInView } from "./useTextInView";
+import { languageName } from "./values";
 
 const FILTERS = ["open", "approved", "rejected", "replaced", "all"];
 // The same number as LIST_LIMIT in backend/app/modules/review/service.py.
 const PAGE_SIZE = 50;
 const SHORTCUTS: Partial<Record<Decision, string>> = { approve: "a", reject: "r" };
+/** A decision, or the judgement of the verses before it. */
+type Step = Decision | "judgement";
 const SHORTCUTS_KEY = "jg.shortcuts";
+/** The server refuses a step with these codes when the page has an old state of the item. */
+const OLD_ITEM = ["not_open", "already_decided", "already_judged", "judgement_required", "judgement_not_needed"];
 const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 interface SourceTextProps {
   item: ReviewItem;
   ref: RefObject<HTMLDivElement | null>;
+  hidden: boolean;
 }
 
 function VerseOf({ passage }: { passage: Extract<ReviewItem, { item_type: "translation" }>["text"]["passage"] }) {
@@ -56,16 +67,38 @@ function VerseOf({ passage }: { passage: Extract<ReviewItem, { item_type: "trans
   );
 }
 
-/** The name of a language in the user language. */
-function languageName(code: string, ui: string): string {
-  try {
-    return new Intl.DisplayNames(ui, { type: "language" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
+type KnowledgeEntry = Extract<ReviewItem, { item_type: "node" | "link" }>;
+
+/** A knowledge item or a link. The verses come first. */
+function KnowledgeText({ item, ref, hidden }: SourceTextProps & { item: KnowledgeEntry }) {
+  const { t } = useTranslation();
+  return (
+    <div className="staff-source" ref={ref}>
+      <Section title={t("staff.review.sources")}>
+        <VerseList verses={item.sources.map(({ text_dev, ...verse }) => ({ ...verse, text: text_dev }))} />
+      </Section>
+      {hidden ? null : item.item_type === "node" ? (
+        <>
+          <h3>{item.text.label}</h3>
+          <p>{t(`knowledge.types.${item.text.type}`)}</p>
+          <ModelNotice />
+          <DataView type={item.text.type} data={item.text.data ?? {}} passages={item.sources} />
+        </>
+      ) : (
+        <>
+          <p>{t(`knowledge.linkTypes.${item.text.type}`)}</p>
+          <p>{t("knowledge.weight", { weight: item.text.weight })}</p>
+          <p className="staff-muted">
+            {t("knowledge.origin")} <Stated value={item.text.origin_source} /> ·{" "}
+            <Stated value={item.text.origin_version} />
+          </p>
+        </>
+      )}
+    </div>
+  );
 }
 
-function SourceText({ item, ref }: SourceTextProps) {
+function SourceText({ item, ref, hidden }: SourceTextProps) {
   const { t, i18n } = useTranslation();
   if (item.item_type === "passage") {
     return (
@@ -80,6 +113,9 @@ function SourceText({ item, ref }: SourceTextProps) {
         </p>
       </div>
     );
+  }
+  if (item.item_type === "node" || item.item_type === "link") {
+    return <KnowledgeText item={item} ref={ref} hidden={hidden} />;
   }
   if (item.item_type === "page_text") {
     return (
@@ -114,13 +150,22 @@ function SourceText({ item, ref }: SourceTextProps) {
   );
 }
 
-/** The name of an item: its reference, or the page of the file for a page text. */
+/** The name of an item: its reference, the page of the file for a page text, or the text of a link. */
 function useItemName() {
   const { t } = useTranslation();
-  return (item: ReviewItem) =>
-    item.item_type === "page_text"
-      ? t("staff.review.pageOf", { name: item.text.file_name, number: item.text.page_number })
-      : (item.text.ref ?? t("notStated"));
+  const me = useStaffUser();
+  return (item: ReviewItem) => {
+    if (item.item_type === "page_text") {
+      return t("staff.review.pageOf", { name: item.text.file_name, number: item.text.page_number });
+    }
+    if (item.item_type === "link") {
+      // The text of a link is its content. It must not show before the judgement.
+      return needsJudgement(me, item)
+        ? `${t("staff.types.link")} ${item.item_id.slice(0, 8)}`
+        : (item.text.text ?? t("notStated"));
+    }
+    return item.text.ref ?? t("notStated");
+  };
 }
 
 function ItemName({ item }: { item: ReviewItem }) {
@@ -146,6 +191,26 @@ function Decisions({ item }: { item: ReviewItem }) {
   );
 }
 
+/** What each person said about the verses before the text showed. */
+function Judgements({ item }: { item: ReviewItem }) {
+  const { t } = useTranslation();
+  const me = useStaffUser();
+  if (item.judgements.length === 0) return null;
+  return (
+    <>
+      <h3>{t("staff.review.judgements")}</h3>
+      <ul className="staff-decisions" aria-label={t("staff.review.judgements")}>
+        {item.judgements.map(({ approver_id, role, text, at }) => (
+          <li key={`${approver_id} ${at}`}>
+            {approver_id === me.id ? t("staff.you") : t(`staff.roles.${role}`)} · <DateTime value={at} />
+            <p>{text}</p>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 interface DetailProps {
   item: ReviewItem;
   text: RefObject<HTMLDivElement | null>;
@@ -154,7 +219,7 @@ interface DetailProps {
   shortcuts: boolean;
   busy: boolean;
   error: string | null;
-  onDecide: (decision: Decision) => void;
+  onDecide: (step: Step) => void;
 }
 
 function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: DetailProps) {
@@ -162,7 +227,9 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
   const heading = useRef<HTMLHeadingElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const [needsNote, setNeedsNote] = useState(false);
-  const { allowed, why } = permission(useStaffUser(), item);
+  const me = useStaffUser();
+  const { allowed, why } = permission(me, item);
+  const hidden = needsJudgement(me, item);
   const ref = useItemName()(item);
   const approvers = item.approvals.filter(({ decision }) => decision === "approve");
   const count = new Set(approvers.map(({ approver_id }) => approver_id)).size;
@@ -176,8 +243,15 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
     shown.current = allowed.length;
   }, [allowed.length]);
 
-  function decide(decision: Decision) {
-    const missing = decision === "add_detail" && !note.trim();
+  // The judgement form goes away when the text shows.
+  const wasHidden = useRef(hidden);
+  useEffect(() => {
+    if (wasHidden.current && !hidden) heading.current?.focus();
+    wasHidden.current = hidden;
+  }, [hidden]);
+
+  function decide(decision: Step) {
+    const missing = (decision === "add_detail" || decision === "judgement") && !note.trim();
     setNeedsNote(missing);
     if (missing) noteField.current?.focus();
     else onDecide(decision);
@@ -191,7 +265,7 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
           {t("staff.typeVersion", { type: t(`staff.types.${item.item_type}`), version: item.version })}
         </span>
       </h2>
-      <SourceText item={item} ref={text} />
+      <SourceText item={item} ref={text} hidden={hidden} />
       <div className="staff-meta">
         <Badge kind={STATE_ICONS[item.status] ?? "plain"}>{t(`staff.states.${item.status}`)}</Badge>
         <span>{t(`staff.areas.${item.area}`)}</span>
@@ -210,13 +284,36 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
         </ul>
       ) : null}
       {item.risk === "high" ? <p>{t("staff.review.highRisk")}</p> : null}
-      <Decisions item={item} />
+      {hidden ? null : <Judgements item={item} />}
+      {hidden ? null : <Decisions item={item} />}
       {why ? <p>{t(why)}</p> : null}
-      {allowed.length > 0 ? (
+      {hidden ? (
+        <form
+          className="staff-decide"
+          onSubmit={(event) => {
+            event.preventDefault();
+            decide(item.judgement_needed ? "judgement" : "add_detail");
+          }}
+        >
+          <p>{t(item.sources.length > 0 ? "staff.review.sourceFirst" : "staff.review.judgeNoSource")}</p>
+          <AreaField
+            ref={noteField}
+            label={t("staff.review.judgement")}
+            readOnly={busy}
+            value={note}
+            error={needsNote ? t("staff.review.needsJudgement") : null}
+            onChange={(event) => onNote(event.target.value)}
+          />
+          <button type="submit" className="button-primary" aria-busy={busy}>
+            {t("staff.review.recordJudgement")}
+          </button>
+        </form>
+      ) : allowed.length > 0 ? (
         <div className="staff-decide">
           <NoteField
             ref={noteField}
             label={t("staff.note")}
+            readOnly={busy}
             value={note}
             onChange={(event) => onNote(event.target.value)}
           />
@@ -275,7 +372,7 @@ export function ReviewPage() {
   const pages = counts.data ? Math.ceil(count(filter, type) / PAGE_SIZE) : 0;
   const option = (value: ItemType | "") => {
     const name = value ? t(`staff.types.${value}`) : t("staff.review.allTypes");
-    return { value, text: counts.data ? `${name} (${count("open", value)})` : name };
+    return { value, text: counts.data ? `${name} (${count(filter, value)})` : name };
   };
 
   function show(changes: Record<string, string>) {
@@ -297,13 +394,15 @@ export function ReviewPage() {
   const item = id ? (listed ?? single.data) : list.data?.[0];
 
   // A new version of the verse is a new text. The user must see its start again.
-  const textId = item ? textKey(item) : undefined;
+  const hidden = item ? needsJudgement(me, item) : false;
+  const textId = item ? textKey(item, hidden) : undefined;
   const source = useTextInView(textId);
   const buttons = useRef<HTMLUListElement>(null);
-  const [notes, setNotes] = useState<Record<string, string>>({});
+  const { kept, keep } = useKept<Record<string, string>>(`jg.review.${me.id}`);
+  const [notes, setNotes] = useState<Record<string, string>>(kept ?? {});
   // The user can move to a different item before the answer. The message tells the reference.
   const [decidedRef, setDecidedRef] = useState("");
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<"saved" | "judged" | null>(null);
   // The first decision key can only scroll. A screen reader gets a message about it.
   // The message is for one text. It goes away when the text changes.
   const [scrolledFor, setScrolledFor] = useState<string | null>(null);
@@ -315,6 +414,8 @@ export function ReviewPage() {
     already_decided: "staff.review.decided",
     author_cannot_approve: "staff.review.author",
     forbidden: "staff.review.role",
+    already_judged: "forge.judgedBefore",
+    judgement_required: "forge.judgeFirst",
   });
 
   function select(next: string) {
@@ -334,27 +435,41 @@ export function ReviewPage() {
     single.update(change);
   }
 
-  function decide(target: ReviewItem, decision: Decision) {
+  function decide(target: ReviewItem, decision: Step) {
     if (action.busy) return;
     setDecidedRef(itemName(target));
-    setDone(false);
+    setDone(null);
     setScrolled(false);
     const path = `/api/v1/review/${target.id}`;
+    const text = notes[target.id]?.trim() || null;
+    const judges = decision === "judgement";
     void action.run(async () => {
       try {
-        const note = notes[target.id]?.trim() || null;
-        const body = JSON.stringify({ decision, note });
-        replace(await request<ReviewItem>(`${path}/decision`, { method: "POST", body }));
+        const body = JSON.stringify(judges ? { judgement: text } : { decision, note: text });
+        if (judges) {
+          const takes = target.judgement_item_id ?? target.id;
+          replace(await request<ReviewItem>(`/api/v1/review/${takes}/judgement`, { method: "POST", body }));
+          // One judgement shows the text of each draft of the item.
+          const same = [target, ...(list.data ?? [])].filter(
+            (other, i, all) => other.judgement_item_id === takes && other.id !== takes && all.findIndex(({ id }) => id === other.id) === i,
+          );
+          for (const other of same) {
+            // The server has the judgement, so an error here is not an error of the judgement.
+            await request<ReviewItem>(`/api/v1/review/${other.id}`).then(replace, () => {});
+          }
+        } else {
+          replace(await request<ReviewItem>(`${path}/decision`, { method: "POST", body }));
+        }
         counts.reload();
       } catch (error) {
-        if (hasCode(error, "not_open") || hasCode(error, "already_decided")) {
+        if (OLD_ITEM.some((code) => hasCode(error, code))) {
           // The page has old data. If the new read fails, the first error is the important one.
           await request<ReviewItem>(path).then(replace, () => {});
         }
         throw error;
       }
       setNotes((old) => ({ ...old, [target.id]: "" }));
-      setDone(true);
+      setDone(judges ? "judged" : "saved");
     });
   }
 
@@ -377,7 +492,8 @@ export function ReviewPage() {
       return;
     }
     const decision = event.key === "a" ? "approve" : event.key === "r" ? "reject" : null;
-    if (!decision || event.repeat || !item) return;
+    // A key must not decide on a text that the page hides.
+    if (!decision || event.repeat || !item || hidden) return;
     if (!permission(me, item).allowed.includes(decision)) return;
     // The text can be below the list or above the window. Show it first. The next key decides.
     if (source.check()) decide(item, decision);
@@ -396,6 +512,7 @@ export function ReviewPage() {
   return (
     <>
       <PageTitle title={t("staff.pages.review")} />
+      <LeaveWarning dirty={Object.values(notes).some((note) => note.trim())} keep={() => keep(notes)} />
       <div className="staff-review">
         <div className="staff-list">
           {/* The filter is outside the part, so it keeps the focus during a load. */}
@@ -485,7 +602,7 @@ export function ReviewPage() {
         <div>
           <DoneText>
             {done
-              ? t("staff.review.saved", { ref: decidedRef })
+              ? t(`staff.review.${done}`, { ref: decidedRef })
               : scrolled
                 ? t("staff.review.scrolled")
                 : null}

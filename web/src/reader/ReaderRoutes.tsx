@@ -3,9 +3,28 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { Loading } from "../components/Loading";
 import { SiteMenu } from "../components/SiteMenu";
 import { TopBar } from "../components/TopBar";
+import { ForgeDraftPage } from "../staff/ForgeDraftPage";
+import { ForgePage } from "../staff/ForgePage";
 import { loginReason, StaffSessionContext, useMe, type AuthState } from "../staff/session";
 import { LoadError, LogoutButton } from "../staff/StaffParts";
 import "./Reader.css";
+
+/** The Rule Forge of a reader. The staff pages show the same page in their own layout. */
+export function ReaderForge() {
+  return (
+    <main className="reader-page">
+      <ForgePage />
+    </main>
+  );
+}
+
+export function ReaderDraft() {
+  return (
+    <main className="reader-page">
+      <ForgeDraftPage />
+    </main>
+  );
+}
 
 export { AskPage } from "./AskPage";
 export { MyRulesPage } from "./MyRulesPage";
@@ -23,7 +42,12 @@ export function ReaderLayout() {
   return (
     <>
       <TopBar />
-      <SiteMenu links={[{ to: "/my-rules", text: t("menu.myRules") }]}>
+      <SiteMenu
+        links={[
+          { to: "/my-rules", text: t("menu.myRules") },
+          { to: "/forge", text: t("menu.forge") },
+        ]}
+      >
         {state.status === "done" ? <LogoutButton from={from} /> : null}
       </SiteMenu>
       {state.status === "done" ? (

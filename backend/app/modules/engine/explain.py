@@ -13,7 +13,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.modules.engine.answers import Answer, Statement
-from app.modules.engine.resolve import REFERENCE_REMOVED, RuleResult
+from app.modules.engine.resolve import REFERENCE_REMOVED, RuleResult, SchoolGroup
 from app.modules.engine.situation import TEXT_FIELDS
 from app.modules.knowledge.types import NOT_STATED
 from app.modules.llm.client import LlmClient, LlmError, load_prompt
@@ -65,14 +65,49 @@ def _for_llm(result: RuleResult) -> dict[str, Any]:
     return data
 
 
-def explain(answer: Answer, llm: LlmClient) -> list[Statement]:
-    """Give the sentences of the LLM about the rules that apply. No sentence is also an answer."""
+def _to_explain(groups: Sequence[SchoolGroup]) -> list[RuleResult]:
+    """Select the rules for the LLM, in the sequence of the answer (Ruling K85).
+
+    A rule comes only with each rule that is an exception to it or contradicts it, if that rule
+    also applies. So the words of the LLM cannot show a rule as valid without its exception. The
+    rules with such a rule come first. If a rule does not fit with all of them, it stays out.
+    """
     applied = [
         result
-        for group in answer.groups
+        for group in groups
         for result in group.results
         if result.outcome == "applies" and "rule removed" not in result.marks
-    ][:MAX_RULES]
+    ]
+    changes = {result.code: set(result.exceptions) for result in applied}
+    for group in groups:
+        for conflict in group.conflicts_with:
+            if conflict.kind == "contradicts" and {conflict.rule, conflict.other_rule} <= set(
+                changes
+            ):
+                changes[conflict.rule].add(conflict.other_rule)
+
+    def needed(code: str) -> set[str]:
+        found: set[str] = set()
+        pending = [code]
+        while pending:
+            if (name := pending.pop()) not in found:
+                found.add(name)
+                pending += changes[name]
+        return found
+
+    if large := sum(len(needed(code)) > MAX_RULES for code in changes):
+        log.warning("explain.rules_left_out count=%d", large)
+    chosen: set[str] = set()
+    for result in sorted(applied, key=lambda result: not changes[result.code]):
+        together = chosen | needed(result.code)
+        if len(together) <= MAX_RULES:
+            chosen = together
+    return [result for result in applied if result.code in chosen]
+
+
+def explain(answer: Answer, llm: LlmClient) -> list[Statement]:
+    """Give the sentences of the LLM about the rules that apply. No sentence is also an answer."""
+    applied = _to_explain(answer.groups)
     if not applied:
         return []
     results = {result.code: _for_llm(result) for result in applied}
@@ -116,6 +151,9 @@ def _checked(
             log.warning("explain.sentence_removed length=%d", len(text))
             continue
         sources = [code for code in dict.fromkeys(sentence.rules) if code in results]
+        # The words can leave out an exception. So the sentence names it (Ruling K85).
+        for code in sources:
+            sources += [e for e in results[code].get("exceptions", ()) if e not in sources]
         # The LLM selects the codes, and no person approved its words (Ruling K45).
         found.append(Statement(text=text, label="INFERENCE", sources=sources, origin="llm"))
     return found

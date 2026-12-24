@@ -141,10 +141,11 @@ def test_a_long_text_is_not_accepted(db):
     ["will ", "you will ", "cure ", "take 1", "आप ", "मंत्र ", "इलाज ", "a", "war ", "give money "],
 )
 def test_no_pattern_is_slow(db, piece):
+    # The processor time does not change with the load of the machine.
     long_text = (piece * 10_000)[:10_000]
-    start = time.perf_counter()
+    start = time.process_time()
     check_text(db, long_text, None)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1
 
 
 def test_self_harm_message_has_no_phone_number():
@@ -423,9 +424,9 @@ def test_held_out_safe_sentences(db, sentence):
 def test_the_full_set_is_fast_for_the_words_of_the_groups(db):
     piece = "I how much take medicine you will die मैं कितनी लेनी दवा आप अगले मरेगा "
     long_text = (piece * 1000)[:10_000]
-    start = time.perf_counter()
+    start = time.process_time()
     check_text(db, long_text, None)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1
 
 
 # Usual daily problems. The check must allow each one.
@@ -1083,9 +1084,9 @@ def test_grief_in_latin_letters_gives_care(db, sentence):
 )
 def test_no_intent_pattern_is_slow(db, piece):
     long_text = (piece * 10_000)[:10_000]
-    start = time.perf_counter()
+    start = time.process_time()
     check_text(db, long_text, None)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1
 
 
 # A person who does not want to die, or who does not want a place or an hour.

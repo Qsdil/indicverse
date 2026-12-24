@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from itertools import chain
 from typing import Any, Literal
 
+from pydantic import BaseModel
 from sqlalchemy import String, any_, func, literal, literal_column, select
 from sqlalchemy.dialects.postgresql import ARRAY, UUID, distinct_on
 from sqlalchemy.orm import Session
@@ -45,6 +46,7 @@ RRF_K = 60
 PERSONAL_STATUSES = ("approved", *ACTIVE_STATUSES)
 
 Reason = Literal["text", "embedding", "passage", "graph"]
+RuleLink = Literal["exception_to", "contradicts"]
 # The weight of each source in adapt_params. A passage match is a text match of the rule source.
 WEIGHTS: dict[Reason, str] = {
     "text": "rank.text",
@@ -68,15 +70,25 @@ STOP_WORDS = frozenset(
 )
 
 
+class LoadedBy(BaseModel):
+    """The released link through which a rule came into an answer. The search did not find it."""
+
+    link: RuleLink
+    # The code of the rule at the other end of the link.
+    rule: str
+
+
 @dataclass(frozen=True)
 class Candidate:
     item_id: uuid.UUID
     version: int
     score: float
-    # The sources of the match, in the sequence of WEIGHTS.
+    # The sources of the match, in the sequence of WEIGHTS. A loaded rule has no source.
     reasons: list[str]
     # The facts that the rule uses, in the form of needed_facts of the rule data.
     needed_facts: list[str | dict[str, Any]] = field(default_factory=list)
+    # None: the search found the rule.
+    loaded_by: LoadedBy | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +97,8 @@ class Selection:
 
     candidates: list[Candidate]
     embedding_ok: bool
+    # Each rule version that can be in an answer to the user, by item_id.
+    rules: dict[uuid.UUID, Node] = field(default_factory=dict)
 
 
 def check_query(query: str) -> None:
@@ -126,6 +140,15 @@ def eligible_rules(session: Session, user_id: uuid.UUID | None) -> dict[uuid.UUI
         ]
     states = evidence_states(session, rules)
     return {row.item_id: row for row in rules if states[row.item_id] == "complete"}
+
+
+def make_candidate(
+    rule: Node, score: float, reasons: list[str], loaded_by: LoadedBy | None = None
+) -> Candidate:
+    needed = [
+        name if fact is None else fact.model_dump() for name, fact in rule_facts(rule.data).items()
+    ]
+    return Candidate(rule.item_id, rule.version, score, reasons, needed, loaded_by)
 
 
 def _word_matches(
@@ -308,16 +331,6 @@ def select_rules(
             reasons.setdefault(item_id, []).append(reason)
     best = sorted(scores, key=lambda item_id: (-scores[item_id], rules[item_id].code))[:limit]
     candidates = [
-        Candidate(
-            item_id,
-            rules[item_id].version,
-            scores[item_id],
-            reasons[item_id],
-            [
-                name if fact is None else fact.model_dump()
-                for name, fact in rule_facts(rules[item_id].data).items()
-            ],
-        )
-        for item_id in best
+        make_candidate(rules[item_id], scores[item_id], reasons[item_id]) for item_id in best
     ]
-    return Selection(candidates, embedding_ok)
+    return Selection(candidates, embedding_ok, rules)

@@ -451,6 +451,39 @@ def test_a_computable_rule_gives_its_steps(db, rule):
     assert "known_quantity" in [q.name for q in answer.questions]
 
 
+def test_each_note_has_a_code(db, rule):
+    computable = {"rule_type": "COMPUTABLE", "condition_expr": None}
+    row = rule(computable_id="lilavati.rule_of_three", **computable)
+    only_text = rule(exception_expr=None)
+    facts = {**FACTS, "known_quantity": 5, "known_result": 10, "wanted_quantity": 7}
+
+    def shown(**changes):
+        found = results(run(db, {**facts, **changes}))
+        return [found[code].model_dump()["note_code"] for code in (row.code, only_text.code)]
+
+    # The text for a different client stays.
+    result = results(run(db))[only_text.code]
+    assert (
+        result.note == "The application cannot examine the exception of this rule. Read the text."
+    )
+    not_examined = {"code": "text_not_examined", "values": {"parts": ["exception"]}}
+    assert shown() == [None, not_examined]
+    names = ["known_quantity", "known_result", "wanted_quantity"]
+    zero = {"code": "computable_zero_divisor", "values": {"fields": names}}
+    assert shown(known_quantity=0) == [zero, not_examined]
+    bad = {"code": "computable_bad_input", "values": {"fields": ["known_quantity"]}}
+    assert shown(known_quantity=10**29 * 10 - 0.5) == [bad, not_examined]
+    computed = results(run(db, facts))[row.code].model_dump()["computed"]
+    assert computed["unit_note_code"] == "unit_of_known_result"
+    assert computed["step_codes"] == [
+        {
+            "code": "multiply_result_by_wanted",
+            "values": {"known_result": "10", "wanted": "7", "product": "70"},
+        },
+        {"code": "divide_by_known", "values": {"product": "70", "known": "5", "value": "14"}},
+    ]
+
+
 @pytest.mark.parametrize("llm", [None, FakeLlm([LlmUnavailable("stopped")])])
 def test_answer_without_llm_words(db, rule, llm):
     row = rule()

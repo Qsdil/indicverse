@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useParams } from "react-router";
+import { useParams } from "react-router";
 import { Loading } from "../components/Loading";
 import { OcrDiff, type DiffRow, type ImageData, type Slot } from "./components/OcrDiff";
 import { PageImage } from "./components/PageImage";
 import { NoteField } from "./Fields";
 import { useAction, useLoad, type Load } from "./hooks";
+import { LeaveWarning, useKept } from "./LeaveWarning";
 import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import { STATE_ICONS } from "./review";
@@ -133,64 +134,11 @@ function Versions({ versions }: { versions: Version[] }) {
   );
 }
 
-// The app opens these pages when the session ends, or when it needs a code.
-const SESSION_PAGES = ["/staff/login", "/staff/totp"];
-
 /** The unsaved text of a page. It stays in the tab while the user logs in again. */
 interface Draft {
   text: string;
   reason: string;
   base: number | null;
-}
-
-function readDraft(key: string): Draft | null {
-  try {
-    return JSON.parse(sessionStorage.getItem(key) ?? "null") as Draft | null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Ask before the page with unsaved text goes away. Do not stop a session page: a request waits
- * for that page, and the editor cannot work without a session. Keep the text instead.
- */
-function LeaveWarning({ dirty, keep }: { dirty: boolean; keep: () => boolean }) {
-  const { t } = useTranslation();
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
-    if (!dirty || currentLocation.pathname === nextLocation.pathname) return false;
-    // If the browser cannot keep the text, the user must decide.
-    return !(SESSION_PAGES.includes(nextLocation.pathname) && keep());
-  });
-
-  useEffect(() => {
-    if (!dirty) return;
-    // The browser shows its own question before a reload or a close of the tab.
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
-
-  if (blocker.state !== "blocked") return null;
-  return (
-    <div className="staff-leave" role="alertdialog" aria-labelledby="leave-title">
-      <h2 id="leave-title">{t("staff.pageText.notSaved")}</h2>
-      <div className="staff-actions">
-        <button
-          type="button"
-          className="button-primary"
-          // eslint-disable-next-line jsx-a11y/no-autofocus -- The safe choice gets the focus.
-          autoFocus
-          onClick={() => blocker.reset()}
-        >
-          {t("staff.pageText.stay")}
-        </button>
-        <button type="button" className="button-danger" onClick={() => blocker.proceed()}>
-          {t("staff.pageText.leave")}
-        </button>
-      </div>
-    </div>
-  );
 }
 
 interface EditorProps {
@@ -207,7 +155,7 @@ function Editor({ page, first, ocr, rows }: EditorProps) {
   const me = useStaffUser();
   // The key has the user, so a different user of the tab does not get the text.
   const draftKey = `jg.pageText.${me.id}.${page.id}`;
-  const [draft] = useState(() => readDraft(draftKey));
+  const { kept: draft, keep: keepDraft } = useKept<Draft>(draftKey);
   const [versions, setVersions] = useState(first);
   const [start] = useState(() =>
     asInput(first.at(-1)?.text ?? page.text_layer ?? ocr.a?.text ?? ocr.b?.text ?? ""),
@@ -230,18 +178,6 @@ function Editor({ page, first, ocr, rows }: EditorProps) {
   const variant = page.has_clean_image ? "clean" : "original";
   const src = `/api/v1/pages/${page.id}/image?variant=${variant}`;
   const dirty = text !== saved;
-
-  // The editor has the kept text now.
-  useEffect(() => sessionStorage.removeItem(draftKey), [draftKey]);
-
-  function keep(): boolean {
-    try {
-      sessionStorage.setItem(draftKey, JSON.stringify({ text, reason, base } satisfies Draft));
-      return true;
-    } catch {
-      return false;
-    }
-  }
 
   function use(index: number, slot: Slot) {
     const row = rows![index];
@@ -300,7 +236,7 @@ function Editor({ page, first, ocr, rows }: EditorProps) {
   return (
     <>
       <PageTitle title={title} />
-      <LeaveWarning dirty={dirty} keep={keep} />
+      <LeaveWarning dirty={dirty} keep={() => keepDraft({ text, reason, base })} />
       <div className="staff-editor">
         <div className="staff-editor-image">
           <PageImage

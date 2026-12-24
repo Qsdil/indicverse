@@ -76,6 +76,24 @@ def test_known_results(name, facts, value):
     assert result.steps
 
 
+@pytest.mark.parametrize("name", CASES)
+def test_each_step_has_a_code_with_its_values(name):
+    assert get_computable(f"lilavati.{name}").unit_note_code
+    for facts, _ in CASES[name]:
+        result = _run(name, facts)
+        assert len(result.step_codes) == len(result.steps)
+        for text, step in zip(result.steps, result.step_codes, strict=True):
+            assert step.code and step.values
+            assert all(value in text for value in step.values.values())
+
+
+def test_an_exact_root_and_a_near_root_have_different_codes():
+    near = _run("hypotenuse", {"side_a": 1, "side_b": 1}).step_codes[-1]
+    exact = _run("hypotenuse", {"side_a": 3, "side_b": 4}).step_codes[-1]
+    assert (near.code, near.values["root"]) == ("near_square_root", "1414213/1000000")
+    assert (exact.code, exact.values["root"]) == ("exact_square_root", "5")
+
+
 def test_an_approximation_is_stated():
     assert "approximately" in _run("hypotenuse", {"side_a": 1, "side_b": 1}).steps[-1]
     assert "exactly" in _run("hypotenuse", {"side_a": 3, "side_b": 4}).steps[-1]
@@ -158,7 +176,9 @@ def test_same_id_and_version_cannot_register_two_times():
     class Inputs(BaseModel):
         pass
 
-    register = computable(id="lilavati.rule_of_three", version=1, inputs=Inputs, unit_note="x")
+    register = computable(
+        id="lilavati.rule_of_three", version=1, inputs=Inputs, unit_note="x", unit_note_code="x"
+    )
     with pytest.raises(ValueError, match="registered"):
         register(lambda inputs: ComputedResult(F(0), []))
 

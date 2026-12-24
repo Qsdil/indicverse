@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { AnswerLabel, LineName, RuleResult } from "../api/engine";
 import { LabelMark, Mark } from "./LabelMark";
-import { isSample, isStated, ruleHandle, useRuleText } from "./ruleText";
+import { isStated, ruleHandle, useRuleText } from "./ruleText";
 import "./RuleLines.css";
 
 interface RuleLinesProps {
@@ -51,7 +51,7 @@ export function RuleMarks({ result }: { result: RuleResult }) {
   const { t } = useTranslation();
   return (
     <>
-      {isSample(result.label) ? <Mark icon="info">{t("rule.sample")}</Mark> : null}
+      {result.is_sample ? <Mark icon="info">{t("rule.sample")}</Mark> : null}
       {result.library === "personal" ? <Mark icon="person">{t("rule.personal")}</Mark> : null}
       {result.outcome === "shown_only" ? <Mark icon="text">{t("rule.readOnly")}</Mark> : null}
       {result.marks.map((mark) => (
