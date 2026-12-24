@@ -139,7 +139,7 @@ def _check_independent(session: Session, item_type: str, row: ReleaseRow, releas
             )
         ).scalars()
     )
-    if releaser.id in {row.created_by} | authors(session, review) | approvers:
+    if releaser.id in {row.created_by} | authors(session, review).keys() | approvers:
         raise AppError(
             403,
             "releaser_not_independent",
@@ -316,6 +316,11 @@ def create_release(
     ]
     if to_embed:
         jobs.enqueue(session, "embed_items", {"items": to_embed})
+    # The module questions uses this module, so this import cannot be at the start.
+    from app.modules.questions.service import enqueue_rules
+
+    rules = [row for _, row, _ in selected if isinstance(row, Node) and row.type == "rule"]
+    enqueue_rules(session, rules)
     record(
         session,
         actor_id=releaser.id,

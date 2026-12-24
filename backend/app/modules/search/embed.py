@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.modules.jobs.service import JobFailed
 from app.modules.knowledge.models import Node, NodeEmbedding
+from app.modules.knowledge.types import STEP_LINES
 from app.modules.search.normalize import text_key
 from app.modules.texts.models import TEXT_MODELS, Passage, PublicText, select_text
 
@@ -163,7 +164,9 @@ def _load(session: Session, item_type: str, item_id: str, version: int) -> Publi
 
 def node_text(node: Node) -> str:
     """Give the label and the stated lines of a node. The search key has the same fields."""
-    lines = (node.data.get(name) for name in ("what", "when", "condition", "do", "note"))
+    lines = [node.data.get(name) for name in ("what", "when", "condition", "do", "note", "purpose")]
+    lines += node.data.get("materials", [])
+    lines += [step[name] for step in node.data.get("steps", []) for name in STEP_LINES]
     stated = [line["text"] for line in lines if line and line["text"] != "Not stated"]
     return " ".join([node.label, *stated])[:NODE_TEXT_LIMIT]
 

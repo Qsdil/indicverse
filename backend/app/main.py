@@ -21,6 +21,7 @@ from app.modules.intake.routes import router as intake_router
 from app.modules.knowledge.routes import links_router, updates_router
 from app.modules.knowledge.routes import router as knowledge_router
 from app.modules.ocr.routes import router as ocr_router
+from app.modules.questions.routes import router as questions_router
 from app.modules.quote.routes import router as quote_router
 from app.modules.register.routes import router as register_router
 from app.modules.register.routes import upload_router as upload_router
@@ -31,6 +32,7 @@ from app.modules.review.routes import router as review_router
 from app.modules.search.embed import load_model
 from app.modules.search.keyindex import public_keys
 from app.modules.search.loader import ModelLoader
+from app.modules.study.routes import router as study_router
 from app.modules.texts.models import Passage, Translation
 from app.modules.texts.routes import router as texts_router
 from app.modules.users.routes import router as users_router
@@ -76,6 +78,8 @@ def create_app() -> FastAPI:
     app.include_router(register_router)
     app.include_router(releases_router)
     app.include_router(review_router)
+    app.include_router(study_router)
+    app.include_router(questions_router)
     app.include_router(texts_router)
     app.include_router(upload_router)
     app.include_router(users_router)

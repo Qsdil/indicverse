@@ -857,10 +857,101 @@
   font-size: var(--text-base);
 }
 
+/* Without the study, each part is one column. */
+.staff-reader-group {
+  display: contents;
+}
+
+.staff-study,
+.staff-study-block,
+.staff-study .staff-history > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--staff-space-3);
+}
+
+.staff-study > *,
+.staff-study-block > *,
+.staff-study .staff-history > li > * {
+  max-width: 100%;
+}
+
+.staff-study .staff-history,
+.staff-study .staff-decide,
+.staff-study .staff-entry,
+.staff-study-block,
+.staff-study-pair,
+.staff-study .staff-panel {
+  width: 100%;
+}
+
+.staff-study-block {
+  padding-top: var(--staff-space-4);
+}
+
+.staff-reader-part .staff-study-block h4 {
+  font-size: var(--text-md);
+}
+
+.staff-reader-part .staff-study p {
+  max-width: 70ch;
+  margin: 0;
+}
+
+/* Only a full entry has a line above it, and not a list inside the entry. */
+.staff-study .staff-history > li li {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The study of the book and the move to the next verse are two different groups. */
+.staff-part + .staff-actions {
+  margin-top: var(--staff-space-6);
+}
+
+.staff-study-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--staff-space-3) var(--staff-space-5);
+}
+
+.staff-study-chapter {
+  flex: 0 1 200px;
+}
+
+.staff-question {
+  display: grid;
+  width: 100%;
+  max-width: 800px;
+  gap: var(--staff-space-2);
+  padding-bottom: var(--staff-space-3);
+  border-bottom: 1px solid var(--rule);
+}
+
 @media (min-width: 1024px) {
   .staff-reader-parts {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     grid-template-columns: none;
+  }
+
+  /* The study needs more space. Without that space, it goes below the text. */
+  .staff-reader-studied {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .staff-reader-studied .staff-reader-group {
+    display: grid;
+    flex: 1 1 220px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--staff-space-5);
+    min-width: 0;
+  }
+
+  .staff-reader-studied .staff-reader-group:last-child {
+    flex: 2 1 440px;
   }
 }

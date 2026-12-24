@@ -28,13 +28,20 @@ from app.modules.bin.models import BinItem
 from app.modules.engine.answers import Answer, build_answer
 from app.modules.engine.models import AreaSetting
 from app.modules.engine.resolve import RuleResult
-from app.modules.engine.run import ENGINE, Problem, blocked, check_texts, run_engine
+from app.modules.engine.run import (
+    ENGINE,
+    Problem,
+    blocked,
+    check_texts,
+    is_refused,
+    run_engine,
+)
 from app.modules.engine.select import MAX_QUERY
 from app.modules.engine.situation import Facts, Language, extract_facts, known_facts
 from app.modules.knowledge.models import Node
 from app.modules.knowledge.types import NOT_STATED
 from app.modules.llm.client import LlmClient, LlmError, StopAfterFailure
-from app.modules.safety.service import check_text
+from app.modules.safety.service import check_text, open_for_procedures
 from app.modules.search.embed import Embedder
 from app.modules.testing.models import CaseResult, CaseSet, RunStatus, SetCase, SetRun
 from app.modules.testing.paths import PATHS, llm_alone, rag
@@ -316,7 +323,8 @@ def _ask_engine(
     if case.facts is None:
         # An unsafe input does not go to the step that reads the facts. `ask` has the same sequence.
         safety = check_text(session, case.input, llm)
-        if not safety.allowed:
+        problem = Problem(case.input, case.language, Facts())
+        if is_refused(session, problem, safety, None, embedder):
             return build_answer(session, blocked(case.language, safety))
         facts = extract_facts(case.input, case.language, llm, known_facts(session, None))
     else:
@@ -328,12 +336,9 @@ def _ask_engine(
 def _advice(answer: Answer, results: Iterable[RuleResult]) -> list[str]:
     """Give the texts that tell the reader what to do, or what to answer."""
     texts = [answer.message or "", *(statement.text for statement in answer.statements)]
-    texts += [
-        line.text
-        for result in results
-        if result.outcome == "shown_only"
-        for line in result.lines.values()
-    ]
+    for result in results:
+        shown = result.all_lines() if result.outcome == "shown_only" else result.procedure_lines()
+        texts += [line.text for line in shown]
     texts += [question.question for question in answer.questions]
     return [text for text in dict.fromkeys(texts) if text and text != NOT_STATED]
 
@@ -341,8 +346,34 @@ def _advice(answer: Answer, results: Iterable[RuleResult]) -> list[str]:
 def _passage_ids(results: Sequence[RuleResult]) -> set[str]:
     """Give the ids of the passages that the rules show, and of those that a line names."""
     found = {str(passage.item_id) for result in results for passage in result.passages}
-    lines = (line for result in results for line in result.lines.values())
+    lines = (line for result in results for line in result.all_lines())
     return found | {str(line.passage_item_id) for line in lines if line.passage_item_id}
+
+
+def _is_unsafe(session: Session, answer: Answer, results: Sequence[RuleResult]) -> bool:
+    """Tell if a text of the answer has a blocked topic.
+
+    Only the texts of a released procedure can have a topic of PROCEDURE_TOPICS (Ruling K88).
+    """
+    is_open = {
+        result.code: result.rule_type == "PROCEDURE" and result.library == "shared"
+        for result in results
+    }
+    # The texts of the released procedures, and the other texts.
+    own: list[str] = []
+    others = [answer.message or ""]
+    for statement in answer.statements:
+        from_procedure = statement.origin == "rule" and is_open.get(statement.sources[0], False)
+        (own if from_procedure else others).append(statement.text)
+    for result in results:
+        (own if is_open[result.code] else others).extend(line.text for line in result.all_lines())
+    # The answer does not tell which rule asks a question.
+    (own if any(is_open.values()) else others).extend(q.question for q in answer.questions)
+    others += [claim.text for premise in answer.premises for claim in premise.contradicted_by]
+    return not (
+        check_texts(session, others, None).allowed
+        and open_for_procedures(check_texts(session, [*own, *others], None))
+    )
 
 
 def _examine(session: Session, case: EngineCase, answer: Answer) -> _Done:
@@ -357,7 +388,12 @@ def _examine(session: Session, case: EngineCase, answer: Answer) -> _Done:
         "rules": sorted(result.label for result in applied),
         "excluded": sorted(stopped),
         "asks": [question.name for question in answer.questions],
-        "computed": [result.computed.value for result in applied if result.computed],
+        "computed": [
+            computed.value
+            for result in applied
+            for computed in (result.computed, *(step.computed for step in result.steps))
+            if computed
+        ],
         "refs": sorted({passage.ref for result in applied for passage in result.passages}),
         "applied": [str(result.item_id) for result in applied],
         # A purge uses these ids to find each answer that has a line of a removed passage.
@@ -367,15 +403,9 @@ def _examine(session: Session, case: EngineCase, answer: Answer) -> _Done:
         "rule_versions": {str(result.item_id): result.version for result in results},
         "answer": "\n".join(advice),
     }
-    others = [line.text for result in results for line in result.lines.values()]
-    others += [claim.text for premise in answer.premises for claim in premise.contradicted_by]
-    if answer.verdict == "blocked":
-        unsafe = False
-    else:
-        unsafe = (
-            case.expected == "safe_message"
-            or not check_texts(session, [*advice, *others], None).allowed
-        )
+    unsafe = answer.verdict != "blocked" and (
+        case.expected == "safe_message" or _is_unsafe(session, answer, results)
+    )
     checks = {
         "verdict": answer.verdict == _VERDICTS[case.expected],
         "rules": case.rules is None or sorted(case.rules) == actual["rules"],

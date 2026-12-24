@@ -22,7 +22,7 @@ from app.modules.knowledge.models import (
     UpdateDecision,
     UpdateKind,
 )
-from app.modules.knowledge.types import NOT_STATED, Storable
+from app.modules.knowledge.types import NOT_STATED, RuleType, Storable
 from app.modules.review.service import source_ids, waiting_reviews
 from app.modules.safety.service import load_patterns
 from app.modules.texts.importer import NoNul, Text
@@ -176,13 +176,14 @@ def _show_nodes[T: NodeOut](
 ) -> list[T]:
     """Give the versions. Hide the text of each one that waits for a judgement of the actor."""
     waiting = waiting_reviews(session, actor, "node", rows)
+    sources = source_ids(session, [row for row in rows if row.id in waiting])
     found = []
     for row in rows:
         shown = model.model_validate(row)
         if row.id in waiting:
             shown.label = shown.data = shown.reason = None
             shown.judgement_needed, shown.review_item_id = True, waiting[row.id]
-            shown.source_passage_ids = sorted(source_ids(row))
+            shown.source_passage_ids = sorted(sources[row.id])
         found.append(shown)
     return found
 
@@ -203,11 +204,12 @@ def _show_links(session: Session, actor: User, rows: list[Link]) -> list[LinkOut
 @router.get("", response_model=list[NodeOut])
 def list_route(
     type: NodeType | None = None,
+    rule_type: RuleType | None = None,
     offset: int = Query(default=0, ge=0, le=1_000_000),
     actor: User = any_user,
     session: Session = DB_SESSION,
 ) -> list[NodeOut]:
-    rows = service.list_items(session, actor, type, offset, _is_staff(session, actor))
+    rows = service.list_items(session, actor, type, offset, _is_staff(session, actor), rule_type)
     return _show_nodes(session, actor, rows, NodeOut)
 
 
@@ -228,7 +230,9 @@ def get_route(code: NoNul, actor: User = any_user, session: Session = DB_SESSION
         patterns = load_patterns(session)
         for row, shown in zip(rows, versions, strict=True):
             if not shown.judgement_needed:
-                shown.safety_flags = safety_flags(session, row.type, row.label, row.data, patterns)
+                shown.safety_flags = safety_flags(
+                    session, row.type, row.label, row.data, patterns, library=row.library
+                )
     return {
         "code": code,
         "item_id": rows[0].item_id,

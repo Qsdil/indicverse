@@ -298,7 +298,7 @@ export function ConditionEditor({ title, value, facts, showErrors, onChange }: C
 }
 
 /** A condition in words, for a person who only reads it. */
-export function ConditionText({ value }: { value: Condition }) {
+export function ConditionText({ value, nameOf = (fact) => fact }: { value: Condition; nameOf?: (fact: string) => string }) {
   const { t } = useTranslation();
   const show = (item: FactValue | FactValue[]): string => {
     if (Array.isArray(item)) return item.map(show).join(", ");
@@ -313,14 +313,16 @@ export function ConditionText({ value }: { value: Condition }) {
         <ul className="condition-text">
           {items.map((item, index) => (
             <li key={index}>
-              <ConditionText value={item} />
+              <ConditionText value={item} nameOf={nameOf} />
             </li>
           ))}
         </ul>
       </>
     );
   }
-  if ("exists" in value) return <span>{`${value.exists}: ${t("trace.exists")}`}</span>;
+  // A fact can have its question as the name.
+  const start = (fact: string) => (nameOf(fact).endsWith("?") ? nameOf(fact) : `${nameOf(fact)}:`);
+  if ("exists" in value) return <span>{`${start(value.exists)} ${t("trace.exists")}`}</span>;
   const [op, [fact, expected]] = Object.entries(value)[0] as [string, [string, FactValue | FactValue[]]];
-  return <span>{`${fact}: ${t(`trace.${op}`, { value: show(expected) })}`}</span>;
+  return <span>{`${start(fact)} ${t(`trace.${op}`, { value: show(expected) })}`}</span>;
 }

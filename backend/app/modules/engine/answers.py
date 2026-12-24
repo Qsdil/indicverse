@@ -6,7 +6,7 @@ show a text that a person removed.
 """
 
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -14,7 +14,7 @@ from sqlalchemy import and_, exists, func, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from app.errors import AppError
-from app.modules.engine.apply import Check
+from app.modules.engine.apply import Check, StepCheck
 from app.modules.engine.computable import Coded
 from app.modules.engine.models import AnswerPath, AreaSetting, StoredAnswer
 from app.modules.engine.resolve import (
@@ -24,6 +24,7 @@ from app.modules.engine.resolve import (
     PassageOut,
     RuleResult,
     SchoolGroup,
+    StepOut,
     mark_exceptions,
     resolve,
 )
@@ -31,13 +32,13 @@ from app.modules.engine.router import QueryClass
 from app.modules.engine.select import PERSONAL_STATUSES, LoadedBy, cited_passages
 from app.modules.engine.situation import FactQuestion, Facts, Language
 from app.modules.knowledge.models import ACTIVE_STATUSES, Node
-from app.modules.knowledge.types import NOT_STATED
+from app.modules.knowledge.types import NOT_STATED, STEP_LINES
 from app.modules.quote.routes import build_response
 from app.modules.quote.service import MatchResult, QuoteResult
 from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages
 from app.modules.safety.rules import Topic
-from app.modules.safety.service import care_message, safe_message, support_line
+from app.modules.safety.service import care_message, procedure_caution, safe_message, support_line
 from app.modules.testing.samples import REASON as SAMPLE_REASON
 from app.modules.texts.models import Passage
 
@@ -246,14 +247,28 @@ class _Sources:
         found = [self.passages[item_id] for item_id in cited if item_id in self.passages]
         return sorted(found, key=lambda passage: passage.ref)
 
-    def lines(self, node: Node, names: Sequence[str]) -> dict[str, Line]:
-        found = {}
-        for name in names:
-            line = Line(**node.data.get(name, {"text": NOT_STATED}))
-            if line.passage_item_id is not None and line.passage_item_id not in self.passages:
-                line = line.model_copy(update={"text": REFERENCE_REMOVED})
-            found[name] = line
-        return found
+    def line(self, data: Mapping[str, Any] | None) -> Line:
+        line = Line(**(data or {"text": NOT_STATED}))
+        if line.passage_item_id is not None and line.passage_item_id not in self.passages:
+            line = line.model_copy(update={"text": REFERENCE_REMOVED})
+        return line
+
+    def lines(self, data: Mapping[str, Any], names: Sequence[str]) -> dict[str, Line]:
+        return {name: self.line(data.get(name)) for name in names}
+
+    def procedure(self, data: Mapping[str, Any], check: Check) -> dict[str, Any]:
+        """Give the approved purpose, materials, and steps of a procedure, with no change."""
+        checks = {step.id: step for step in check.steps}
+        steps = [
+            StepOut(
+                **dict(checks.get(step["id"]) or StepCheck(id=step["id"])),
+                **self.lines(step, STEP_LINES),
+                next=step["next"],
+            )
+            for step in data["steps"]
+        ]
+        materials = [self.line(line) for line in data["materials"]]
+        return {"purpose": self.line(data["purpose"]), "materials": materials, "steps": steps}
 
 
 def _passages(
@@ -275,7 +290,7 @@ def _passages(
 _PASSAGE_FIELDS = PassageOut.model_fields.keys() - {"item_id"}
 
 
-def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
+def _result(sources: _Sources, ref: RuleCheck, language: Language) -> RuleResult:
     marks = sources.marks(ref)
     check = ref.check
     if "rule removed" in marks:
@@ -294,6 +309,7 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
         )
     node, _ = sources.nodes[(ref.item_id, ref.version)]
     complete = check.outcome in ("applies", "shown_only")
+    is_procedure = node.data["rule_type"] == "PROCEDURE"
     return RuleResult(
         item_id=ref.item_id,
         code=ref.code,
@@ -305,7 +321,7 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
         outcome=check.outcome,
         trace=check.trace,
         excluded=check.excluded,
-        lines=sources.lines(node, RULE_LINES if complete else REASON_LINES),
+        lines=sources.lines(node.data, RULE_LINES if complete else REASON_LINES),
         passages=sources.shown(ref),
         computed=check.computed,
         note=check.note,
@@ -313,6 +329,8 @@ def _result(sources: _Sources, ref: RuleCheck) -> RuleResult:
         loaded_by=ref.loaded_by,
         is_sample=node.item_id in sources.samples,
         marks=marks,
+        caution=procedure_caution(language) if is_procedure else None,
+        **(sources.procedure(node.data, check) if is_procedure and complete else {}),
     )
 
 
@@ -382,7 +400,7 @@ def build_answer(
     """Make the answer from the ids of a decision and from the present data."""
     claims = [ref for premise in decision.premises for ref in premise.claims]
     sources = _Sources(session, [*decision.checks, *claims], decision.language)
-    results = [_result(sources, ref) for ref in decision.checks]
+    results = [_result(sources, ref, decision.language) for ref in decision.checks]
     mark_exceptions(results, decision.exceptions)
 
     statements = _statements(results, decision.language)

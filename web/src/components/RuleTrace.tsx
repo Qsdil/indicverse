@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import type { FactValue, RuleResult, TraceStep } from "../api/engine";
+import type { Computed, FactValue, RuleResult, TraceStep } from "../api/engine";
 import { Mark, type IconName } from "./LabelMark";
 import { textLang, useCodedText } from "./ruleText";
 import "./RuleTrace.css";
@@ -15,6 +15,28 @@ function isOpposite(path: string): boolean {
   return path.split(".").filter((part) => part.startsWith("not")).length % 2 === 1;
 }
 
+/** The steps and the unit of a calculation. */
+export function Calculation({ computed }: { computed: Computed }) {
+  const codedText = useCodedText();
+  const unitCode = computed.unit_note_code;
+  const unit = codedText(unitCode ? { code: unitCode, values: {} } : null, computed.unit_note);
+  return (
+    <>
+      <ol>
+        {computed.steps.map((english, index) => {
+          const { text, lang } = codedText(computed.step_codes[index], english);
+          return (
+            <li key={index} lang={lang}>
+              {text}
+            </li>
+          );
+        })}
+      </ol>
+      <p lang={unit.lang}>{unit.text}</p>
+    </>
+  );
+}
+
 interface RuleTraceProps {
   result: RuleResult;
   /** Give the question of a fact. */
@@ -25,10 +47,6 @@ interface RuleTraceProps {
 export function RuleTrace({ result, questionOf }: RuleTraceProps) {
   const { t } = useTranslation();
   const { trace, computed } = result;
-  const codedText = useCodedText();
-
-  const unitCode = computed?.unit_note_code;
-  const unit = codedText(unitCode ? { code: unitCode, values: {} } : null, computed?.unit_note ?? "");
 
   function show(value: FactValue | FactValue[] | null): string {
     if (Array.isArray(value)) return value.map(show).join(", ");
@@ -81,17 +99,7 @@ export function RuleTrace({ result, questionOf }: RuleTraceProps) {
       {computed ? (
         <div className="rule-computed">
           <p className="rule-trace-title">{t("trace.computed")}</p>
-          <ol>
-            {computed.steps.map((english, index) => {
-              const { text, lang } = codedText(computed.step_codes[index], english);
-              return (
-                <li key={index} lang={lang}>
-                  {text}
-                </li>
-              );
-            })}
-          </ol>
-          <p lang={unit.lang}>{unit.text}</p>
+          <Calculation computed={computed} />
         </div>
       ) : null}
     </>

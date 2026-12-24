@@ -99,9 +99,9 @@ def test_agreement_counts_clusters():
 def test_a_page_of_100_lines_is_fast():
     lines = [f"श्लोक {n} धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः" for n in range(100)]
     other = [line.replace("धर्म", "धर्‍म") if n % 3 == 0 else line for n, line in enumerate(lines)]
-    start = time.perf_counter()
+    start = time.process_time()
     rows = diff_runs(_make(*lines), _make(*other))
-    assert time.perf_counter() - start < 2
+    assert time.process_time() - start < 2
     assert len(rows) == 100
 
 

@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
@@ -180,7 +180,9 @@ def _detail(session: Session, draft: ForgeDraft, viewer: User) -> DraftDetail:
         SourceOut(**source) for source in service.sources(session, draft.passage_item_ids)
     ]
     if not shown.judgement_needed:
-        shown.safety_flags = safety_flags(session, "rule", draft.label, draft.rule or {})
+        shown.safety_flags = safety_flags(
+            session, "rule", draft.label, draft.rule or {}, library="personal"
+        )
     return shown
 
 
@@ -251,16 +253,25 @@ def claims_route(
 @router.post("/drafts/{draft_id}/rule", response_model=DraftDetail, dependencies=_SLOT)
 def rule_route(
     draft_id: uuid.UUID,
+    rule_type: Literal["PROCEDURE"] | None = None,
     actor: User = any_user,
     session: Session = DB_SESSION,
     llm: LlmClient = Depends(get_llm),
 ) -> DraftDetail | JSONResponse:
-    """Let the LLM write the lines of the rule. They replace the present lines. See claims_route."""
+    """Let the LLM write the lines of the rule. They replace the present lines. See claims_route.
+
+    With `rule_type=PROCEDURE`, the draft becomes a procedure. The LLM writes its steps only if the
+    draft has no step.
+    """
     refused = limited(actor)
     if refused is not None:
         return refused
     draft = service.get_draft(session, draft_id, actor)
-    return _detail(session, service.draft_rule(session, draft, actor, llm), actor)
+    return _detail(
+        session,
+        service.draft_rule(session, draft, actor, llm, procedure=rule_type is not None),
+        actor,
+    )
 
 
 @router.get("/drafts/{draft_id}/conflicts", response_model=list[service.Conflict])

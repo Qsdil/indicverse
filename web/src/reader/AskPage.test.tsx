@@ -15,7 +15,7 @@ import {
   type Answer,
 } from "../staff/test-utils";
 import "./ReaderRoutes";
-import { answer, asked, DANGER, FEARS, line, NO_FACTS, rule, step } from "./test-data";
+import { answer, asked, CAUTION, DANGER, FEARS, line, NO_FACTS, procedure, rule, step } from "./test-data";
 
 const ASK = "POST /api/v1/ask";
 const FACTS = "POST /api/v1/ask/s1/facts";
@@ -804,5 +804,52 @@ describe("the answer", () => {
     expect(region).toHaveTextContent("The Gita forbids all work.");
     expect(region).toHaveTextContent("The Gita tells you to work.");
     expect(region).toHaveTextContent("CLAIM-0001 v1");
+  });
+});
+
+describe("a procedure in the answer", () => {
+  const part = (region: HTMLElement, name: string) => within(region).getByRole("region", { name });
+  const before = (region: HTMLElement, first: string, second: string) => {
+    expect(region.textContent).toContain(first);
+    expect(region.textContent.indexOf(first)).toBeLessThan(region.textContent.indexOf(second));
+  };
+
+  it("shows the caution before the first step, and the stated lines of the advice", async () => {
+    const { region } = await answered(answer([procedure()]));
+    const advice = part(region, "What to do");
+    before(advice, CAUTION, "Ask if you are hungry.");
+    before(advice, "Do not eat late.", "Ask if you are hungry.");
+    expect(within(advice).getByRole("list", { name: "Steps" }).children).toHaveLength(3);
+    // The steps tell what to do, so an empty line "Do" must not deny it.
+    expect(within(advice).queryByText("Do", { selector: "dt" })).toBeNull();
+  });
+
+  it("opens the verse of a line", async () => {
+    const { region } = await answered(answer([procedure()]));
+    const href = within(region).getByRole("link", { name: "Open BG 2.47" }).getAttribute("href")!;
+    const verse = document.getElementById(href.slice(1));
+    expect(verse).toHaveTextContent("Bhagavad Gita 2.47");
+    expect(verse).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("asks for the missing facts below the steps", async () => {
+    const { region } = await answered(answer([procedure()], { questions: [DANGER] }));
+    before(region, "Eat slowly.", "More facts can change this answer.");
+    await userEvent.click(within(region).getByRole("button", { name: "Go to the facts" }));
+    expect(region).not.toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it.each(["needs_facts", "does_not_apply"] as const)("shows the caution and no steps with %s", async (outcome) => {
+    const { region } = await answered(answer([procedure({ outcome, purpose: null, materials: [], steps: [] })]));
+    expect(within(region).getByRole("article", { name: "A light evening meal" })).toHaveTextContent(CAUTION);
+    expect(within(region).queryByRole("list", { name: "Steps" })).toBeNull();
+  });
+
+  it("shows a procedure that is only for reading, with its caution and with no mark", async () => {
+    const steps = procedure().steps.map((one) => ({ ...one, next_step: null }));
+    const { region } = await answered(answer([procedure({ outcome: "shown_only", steps })]));
+    const reading = part(region, "Rules to read");
+    before(reading, CAUTION, "Ask if you are hungry.");
+    expect(within(reading).queryByText("Your facts select this step")).toBeNull();
   });
 });

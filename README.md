@@ -165,14 +165,23 @@ Before the public uses the application, an expert must replace or approve each r
 
 5. Two different persons approve each rule. One of them is an expert in the area of the rule.
    Then a SuperAdmin who is not the author releases the rules.
-6. Load the test sets. A set is locked after the load. A changed file gives a new version.
+6. Optional: load two sample procedures. They need the arithmetic sample and the full Gita
+   (`seed/gita_full.json`). No expert examined them. The procedure of the area "Ayurveda" has no
+   Ayurveda source, so each of its lines has the label INFERENCE. Approve and release them as in
+   step 5.
+
+   ```bash
+   docker compose exec api python -m app.cli load-rules seed/sample_procedures.json --actor-email admin@example.org
+   ```
+
+7. Load the test sets. A set is locked after the load. A changed file gives a new version.
 
    ```bash
    docker compose exec api python -m app.cli load-test-set seed/sample_engine_set.json --name engine_sample --kind engine --actor-email admin@example.org
    docker compose exec api python -m app.cli load-test-set seed/quote_set_sample.json --name quote_sample --kind quote --actor-email admin@example.org
    ```
 
-7. Run a set.
+8. Run a set.
 
    ```bash
    docker compose exec api python -m app.cli run-test-set engine_sample --path engine
@@ -181,8 +190,9 @@ Before the public uses the application, an expert must replace or approve each r
 
 The paths `llm_alone` and `rag` give a comparison. Their answers are only for the staff.
 The option `--no-llm` runs the engine without the LLM. Do not compare this run with a run that had
-an LLM. The report has the id of the run. To open the area "Mathematics" for the public, a
-SuperAdmin sends the id of a passed run to `PUT /api/v1/areas/mathematics`.
+an LLM. The report has the id of the run. The area "Mantra and Tantra" is closed. The other areas
+are open for the public. To open a closed area, a SuperAdmin sends the id of a passed run to
+`PUT /api/v1/areas/<area>`.
 
 Write the commit of the code in `JG_GIT_VERSION` in the file `.env`. A test run keeps this value.
 

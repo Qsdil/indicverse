@@ -16,11 +16,13 @@ interface LineFieldProps {
   line: RuleLine;
   passages: PassageRef[];
   showErrors: boolean;
+  /** Why the text is not correct. */
+  error?: string;
   onChange: (line: RuleLine) => void;
 }
 
 /** One line: its text, its label, and its verse. */
-export function LineField({ name, line, passages, showErrors, onChange }: LineFieldProps) {
+export function LineField({ name, line, passages, showErrors, error, onChange }: LineFieldProps) {
   const { t } = useTranslation();
   const id = useId();
   const wrong = showErrors && needsPassage(line);
@@ -38,8 +40,15 @@ export function LineField({ name, line, passages, showErrors, onChange }: LineFi
         maxLength={MAX_LINE}
         placeholder={t("notStated")}
         value={line.text}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-text-error` : undefined}
         onChange={(event) => onChange({ ...line, text: event.target.value })}
       />
+      {error ? (
+        <p id={`${id}-text-error`} className="staff-error">
+          {error}
+        </p>
+      ) : null}
       <div className="line-source">
         <SelectField
           label={t("ruleEdit.label")}

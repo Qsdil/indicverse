@@ -119,7 +119,7 @@ def test_a_released_link_gets_a_new_version_and_the_author_of_a_draft_stays_one(
     assert public_link_ids(db) == [row.item_id]
     other = make_user(db, "developer", totp=True)
     third = new_link_version(db, row.item_id, 2, other, "Again", type="supports", **ends)
-    assert authors(db, _review(db, third)) == {author.id, other.id}
+    assert set(authors(db, _review(db, third))) == {author.id, other.id}
 
 
 def _review(db, link):

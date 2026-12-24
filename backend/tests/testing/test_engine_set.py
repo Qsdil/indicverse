@@ -109,7 +109,8 @@ def approve(db, rows) -> None:
 
 @pytest.fixture
 def library(db, author, verses):
-    """Release the sample rules, as persons do it in a new system."""
+    """Release the sample rules, as persons do it in a new system. Mathematics is closed."""
+    db.get(AreaSetting, "mathematics").public = False
     rows = load_rules(db, seed("sample_rules.json"), author)
     approve(db, rows)
     return {row.label: row for row in rows}

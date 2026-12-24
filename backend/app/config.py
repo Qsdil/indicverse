@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3:1.7b"
     # The time limit in seconds for one answer of the LLM.
     llm_timeout: float = Field(default=60, gt=0)
+    # The same limit for a book study. It runs in the worker, and no person waits for it.
+    study_llm_timeout: float = Field(default=600, gt=0)
+    # The number of verses of other books that the first step of the link search collects.
+    study_candidates: int = Field(default=50, ge=1)
     # A public request waits this time for the embedding service. Then the answer tells that the
     # meaning search did not run.
     public_embed_seconds: float = Field(default=3, gt=0)

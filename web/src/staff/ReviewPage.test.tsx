@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import { textKey, type ReviewItem } from "./review";
 import {
+  refusal,
   errorAnswer,
   heading,
   held,
@@ -12,7 +13,6 @@ import {
   renderAt,
   sentJson,
   stubApi,
-  withRoles,
   type Answer,
 } from "./test-utils";
 
@@ -44,6 +44,8 @@ function item(n: number, changes: object = {}) {
     required_approvals: 1,
     status: "open",
     author_id: "author",
+    can_decide: !("status" in changes),
+    cannot_decide_reason: "status" in changes ? "not_open" : null,
     created_at: "2026-12-01T10:00:00Z",
     approvals: [],
     judgement_needed: false,
@@ -568,24 +570,41 @@ describe("ReviewPage shortcut switch", () => {
 
 describe("ReviewPage permissions and errors", () => {
   it.each([
-    ["the author", { body: ME }, { author_id: "u1" }, "You wrote this item."],
-    ["a developer", withRoles("developer"), {}, "Your role does not permit"],
-    ["a reviewer of a different area", { body: ME }, { area: "jyotisha" }, "Your role does not permit"],
-    ["a closed item", { body: ME }, { status: "approved" }, "This item is closed."],
-  ])("shows no actions to %s", async (_, me, changes, text) => {
-    const { api } = open({ me, [LIST]: { body: [item(1, changes)] } });
+    ["study_starter", "You started this study run.", "यह अध्ययन आपने शुरू किया है।"],
+    ["author", "You wrote this item.", "यह प्रविष्टि आपने लिखी है।"],
+    ["earlier_version", "You wrote an earlier version of this item.", "इस प्रविष्टि का एक पिछला संस्करण आपने लिखा है।"],
+    ["source_item", "You wrote a version of the item that this item comes from.", "यह प्रविष्टि जिस प्रविष्टि से बनी है, उसका एक संस्करण आपने लिखा है।"],
+    ["study_comment", "The study used your comment or your corrected answer.", "अध्ययन ने आपकी टिप्पणी या आपके सुधारे हुए उत्तर का उपयोग किया है।"],
+    ["forbidden", "Your role does not permit", "आपकी भूमिका इस क्षेत्र में निर्णय की अनुमति नहीं देती।"],
+    ["not_open", "This item is closed.", "यह प्रविष्टि बंद है।"],
+    ["a_new_reason", "The server does not permit your decision on this item.", "सर्वर इस प्रविष्टि पर आपके निर्णय की अनुमति नहीं देता।"],
+  ])("shows no actions, and tells the reason in two languages: %s", async (reason, text, hindi) => {
+    const { api } = open({ [LIST]: { body: [item(1, { can_decide: false, cannot_decide_reason: reason })] } });
     const panel = await detail();
     expect(within(panel).getByText(new RegExp(text))).toBeInTheDocument();
-    expect(within(panel).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
+    await act(() => i18n.changeLanguage("hi"));
+    expect(panel).toHaveTextContent(hindi);
     await userEvent.keyboard("a");
     expect(api.count(decisionPath(1))).toBe(0);
+  });
+
+  it("shows the actions if the server permits them, also to the writer of the version", async () => {
+    open({ [LIST]: { body: [item(1, { author_id: "u1" })] } });
+    expect(await approve()).toBeInTheDocument();
+  });
+
+  it("shows the reason of a refusal", async () => {
+    open({ [decisionPath(1)]: refusal("source_item") });
+    await userEvent.click(await approve());
+    expect(await screen.findByRole("alert")).toHaveTextContent("You wrote a version of the item that this item comes from.");
   });
 
   it("shows no second approve or reject to a user who decided", async () => {
     const approvals = [
       { approver_id: "u1", role: "reviewer", decision: "approve", note: null, at: "2026-12-02T10:00:00Z" },
     ];
-    open({ [LIST]: { body: [item(1, { required_approvals: 2, approvals })] } });
+    open({ [LIST]: { body: [item(1, { required_approvals: 2, approvals, can_decide: false, cannot_decide_reason: "already_decided" })] } });
     const panel = await detail();
     expect(within(panel).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Add detail" })).toBeInTheDocument();

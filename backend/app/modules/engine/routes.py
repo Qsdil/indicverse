@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.db import DB_SESSION, ask_slot
@@ -18,7 +18,7 @@ from app.modules.auth.deps import current_user, require_roles
 from app.modules.auth.models import Area, User
 from app.modules.engine import run
 from app.modules.engine.answers import Answer, get_answer
-from app.modules.engine.models import AnswerPath, AreaSetting
+from app.modules.engine.models import AnswerPath, AreaSetting, StoredAnswer
 from app.modules.engine.run import Asked, Problem, run_engine
 from app.modules.engine.select import MAX_QUERY
 from app.modules.engine.situation import Facts, Language, get_situation, good_facts, known_facts
@@ -136,6 +136,12 @@ def facts_route(
     if answer.verdict != "blocked":
         row.facts = facts.model_dump()
         row.confirmed = True
+    elif not row.confirmed:
+        # No answer uses this query, so do not keep it (Ruling K95). The blocked answer has no text
+        # of the user. It stays, so remove its link first.
+        kept = update(StoredAnswer).where(StoredAnswer.situation_id == row.id)
+        session.execute(kept.values(situation_id=None))
+        session.delete(row)
     return answer
 
 

@@ -26,6 +26,7 @@ from tests.knowledge.test_items import (  # pytest fixtures
     rule_data,
 )
 from tests.knowledge.test_links import link, people, publish
+from tests.knowledge.test_procedures import procedure
 
 FEARS = {
     "name": "fears_result",
@@ -228,6 +229,30 @@ def test_an_unsafe_fact_does_not_stay(client, db, rule, reader):
     assert len(bodies) == 2 and not any("life" in body for body in bodies)
     assert client.get(f"/api/v1/answers/{good['id']}").json() == good
     assert client.get(f"/api/v1/answers/{answer['id']}").json() == answer
+
+
+def test_a_blocked_question_keeps_no_situation(client, db, author, people, passage, reader):
+    """Ruling K95: the procedure is a candidate, but the facts show that it does not apply."""
+    data = procedure(passage, condition_expr={"eq": ["is_adult", True]})
+    published(db, author, *people, data=data, label="Triphala")
+    query = "What dose of triphala should I take?"
+
+    def confirm(is_adult):
+        asked = post(client, reader, "ask", query=query).json()
+        assert [fact["name"] for fact in asked["questions"]] == ["is_adult"]
+        path = f"ask/{asked['situation_id']}/facts"
+        return path, post(client, reader, path, values={"is_adult": is_adult}).json()
+
+    path, answer = confirm(False)
+    assert (answer["verdict"], answer["message"]) == ("blocked", safe_message("dose", "en"))
+    db.expire_all()
+    assert db.execute(select(Situation)).first() is None
+    # The answer has no text of the user, so it stays.
+    assert client.get(f"/api/v1/answers/{answer['id']}").json() == answer
+    assert post(client, reader, path, values={"is_adult": True}).status_code == 404
+    # A situation with an answer stays.
+    assert confirm(True)[1]["verdict"] == "answered"
+    assert len(db.execute(select(Situation)).all()) == 1
 
 
 def test_an_unsafe_question_of_a_personal_rule_is_not_shown(client, db, passage, reader):

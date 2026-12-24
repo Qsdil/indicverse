@@ -1,4 +1,5 @@
 // These types match the JSON of the Ask routes (backend/app/modules/engine).
+import type { Condition } from "./knowledge";
 import type { EditionInfo, Nameboard, QuoteCredits, QuoteTranslation, UiLanguage } from "./types";
 
 export type FactKind = "text" | "number" | "bool";
@@ -46,6 +47,16 @@ export interface RuleLine {
   passage_item_id: string | null;
 }
 
+/** The names of the lines of a step, in the order of the backend. */
+export const STEP_LINES = ["action", "why", "when", "where", "how", "use", "result", "caution"] as const;
+export type StepLineName = (typeof STEP_LINES)[number];
+
+/** A step of a procedure. The first true condition of `next` gives the step after it. */
+export interface ProcedureStep extends Record<StepLineName, RuleLine> {
+  id: string;
+  next: { condition_expr: Condition; go_to: string }[];
+}
+
 /** One comparison of the condition or of the exception of a rule. */
 export interface TraceStep {
   part: "condition" | "exception";
@@ -88,6 +99,15 @@ export interface CitedPassage {
   page_numbers: number[];
 }
 
+/** A step of an answer: the approved lines, and what the facts tell about them. */
+export interface AnswerStep extends ProcedureStep {
+  computed: Computed | null;
+  note: string | null;
+  note_code: Coded | null;
+  /** Null: it is the last step, or a fact is missing, or the application only shows the rule. */
+  next_step: string | null;
+}
+
 export type RuleMark = "update pending" | "reference removed" | "rule removed" | "newer version";
 
 export interface RuleResult {
@@ -114,6 +134,12 @@ export interface RuleResult {
   marks: RuleMark[];
   /** The codes of the rules that also apply and that are an exception to this rule. */
   exceptions: string[];
+  /** The fixed text of each procedure, in the language of the answer. */
+  caution: string | null;
+  /** The parts of a procedure that applies or that the application shows. */
+  purpose: RuleLine | null;
+  materials: RuleLine[];
+  steps: AnswerStep[];
 }
 
 export interface Conflict {

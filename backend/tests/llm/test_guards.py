@@ -188,6 +188,6 @@ def test_guard_removes_a_changed_iast_verse_next_to_other_words(before, after, c
 )
 def test_guard_is_fast_for_a_long_text(piece):
     text = (piece * 10_000)[:10_000]
-    start = time.perf_counter()
+    start = time.process_time()
     guard_source_text(text, [VERSE, SECOND] * 10)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1

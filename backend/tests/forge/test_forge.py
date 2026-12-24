@@ -664,6 +664,89 @@ def test_a_new_draft_of_the_llm_keeps_the_conditions_of_the_user(db, draft, owne
     assert draft.rule["do"]["text"] == "Wait."
 
 
+def llm_steps(*steps):
+    return {"label": "Wash a bowl", "purpose": llm_line("A clean bowl."), "steps": list(steps)}
+
+
+def test_the_llm_drafts_a_procedure(db, draft, owner, passage):
+    reply = {
+        **llm_steps(
+            {"action": llm_line("Take the bowl.", 1, "TEXT"), "why": llm_line("It is near.")},
+            {
+                "action": llm_line("Fill it.", 9, "TEXT"),
+                "how": llm_line("Go slowly.", None, "TEXT"),
+            },
+        ),
+        "materials": [llm_line("A bowl.", 1, "TEXT"), llm_line(" ")],
+        "do": llm_line("Work slowly."),
+    }
+    llm = FakeLlm([reply])
+    service.draft_rule(db, draft, owner, llm, procedure=True)
+    rule = draft.rule
+    assert (rule["rule_type"], draft.label) == ("PROCEDURE", "Wash a bowl")
+    assert (rule["purpose"]["text"], rule["do"]["text"]) == ("A clean bowl.", "Work slowly.")
+    assert rule["materials"] == [text_line(passage.item_id, "A bowl.")]
+    first, second = rule["steps"]
+    assert (first["id"], second["id"]) == ("step-1", "step-2")
+    assert first["action"] == text_line(passage.item_id, "Take the bowl.")
+    # The LLM names no passage of the draft for these lines. So they are a conclusion.
+    for line in (second["action"], second["how"]):
+        assert (line["label"], line["passage_item_id"]) == ("INFERENCE", None)
+    lost = {change["line"] for change in draft.line_changes}
+    assert {"steps.step-2.action", "steps.step-2.how"} <= lost
+    assert "steps" in llm.calls[0][0]["content"] and draft.doubts == []
+
+
+def test_a_step_that_the_application_removes_gives_a_doubt(db, draft, owner):
+    """The reader must know that the sequence has a gap."""
+    dose = llm_line("Take 5 mg of the medicine each day.")
+    reply = llm_steps(
+        {"action": llm_line("Wash your hands.")},
+        {"action": dose},
+        {"action": llm_line("Rest."), "caution": dose},
+    )
+    reply["doubts"] = ["Is it for all persons?"]
+    service.draft_rule(db, draft, owner, FakeLlm([reply]), procedure=True)
+    assert [step["id"] for step in draft.rule["steps"]] == ["step-1", "step-3"]
+    assert draft.rule["steps"][1]["caution"]["text"] == "Not stated"
+    gap, line, own = draft.doubts
+    assert "step 2" in gap and "'caution' of the step 3" in line
+    assert own == "Is it for all persons?"
+
+
+def test_the_llm_does_not_change_the_steps_of_a_person(db, draft, owner):
+    step = {"id": "heat", "action": {"text": "Heat it."}}
+    rule = {"rule_type": "PROCEDURE", "steps": [step], "materials": [{"text": "A bowl."}]}
+    service.edit_draft(db, draft, owner, rule=rule)
+    before = {name: draft.rule[name] for name in ("steps", "materials", "purpose")}
+    reply = {**llm_steps({"action": llm_line("Break it.")}), "do": llm_line("Wait.")}
+    service.draft_rule(db, draft, owner, FakeLlm([reply]), procedure=True)
+    assert {name: draft.rule[name] for name in before} == before
+    assert (draft.rule["rule_type"], draft.rule["do"]["text"]) == ("PROCEDURE", "Wait.")
+
+
+def test_a_procedure_of_the_llm_with_no_step_keeps_the_rule(db, draft, owner):
+    before = dict(draft.rule)
+    reply = {**llm_steps({"action": llm_line(" ")}), "do": llm_line("Wait.")}
+    call = lambda: service.draft_rule(  # noqa: E731
+        db, draft, owner, FakeLlm([reply]), procedure=True
+    )
+    assert error_code(call) == (503, "llm_unavailable")
+    db.expire_all()
+    assert draft.rule == before
+
+
+def test_the_route_drafts_a_procedure(client, db, draft, owner):
+    llm = FakeLlm([llm_steps({"action": llm_line("Take the bowl.")})])
+    client.app.dependency_overrides[get_llm] = lambda: llm
+    headers = login_as(client, owner)
+    url = f"/api/v1/forge/drafts/{draft.id}/rule?rule_type="
+    assert client.post(f"{url}CONDITIONAL", headers=headers).status_code == 422
+    answer = client.post(f"{url}PROCEDURE", headers=headers)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["rule"]["steps"][0]["action"]["text"] == "Take the bowl."
+
+
 class DuringTheCall(FakeLlm):
     """Do an action while the LLM writes."""
 

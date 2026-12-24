@@ -1,0 +1,66 @@
+/* A procedure for a person who reads it: an answer, a review, or a stored version. */
+.procedure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.procedure p {
+  margin: 0;
+}
+
+.procedure-title {
+  font-weight: 700;
+}
+
+.procedure ul,
+.procedure ol {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.procedure-line {
+  display: grid;
+  justify-items: start;
+}
+
+.procedure .procedure-steps {
+  gap: 0;
+  /* A number can have three digits. */
+  padding-left: 40px;
+  font-variant-numeric: tabular-nums;
+}
+
+.procedure-steps > li {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: var(--space-3);
+}
+
+.procedure-steps > li::marker {
+  font-weight: 700;
+}
+
+.procedure-action .rule-line-text {
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.procedure-steps .rule-lines {
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.procedure-then {
+  display: block;
+}
+
+@media (min-width: 720px) {
+  .procedure-steps .rule-lines > div {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+}

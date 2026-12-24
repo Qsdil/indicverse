@@ -9,10 +9,11 @@ import { Nameboard } from "../components/Nameboard";
 import { PageImages } from "../components/PageImages";
 import { RefHandle } from "../components/RefHandle";
 import { RuleLines, RuleLink, RuleMarks } from "../components/RuleLines";
-import { answerLabel, isRemoved, ruleHandle, textLang, useCodedText, useRuleText } from "../components/ruleText";
+import { answerLabel, isRemoved, passageAnchor, ruleHandle, textLang, useCodedText, useRuleText } from "../components/ruleText";
 import { RuleTrace } from "../components/RuleTrace";
 import { FirstWarnings, SchoolGroups } from "../components/SchoolGroups";
 import type { ForgeState } from "../staff/ForgePage";
+import { ProcedureCaution } from "./ProcedureSteps";
 
 type QuestionOf = (fact: string) => string;
 
@@ -48,11 +49,17 @@ export function AnswerSafety({ answer }: { answer: EngineAnswer }) {
   );
 }
 
-function Passage({ passage }: { passage: CitedPassage }) {
+interface PassageProps {
+  passage: CitedPassage;
+  /** The id for the links to the verse. */
+  id?: string;
+}
+
+function Passage({ passage, id }: PassageProps) {
   const { t, i18n } = useTranslation();
   const lang: UiLanguage = i18n.language === "hi" ? "hi" : "en";
   return (
-    <div className="passage">
+    <div className="passage" id={id} tabIndex={id ? -1 : undefined}>
       <Nameboard board={passage.nameboard} lang={lang} variant="filled" />
       <blockquote className="passage-verse" lang="sa">
         {passage.padas.map((pada, index) => (
@@ -102,11 +109,13 @@ function RuleArticle({ result, questionOf }: { result: RuleResult; questionOf: Q
         <p>{t("rule.removed")}</p>
       ) : (
         <>
+          {/* With steps, the caution is above them. */}
+          {result.caution && result.steps.length === 0 ? <ProcedureCaution text={result.caution} /> : null}
           {reason ? <p className="rule-reason">{t(reason)}</p> : null}
           {result.is_sample ? <p>{t("rule.sampleHelp")}</p> : null}
           {result.note ? <p lang={note.lang}>{note.text}</p> : null}
           {result.passages.map((passage) => (
-            <Passage key={passage.item_id} passage={passage} />
+            <Passage key={passage.item_id} id={passageAnchor(result.code, passage.item_id)} passage={passage} />
           ))}
           <details open={result.outcome === "does_not_apply" || result.outcome === "needs_facts"}>
             <summary>{t("rule.full")}</summary>
@@ -293,6 +302,17 @@ export function AnswerView({ answer, changed, questionOf, headingRef, onGoToFact
   const shown = results.filter(({ outcome }) => outcome === "applies" || outcome === "shown_only");
   const outcome = (name: RuleResult["outcome"]) => results.filter((result) => result.outcome === name);
   const blocked = answer.verdict === "blocked";
+  // The steps of a procedure show also if a fact is missing. The reader then sees them first.
+  const factsAfterSteps = results.some((result) => result.outcome === "applies" && result.steps.length > 0);
+  const moreFacts =
+    answer.questions.length > 0 ? (
+      <div>
+        {answer.verdict === "needs_facts" ? null : <p>{t("answer.moreFacts")}</p>}
+        <button type="button" className="button-secondary" onClick={onGoToFacts}>
+          {t("answer.goToFacts")}
+        </button>
+      </div>
+    ) : null;
   return (
     <section className="answer" aria-labelledby={id}>
       <h2 id={id} ref={headingRef} tabIndex={-1}>
@@ -304,18 +324,12 @@ export function AnswerView({ answer, changed, questionOf, headingRef, onGoToFact
         <>
           <FirstWarnings answer={answer} />
           <Message answer={answer} />
-          {answer.questions.length > 0 ? (
-            <div>
-              {answer.verdict === "needs_facts" ? null : <p>{t("answer.moreFacts")}</p>}
-              <button type="button" className="button-secondary" onClick={onGoToFacts}>
-                {t("answer.goToFacts")}
-              </button>
-            </div>
-          ) : null}
+          {factsAfterSteps ? null : moreFacts}
           {answer.search_complete ? null : <p>{t("answer.searchPart")}</p>}
           {answer.exceptions_complete ? null : <MoreExceptions answer={answer} />}
-          <SchoolGroups answer={answer} outcome="applies" />
-          <SchoolGroups answer={answer} outcome="shown_only" />
+          <SchoolGroups answer={answer} outcome="applies" questionOf={questionOf} />
+          {factsAfterSteps ? moreFacts : null}
+          <SchoolGroups answer={answer} outcome="shown_only" questionOf={questionOf} />
           <Reasons answer={answer} results={outcome("applies").filter((result) => !isRemoved(result))} />
           <OtherWords answer={answer} />
           <Premises answer={answer} />

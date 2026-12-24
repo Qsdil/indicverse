@@ -4,15 +4,19 @@ import { useSearchParams } from "react-router";
 import { Loading } from "../components/Loading";
 import { RefHandle } from "../components/RefHandle";
 import { PageImage } from "./components/PageImage";
-import { useLoad } from "./hooks";
+import { useLoad, type Load } from "./hooks";
 import { Badge, ErrorText, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import { STATE_ICONS } from "./review";
 import { errorKey } from "./session";
+import { StudyColumn } from "./StudyColumn";
+import { StudyRuns, useStudy, type Study } from "./StudyRuns";
 
 // The order of the parts on the screen.
-const COLUMNS = ["image", "text", "translation", "commentary"] as const;
+const COLUMNS = ["image", "text", "translation", "commentary", "study"] as const;
 type Column = (typeof COLUMNS)[number];
+/** On a wide screen, each group is one column. Without the study, each part is one column. */
+const GROUPS: Column[][] = [["image"], ["text", "translation", "commentary"], ["study"]];
 type Query = Record<"edition" | "chapter" | "verse", string>;
 
 interface Note {
@@ -143,7 +147,7 @@ function Part({ column, children }: { column: Column; children: ReactNode }) {
   );
 }
 
-function Reading({ passage, shown }: { passage: Passage; shown: Column[] }) {
+function Reading({ passage, shown, study }: { passage: Passage; shown: Column[]; study: Study }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<Selected | null>(null);
   const words = { selected, onSelect: setSelected };
@@ -190,6 +194,7 @@ function Reading({ passage, shown }: { passage: Passage; shown: Column[] }) {
         }))}
       />
     ),
+    study: () => <StudyColumn study={study} passageId={passage.item_id} />,
   };
   return (
     <article className="staff-reader-passage">
@@ -202,21 +207,38 @@ function Reading({ passage, shown }: { passage: Passage; shown: Column[] }) {
         </Badge>
         <span>{t("staff.version", { version: passage.version })}</span>
       </div>
-      <div className="staff-reader-parts">
-        {shown.map((column) => (
-          <Part key={column} column={column}>
-            {parts[column]()}
-          </Part>
+      <div className={`staff-reader-parts${shown.includes("study") ? " staff-reader-studied" : ""}`}>
+        {GROUPS.filter((group) => group.some((column) => shown.includes(column))).map((group) => (
+          <div key={group[0]} className="staff-reader-group">
+            {group
+              .filter((column) => shown.includes(column))
+              .map((column) => (
+                <Part key={column} column={column}>
+                  {parts[column]()}
+                </Part>
+              ))}
+          </div>
         ))}
       </div>
     </article>
   );
 }
 
+interface Edition {
+  id: string;
+  code: string;
+  title: string;
+}
+
+interface PlaceFormProps {
+  query: Query;
+  editions: Load<Edition[]>;
+  onOpen: (query: Query) => void;
+}
+
 /** The fields that select a place in an edition. */
-function PlaceForm({ query, onOpen }: { query: Query; onOpen: (query: Query) => void }) {
+function PlaceForm({ query, editions, onOpen }: PlaceFormProps) {
   const { t } = useTranslation();
-  const editions = useLoad<{ code: string; title: string }[]>("/api/v1/editions");
   const [fields, setFields] = useState(query);
   // A move to a different place puts that place in the fields.
   const [last, setLast] = useState(query);
@@ -277,11 +299,12 @@ const OWN_KEYS = 'input:not([type="checkbox"]), select, textarea, .staff-image-b
 interface PlaceProps {
   query: Query;
   shown: Column[];
+  study: Study;
   onMove: (chapter: number, verse: number) => void;
 }
 
 /** The passages of one verse, and the move to the next verse. */
-function Place({ query, shown, onMove }: PlaceProps) {
+function Place({ query, shown, study, onMove }: PlaceProps) {
   const { t } = useTranslation();
   const { edition, chapter, verse } = query;
   // With a chapter and a verse, the answer continues into the next verses and chapters.
@@ -346,7 +369,7 @@ function Place({ query, shown, onMove }: PlaceProps) {
         <p>{place ? t("staff.reading.missing", { place }) : t("staff.reading.empty")}</p>
       ) : null}
       {passages.map((row) => (
-        <Reading key={row.item_id} passage={row} shown={shown} />
+        <Reading key={row.item_id} passage={row} shown={shown} study={study} />
       ))}
     </>
   );
@@ -354,7 +377,7 @@ function Place({ query, shown, onMove }: PlaceProps) {
 
 const digits = (value: string | null) => (value && /^\d+$/.test(value) ? value : "");
 
-/** The page image, the text, the translation, and the commentary of a verse, side by side. */
+/** The page image, the text, the translation, the commentary, and the study of a verse. */
 export function ReadingPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
@@ -366,6 +389,9 @@ export function ReadingPage() {
   };
   const hidden = (params.get("hide") ?? "").split(",");
   const shown = COLUMNS.filter((column) => !hidden.includes(column));
+  const editions = useLoad<Edition[]>("/api/v1/editions");
+  const editionId = editions.data?.find(({ code }) => code === query.edition)?.id ?? null;
+  const study = useStudy(shown.includes("study") ? editionId : null);
 
   /** Put the place in the URL. The selection of the columns stays. */
   function open({ edition, chapter, verse }: Query) {
@@ -392,7 +418,7 @@ export function ReadingPage() {
   return (
     <>
       <PageTitle title={t("staff.reading.heading")} />
-      <PlaceForm query={query} onOpen={open} />
+      <PlaceForm query={query} editions={editions} onOpen={open} />
       {query.edition ? (
         <>
           <fieldset className="staff-reader-columns">
@@ -408,9 +434,13 @@ export function ReadingPage() {
               </label>
             ))}
           </fieldset>
+          {editionId && shown.includes("study") ? (
+            <StudyRuns key={editionId} study={study} editionId={editionId} />
+          ) : null}
           <Place
             query={query}
             shown={shown}
+            study={study}
             onMove={(chapter, verse) =>
               open({ ...query, chapter: String(chapter), verse: String(verse) })
             }

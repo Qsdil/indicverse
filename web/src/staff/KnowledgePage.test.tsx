@@ -1,10 +1,10 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KnowledgeItem } from "../api/knowledge";
 import i18n from "../i18n";
-import { ruleData, textLine } from "./forge-test-data";
-import { errorAnswer, heading, held, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
+import { dataStep, procedureData, ruleData, textLine } from "./forge-test-data";
+import { errorAnswer, heading, held, NOT_LOGGED_IN, refusedAt, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
 
 const LIST = "/api/v1/knowledge?offset=0";
 const RULE = "/api/v1/knowledge/RULE-0001";
@@ -363,5 +363,109 @@ describe("KnowledgePage", () => {
     await screen.findByRole("group", { name: "Do" });
     await click("Save a new version");
     expect(await screen.findByText(/A fact has a different kind in this rule and in a different rule/)).toBeInTheDocument();
+  });
+
+  it("filters by Procedure and by the area Ayurveda", async () => {
+    const PROCEDURES = "/api/v1/knowledge?rule_type=PROCEDURE&offset=0";
+    const meal = item({ item_id: "n3", code: "RULE-0003", label: "A light meal", area: "ayurveda", data: procedureData() });
+    const { api, router } = open("/staff/knowledge", { [PROCEDURES]: { body: [meal, item({ data: procedureData() })] } });
+    const type = await screen.findByRole("combobox", { name: "Type" });
+    await userEvent.selectOptions(type, "Procedure");
+    await waitFor(() => expect(api.count(PROCEDURES)).toBeGreaterThan(0));
+    expect(router.state.location.search).toBe("?type=PROCEDURE");
+    const items = screen.getByRole("region", { name: "Items" });
+    expect(await within(items).findByText("A light meal")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Area" }), "Ayurveda");
+    expect(within(items).getAllByRole("listitem")).toHaveLength(1);
+    expect(type).toHaveValue("PROCEDURE");
+  });
+
+  describe("a procedure", () => {
+    const VERSE_2 = { "/api/v1/passages/p2/versions": { body: [{ ...verse("योगस्थः"), ref: "BG 2.48" }] } };
+    const data = procedureData({
+      steps: [
+        dataStep("check", "Ask if you are hungry.", {
+          why: textLine("A habit is not hunger.", { label: "TEXT", passage_item_id: "p2" }),
+          computable_id: "a.b@1",
+          next: [{ condition_expr: { eq: ["is_hungry", true] }, go_to: "eat" }],
+        }),
+        dataStep("wait", "Wait for some time."),
+        dataStep("eat", "Eat slowly."),
+      ],
+    });
+    const openMeal = (answers: Record<string, Answer | Answer[]> = {}) =>
+      open("/staff/knowledge?code=RULE-0001", {
+        [RULE]: { body: { code: "RULE-0001", item_id: "n1", versions: [item({ data })], links: [] } },
+        ...VERSE_2,
+        ...answers,
+      });
+    const action = async (number: number) => {
+      const step = await screen.findByRole("group", { name: new RegExp(`^Step ${number}\\b`) });
+      return within(within(step).getByRole("group", { name: "Action" })).getByRole("textbox");
+    };
+
+    it("shows a refused step at its place, gives it the focus, and keeps the text", async () => {
+      const { api } = openMeal({ [`PUT ${RULE}`]: refusedAt("invalid_data", "steps", 1, "action") });
+      await userEvent.type(await action(2), " Read a book.");
+      await click("Save a new version");
+      expect(await screen.findByRole("alert")).toHaveTextContent("The server did not accept the data.");
+      const field = await action(2);
+      expect(field).toHaveAccessibleDescription("The server did not accept this text of step 2.");
+      await waitFor(() => expect(field).toHaveFocus());
+      expect(field).toHaveValue("Wait for some time. Read a book.");
+      expect(sentJson(api, `PUT ${RULE}`)).toMatchObject({ data: { rule_type: "PROCEDURE", purpose: data.purpose, steps: [data.steps![0], {}, data.steps![2]] } });
+    });
+
+    it("does not send a step with no action, and gives it the focus", async () => {
+      const { api } = openMeal();
+      await userEvent.clear(await action(3));
+      await click("Save a new version");
+      expect(await action(3)).toHaveFocus();
+      expect(await action(3)).toHaveAccessibleDescription("Step 3 needs an action.");
+      expect(api.count(`PUT ${RULE}`)).toBe(0);
+    });
+
+    it("keeps the steps when the session ends", async () => {
+      const { router } = openMeal({ [`PUT ${RULE}`]: NOT_LOGGED_IN });
+      await userEvent.type(await action(2), " Read a book.");
+      await click("Move step 2 up");
+      await click("Save a new version");
+      await heading("Staff log in");
+      await act(() => router.navigate("/staff/knowledge?code=RULE-0001"));
+      expect(await action(1)).toHaveValue("Wait for some time. Read a book.");
+    });
+
+    it("tells that a different type removes the steps, and does not send them", async () => {
+      const { api } = openMeal({ [`PUT ${RULE}`]: { body: item({ version: 3 }) } });
+      const type = await screen.findByRole("combobox", { name: "Type of the rule" });
+      await userEvent.selectOptions(type, "INTERPRETIVE");
+      expect(screen.queryByRole("button", { name: "Add a step" })).toBeNull();
+      expect(screen.getByText(/A save with this type removes them/)).toBeInTheDocument();
+      await userEvent.selectOptions(type, "Procedure");
+      expect(await action(1)).toHaveValue("Ask if you are hungry.");
+      expect(screen.queryByText(/A save with this type removes them/)).toBeNull();
+      await userEvent.selectOptions(type, "INTERPRETIVE");
+      await click("Save a new version");
+      await screen.findByText(/Version 3 is saved/);
+      const sent = sentJson(api, `PUT ${RULE}`) as { data: object };
+      for (const name of ["steps", "materials", "purpose"]) expect(sent.data).not.toHaveProperty(name);
+    });
+
+    it("shows each part of the steps to a reviewer, with its label, and with no controls", async () => {
+      openMeal({ me: withRoles("reviewer") });
+      const steps = await screen.findByRole("list", { name: "Steps" });
+      const [first, second, third] = [...steps.children] as HTMLElement[];
+      expect(steps.children).toHaveLength(3);
+      expect(first).toHaveTextContent(/^Ask if you are hungry\.INFERENCE/);
+      expect(await within(first).findByText("TEXT BG 2.48")).toBeInTheDocument();
+      expect(first).toHaveTextContent("Function of the calculation: a.b@1");
+      expect(first).toHaveTextContent("is_hungry: Is equal to: Yes Then go to step 3.");
+      expect(within(second).getByText("What to use").nextElementSibling).toHaveTextContent("Not stated");
+      expect(third).toHaveTextContent("Eat slowly.");
+      const detail = screen.getByRole("region", { name: "RULE-0001" });
+      expect(within(detail).getByText("Purpose").nextElementSibling).toHaveTextContent("Eat in moderation.INFERENCE");
+      expect(within(detail).getByRole("list", { name: "Materials" })).toHaveTextContent("Warm food.INFERENCE");
+      expect(within(detail).queryByRole("textbox")).toBeNull();
+    });
   });
 });

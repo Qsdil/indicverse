@@ -32,9 +32,15 @@ from app.modules.knowledge import updates
 from app.modules.knowledge.models import ACTIVE_STATUSES, Link, Node
 from app.modules.knowledge.service import check_role
 from app.modules.ocr.models import OcrRun
+from app.modules.questions.service import (
+    forget_questions,
+    remove_questions,
+    restore_questions,
+)
 from app.modules.register.models import Edition, Source
 from app.modules.releases.service import RELEASABLE, lock_library, lock_versions
 from app.modules.review.models import ReviewItem
+from app.modules.study.service import forget_passage
 from app.modules.texts.importer import make_text
 from app.modules.texts.models import (
     GONE_STATUSES,
@@ -399,6 +405,9 @@ def delete_item(
     for review in reviews:
         restore.setdefault("review", {})[str(review.id)] = review.status
         review.status = "replaced"
+    restore["questions"], restore["question_reviews"] = remove_questions(
+        session, [node.item_id for node, _ in plan.nodes]
+    )
     row = BinItem(
         id=uuid.uuid4(),
         item_type=item_type,
@@ -514,6 +523,10 @@ def restore(session: Session, bin_id: uuid.UUID, reason: str, actor: User) -> Bi
                 # A person released a newer version with other evidence (Ruling K68).
                 status = "replaced"
             item.status = status
+    session.flush()
+    restore_questions(
+        session, row.restore.get("questions", {}), row.restore.get("question_reviews", {})
+    )
     session.delete(_block_of(session, row))
     row.restored_by, row.restored_at, row.restore_reason = actor.id, datetime.now(UTC), reason
     session.flush()
@@ -671,6 +684,8 @@ def purge(
         ),
         {"keys": keys, "source": _passage_of(rows[0])},
     )
+    forget_passage(session, _passage_of(rows[0]), keys)
+    forget_questions(session, row.item_type, _passage_of(rows[0]), keys)
     # The function changed rows that the session has in memory.
     session.expire_all()
     # A translation can have its own row in the bin from an earlier delete.

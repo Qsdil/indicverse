@@ -40,6 +40,7 @@ function open(entry: string, answers: Record<string, Answer | Answer[]> = {}) {
   const api = stubApi({
     me: { body: ME },
     "/api/v1/editions": EDITIONS,
+    "/api/v1/study-runs?edition_id=e1": { body: [] },
     [api2(47)]: { body: { items: [passage(2, 47), passage(2, 48)], next: null } },
     ...answers,
   });
@@ -50,11 +51,11 @@ const part = (name: string) => screen.queryByRole("region", { name });
 const verseTitle = (ref: string) => screen.findByRole("heading", { level: 2, name: ref });
 
 describe("ReadingPage", () => {
-  it("shows four parts in order", async () => {
+  it("shows the parts in order", async () => {
     open(START);
     await verseTitle("BG 2.47");
     const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(names).toEqual(["Page image", "Text", "Translation", "Commentary"]);
+    expect(names).toEqual(["Page image", "Text", "Translation", "Commentary", "Study"]);
     expect(screen.getByRole("img", { name: "Image of page 12" })).toHaveAttribute(
       "src",
       "/api/v1/pages/pg1/image?variant=original",

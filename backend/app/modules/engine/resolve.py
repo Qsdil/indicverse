@@ -2,15 +2,15 @@
 
 import re
 import uuid
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from app.modules.engine.apply import Computed, RuleOutcome, Step
+from app.modules.engine.apply import Computed, RuleOutcome, Step, StepCheck
 from app.modules.engine.computable import Coded
 from app.modules.engine.select import LoadedBy
-from app.modules.knowledge.types import NOT_STATED
+from app.modules.knowledge.types import NOT_STATED, STEP_LINES, StepBranch
 from app.modules.search.normalize import text_key
 
 REFERENCE_REMOVED = "reference removed"
@@ -35,6 +35,21 @@ class PassageOut(BaseModel):
     credits: dict[str, Any]
     page_images: list[str]
     page_numbers: list[int]
+
+
+class StepOut(StepCheck):
+    """A step of a procedure: the approved lines, and what the facts tell about them."""
+
+    action: Line
+    why: Line
+    when: Line
+    where: Line
+    how: Line
+    use: Line
+    result: Line
+    caution: Line
+    # The decisions after the step, in the sequence of the rule.
+    next: list[StepBranch] = []
 
 
 Mark = Literal["update pending", "reference removed", "rule removed", "newer version"]
@@ -65,6 +80,26 @@ class RuleResult(BaseModel):
     marks: list[Mark] = []
     # The codes of the rules that also apply and that are an exception to this rule.
     exceptions: list[str] = []
+    # Only a procedure has these fields. `caution` is the fixed text, and not a line of a step.
+    caution: str | None = None
+    # The steps, the materials, and the purpose come only if the rule applies or is shown.
+    purpose: Line | None = None
+    materials: list[Line] = []
+    steps: list[StepOut] = []
+
+    def all_lines(self) -> Iterator[Line]:
+        """Give each line that the answer shows, also those of the steps."""
+        yield from self.lines.values()
+        yield from self.procedure_lines()
+
+    def procedure_lines(self) -> Iterator[Line]:
+        """Give the purpose, the materials, and the lines of the steps."""
+        if self.purpose is not None:
+            yield self.purpose
+        yield from self.materials
+        for step in self.steps:
+            for name in STEP_LINES:
+                yield getattr(step, name)
 
 
 ConflictKind = Literal["contradicts", "action"]

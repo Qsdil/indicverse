@@ -1,12 +1,18 @@
 """Examine one rule with the facts. This module uses no database and no LLM."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
 from app.errors import AppError
-from app.modules.engine.computable import Coded, get_computable, run_computable
+from app.modules.engine.computable import (
+    Coded,
+    ComputableRule,
+    get_computable,
+    run_computable,
+)
 from app.modules.engine.conditions import Outcome, evaluate
 from app.modules.knowledge.types import NOT_STATED
 
@@ -41,6 +47,18 @@ class Computed(BaseModel):
     unit_note_code: str | None = None
 
 
+class StepCheck(BaseModel):
+    """What the facts tell about one step of a procedure. It has no text of the step."""
+
+    id: str
+    computed: Computed | None = None
+    # Why the function of the step refused a value.
+    note: str | None = None
+    note_code: Coded | None = None
+    # None: it is the last step, or a fact of a decision is missing.
+    next_step: str | None = None
+
+
 class Check(BaseModel):
     outcome: RuleOutcome
     trace: list[Step] = []
@@ -52,6 +70,8 @@ class Check(BaseModel):
     # Why a computable rule refused a value, or why the code cannot examine a rule.
     note: str | None = None
     note_code: Coded | None = None
+    # Only a procedure that applies has them. The sequence is that of the rule.
+    steps: list[StepCheck] = []
 
 
 def _steps(part: Part, outcome: Outcome, facts: dict[str, Any]) -> list[Step]:
@@ -92,7 +112,7 @@ def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
     An interpretive rule is only shown. A false condition or a true exception excludes each other
     rule (Ruling K46). Then a rule is only shown if its condition or its exception is only a text,
     because the code cannot examine it (Ruling K43). The same is true for a conditional rule with
-    no condition.
+    no condition. A procedure that applies stays so if a fact of its steps is missing.
     """
     if data["rule_type"] == "INTERPRETIVE":
         return Check(outcome="shown_only")
@@ -116,6 +136,9 @@ def apply_rule(data: Mapping[str, Any], facts: dict[str, Any]) -> Check:
     ]
     if data["rule_type"] == "COMPUTABLE":
         return _calculate(data, facts, trace, ask)
+    if data["rule_type"] == "PROCEDURE" and not ask:
+        steps, ask = _check_steps(data["steps"], facts)
+        return Check(outcome="applies", trace=trace, ask=ask, steps=steps)
     return _result(trace, ask)
 
 
@@ -133,13 +156,17 @@ def _result(
     )
 
 
-def _calculate(
-    data: Mapping[str, Any], facts: dict[str, Any], trace: list[Step], ask: list[str]
-) -> Check:
-    """Run the function of a computable rule, if no fact is missing."""
-    rule = get_computable(data.get("computable_id") or "")
-    if rule is None:
-        return Check(outcome="shown_only", trace=trace)
+@dataclass(frozen=True)
+class _Found:
+    """The result of a function. Without a value, `ask` has the facts that it needs."""
+
+    computed: Computed | None = None
+    ask: Sequence[str] = ()
+    note: str | None = None
+    note_code: Coded | None = None
+
+
+def _run(rule: ComputableRule, facts: dict[str, Any]) -> _Found:
     try:
         found = run_computable(rule.id, rule.version, facts)
     except AppError as error:
@@ -147,18 +174,64 @@ def _calculate(
             raise
         fields = error.extra["fields"]
         code = Coded(code=error.code, values={"fields": fields})
-        return _result(trace, ask + fields, note=error.message, note_code=code)
+        return _Found(ask=fields, note=error.message, note_code=code)
     if isinstance(found, list):
-        return _result(trace, ask + found)
-    if ask:
-        return _result(trace, ask)
-    computed = Computed(
-        id=rule.id,
-        version=rule.version,
-        value=str(found.value),
-        steps=found.steps,
-        unit_note=rule.unit_note,
-        step_codes=found.step_codes,
-        unit_note_code=rule.unit_note_code,
+        return _Found(ask=found)
+    return _Found(
+        Computed(
+            id=rule.id,
+            version=rule.version,
+            value=str(found.value),
+            steps=found.steps,
+            unit_note=rule.unit_note,
+            step_codes=found.step_codes,
+            unit_note_code=rule.unit_note_code,
+        )
     )
-    return _result(trace, [], computed)
+
+
+def _calculate(
+    data: Mapping[str, Any], facts: dict[str, Any], trace: list[Step], ask: list[str]
+) -> Check:
+    """Run the function of a computable rule, if no fact is missing."""
+    rule = get_computable(data.get("computable_id") or "")
+    if rule is None:
+        return Check(outcome="shown_only", trace=trace)
+    found = _run(rule, facts)
+    computed = None if ask else found.computed
+    return _result(trace, [*ask, *found.ask], computed, found.note, found.note_code)
+
+
+def _check_steps(
+    steps: Sequence[Mapping[str, Any]], facts: dict[str, Any]
+) -> tuple[list[StepCheck], list[str]]:
+    """Calculate each step, and select the step after it. Give also the missing facts.
+
+    The first true condition selects the step. An unknown condition stops the selection, because
+    it comes before the other conditions. With no true condition, the next step of the list follows.
+    """
+    checks: list[StepCheck] = []
+    ask: list[str] = []
+    for number, step in enumerate(steps, start=1):
+        rule = get_computable(step.get("computable_id") or "")
+        found = _run(rule, facts) if rule else _Found()
+        ask += found.ask
+        next_step = steps[number]["id"] if number < len(steps) else None
+        for branch in step.get("next", []):
+            decision = evaluate(branch["condition_expr"], facts)
+            if decision.value == "false":
+                continue
+            next_step = branch["go_to"] if decision.value == "true" else None
+            if decision.value == "unknown":
+                ask += [part.fact for part in decision.trace if part.value == "unknown"]
+            break
+        checks.append(
+            StepCheck(
+                id=step["id"],
+                computed=found.computed,
+                note=found.note,
+                note_code=found.note_code,
+                next_step=next_step,
+            )
+        )
+    return checks, list(dict.fromkeys(ask))

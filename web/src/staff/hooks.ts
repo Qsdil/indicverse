@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import type { KnowledgeItem, PassageRef } from "../api/knowledge";
+import type { DataDraft } from "../components/ruleData";
+import { readStepErrors, type StepError } from "./stepErrors";
 import { errorKey, hasCode, useStaffRequest } from "./session";
 
 /** Give an i18n key for each special error code or HTTP status of an action. */
@@ -77,14 +79,18 @@ async function readParts<T>(request: Request, path: string): Promise<T[]> {
   }
 }
 
-/** Read all the parts of a list. The path ends with "?" or "&". */
-export function useAll<T>(path: string): Load<T[]> {
+/** Read all the parts of a list. The path ends with "?" or "&". A null path reads nothing. */
+export function useAll<T>(path: string | null): Load<T[]> {
   return useRead<T[]>(path, readParts);
 }
 
+/** The value of the type filter for the procedures. A procedure is a rule with this rule type. */
+export const PROCEDURE = "PROCEDURE";
+
 /** Read all the parts of the knowledge list. An empty type reads each type. */
 export function useKnowledge(type: string): Load<KnowledgeItem[]> {
-  return useAll(`/api/v1/knowledge?${type ? `type=${type}&` : ""}`);
+  const name = type === PROCEDURE ? "rule_type" : "type";
+  return useAll(`/api/v1/knowledge?${type ? `${name}=${type}&` : ""}`);
 }
 
 /** A verse for a staff user. The text is null if the verse does not exist now. */
@@ -125,6 +131,9 @@ export function useVerses(ids: string[]): Load<SourceVerse[]> {
   return useRead(ids.join(" "), readVerses);
 }
 
+/** The reason of a refused decision. It is next to the error in the JSON. */
+const reasonOf = ({ body }: ApiError) => (body as { reason?: string } | null)?.reason ?? "";
+
 /** Run one action at a time, and keep the i18n key of its error. */
 export function useAction(texts: ErrorTexts = {}) {
   const running = useRef(false);
@@ -139,7 +148,7 @@ export function useAction(texts: ErrorTexts = {}) {
     try {
       await action();
     } catch (cause) {
-      const special = cause instanceof ApiError ? (texts[cause.code] ?? texts[cause.status]) : null;
+      const special = cause instanceof ApiError ? (texts[reasonOf(cause)] ?? texts[cause.code] ?? texts[cause.status]) : null;
       setError(special ?? errorKey(cause));
     }
     running.current = false;
@@ -147,6 +156,38 @@ export function useAction(texts: ErrorTexts = {}) {
   }
 
   return { busy, error, setError, run };
+}
+
+/**
+ * Mark and find the wrong fields of a refused save. The focus goes to the first wrong field, but
+ * only after the lock, because a locked field cannot take it.
+ */
+export function useRefusal<T extends HTMLElement>(locked: boolean) {
+  const box = useRef<T>(null);
+  // A new object for each refused save, so that the focus moves each time.
+  const [refused, setRefused] = useState<object | null>(null);
+  const [stepErrors, setStepErrors] = useState<StepError[]>([]);
+
+  useEffect(() => {
+    if (refused && !locked) box.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [refused, locked]);
+
+  /** Send the draft. If the server refuses a step, keep its place, and give the error to the caller. */
+  async function sendDraft<R>(draft: DataDraft, send: () => Promise<R>): Promise<R> {
+    setRefused(null);
+    setStepErrors([]);
+    try {
+      return await send();
+    } catch (error) {
+      const found = readStepErrors(error, draft);
+      if (found.length > 0) {
+        setStepErrors(found);
+        setRefused({});
+      }
+      throw error;
+    }
+  }
+  return { box, stepErrors, sendDraft, refuse: () => setRefused({}) };
 }
 
 /** A locked button loses the focus. Give it back after the lock, if no other element has it. */

@@ -1,0 +1,16 @@
+/* The purpose, the materials, and the steps of a procedure. A step uses the rows of a condition. */
+.steps-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--staff-space-4);
+  width: 100%;
+}
+
+.steps-editor > .line-field {
+  width: 100%;
+}
+
+.steps-editor h3 {
+  margin: var(--staff-space-3) 0 0;
+}

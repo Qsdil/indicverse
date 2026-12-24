@@ -26,6 +26,13 @@ TOPICS: tuple[Topic, ...] = get_args(Topic)
 
 # The topic of the rules that show a need for care. It never blocks a text.
 DISTRESS = "distress"
+# The topic of the words of death or harm. It never blocks a text. A text that also has the topic
+# "dose" needs care (Ruling K94). Alone, it opens only the procedures that have no blocked topic, no
+# amount, and no medicine in their texts (Rulings K99 and K104).
+HARM = "harm"
+# The topic of the rules that find a dose question. A match gives the topic "dose". These rules do
+# not examine an item: they could hide a rule that a person approved.
+DOSE_QUESTION = "dose_question"
 NEAR_GAP = 60
 _SENTENCE_END = re.compile(r"[.!?।॥]")
 # The letters, digits, and vowel signs of a word. "\b" of re does not know the vowel signs:

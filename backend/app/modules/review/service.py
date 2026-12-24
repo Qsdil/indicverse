@@ -1,7 +1,7 @@
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, get_args
 
 from sqlalchemy import case, func, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -13,8 +13,10 @@ from app.modules.auth.deps import user_roles
 from app.modules.auth.models import User
 from app.modules.intake.models import Page
 from app.modules.knowledge.models import Link, Node
+from app.modules.questions.models import QuestionSet
 from app.modules.register.models import Edition, SourceFile
 from app.modules.review.models import Approval, ReviewItem
+from app.modules.study.models import StudyLink, StudyProposal, StudyRun, StudySection
 from app.modules.texts.models import (
     GONE_STATUSES,
     Commentary,
@@ -24,6 +26,11 @@ from app.modules.texts.models import (
 )
 
 LIST_LIMIT = 50
+
+# Why a person cannot approve or release an item. The API gives the first one that applies.
+Blocked = Literal["study_starter", "author", "earlier_version", "source_item", "study_comment"]
+# Why the present user cannot decide. A closed item and an earlier decision are also reasons.
+CannotDecide = Blocked | Literal["forbidden", "not_open", "already_decided"]
 
 
 def open_item(
@@ -51,9 +58,23 @@ def open_item(
     return item
 
 
+def open_questions(session: Session, rule_item_ids: Collection[uuid.UUID]) -> list[ReviewItem]:
+    """Lock and give the open reviews of the everyday questions of some rules."""
+    query = select(ReviewItem).where(
+        ReviewItem.item_type == "questions",
+        ReviewItem.item_id.in_(rule_item_ids),
+        ReviewItem.status == "open",
+    )
+    query = query.order_by(ReviewItem.item_id, ReviewItem.version).with_for_update()
+    return list(session.execute(query.execution_options(populate_existing=True)).scalars())
+
+
 def approver_role(session: Session, user: User, area: str) -> str | None:
     """Return the approver role of the user in the area, or None."""
-    roles = user_roles(session, user)
+    return _role_in(user_roles(session, user), area)
+
+
+def _role_in(roles: Collection[tuple[str, str | None]], area: str) -> str | None:
     in_area = {role for role, role_area in roles if role_area == area}
     for role in ("expert", "reviewer"):
         if role in in_area:
@@ -84,50 +105,176 @@ def _set_status(session: Session, item: ReviewItem, status: str) -> None:
     row.status = status
 
 
-def _item_author(session: Session, item: ReviewItem) -> set[uuid.UUID]:
-    return {item.author_id}
+def study_items(session: Session, item_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    """Give the items that are proposals of a book study."""
+    query = select(StudyProposal.node_item_id).where(StudyProposal.node_item_id.in_(item_ids))
+    return set(session.execute(query).scalars())
 
 
-def _page_text_authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
-    """A page text also has the authors of each version after the last approved version."""
-    older = (TextVersion.item_id == item.item_id, TextVersion.version < item.version)
-    approved = select(func.coalesce(func.max(TextVersion.version), 0)).where(
-        *older, TextVersion.status == "approved"
+def _origins(session: Session, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Give the items that each node comes from with `keep_both`, also the ones before them."""
+    found: dict[uuid.UUID, set[uuid.UUID]] = {item_id: set() for item_id in item_ids}
+    base = (
+        select(Node.item_id.label("item"), Node.source_item_id.label("origin"))
+        .where(Node.item_id.in_(item_ids), Node.source_item_id.is_not(None))
+        .cte("origins", recursive=True)
     )
-    query = select(TextVersion.created_by).where(
-        *older, TextVersion.version > approved.scalar_subquery()
+    more = select(base.c.item, Node.source_item_id).where(
+        Node.item_id == base.c.origin, Node.source_item_id.is_not(None)
     )
-    return {item.author_id, *session.execute(query).scalars()}
+    for item_id, origin in session.execute(select(base.union(more))):
+        found[item_id].add(origin)
+    return found
 
 
-def _released_authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
-    """A node or a link also has the authors of each version after the last released version.
+def _study_people(
+    session: Session, item_type: str, item_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[uuid.UUID, str]]:
+    """Give the persons behind each item of a book study: the starter, and who wrote for the LLM."""
+    made: Any = StudyProposal if item_type == "node" else StudyLink
+    key = made.node_item_id if item_type == "node" else made.link_item_id
+    found: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+    rows = session.execute(
+        select(key, StudyRun.started_by, StudySection.contributor_ids)
+        .join(StudySection, StudySection.id == made.section_id)
+        .join(StudyRun, StudyRun.id == StudySection.run_id)
+        .where(key.in_(item_ids))
+    )
+    for item_id, starter, writers in rows:
+        people = found.setdefault(item_id, {})
+        people |= dict.fromkeys(writers, "study_comment")
+        people[starter] = "study_starter"
+    return found
 
-    A new version can have the data of an older draft. So its authors are also authors of the data.
+
+def _authors_of(
+    session: Session, items: Collection[ReviewItem]
+) -> dict[uuid.UUID, dict[uuid.UUID, set[Blocked]]]:
+    """Give the persons who cannot approve or release each item, and why. The key is the review id.
+
+    A new version can have the data of an older draft. So the authors of each version after the last
+    released (or approved) one are also authors. A study item has the authors of all its versions,
+    the person who started the study (K102), and the persons whose comment or corrected answer went
+    to the LLM (K111). A copy has the authors of all the versions of its source (K110).
+    The number of queries is constant.
     """
-    model = REVIEWABLE[item.item_type].model
-    older = (model.item_id == item.item_id, model.version < item.version)
-    released = select(func.coalesce(func.max(model.version), 0)).where(
-        *older, model.release_id.is_not(None)
-    )
-    query = select(model.created_by).where(*older, model.version > released.scalar_subquery())
-    return {item.author_id, *session.execute(query).scalars()}
+    found: dict[uuid.UUID, dict[uuid.UUID, set[Any]]] = {
+        item.id: {item.author_id: {"author"}} for item in items
+    }
+    for item_type, kind in REVIEWABLE.items():
+        own = [item for item in items if item.item_type == item_type]
+        if not own or kind.free_after is None:
+            continue
+        ids = {item.item_id for item in own}
+        origins = _origins(session, ids) if item_type == "node" else {}
+        every = ids.union(*origins.values())
+        study = _study_people(session, item_type, every) if item_type in _JUDGED_TYPES else {}
+        is_free = (
+            kind.model.release_id.is_not(None)
+            if kind.free_after == "release"
+            else kind.model.status == "approved"
+        )
+        versions: dict[uuid.UUID, list[tuple[int, uuid.UUID, bool]]] = {}
+        for item_id, version, writer, free in session.execute(
+            select(kind.model.item_id, kind.model.version, kind.model.created_by, is_free)
+            .where(kind.model.item_id.in_(every))
+            .order_by(kind.model.version)
+        ):
+            versions.setdefault(item_id, []).append((version, writer, free))
+        for item in own:
+            in_study = not study.keys().isdisjoint(
+                {item.item_id} | origins.get(item.item_id, set())
+            )
+            writers: set[uuid.UUID] = set()
+            for version, writer, free in versions.get(item.item_id, []):
+                if version < item.version:
+                    writers = set() if free and not in_study else writers | {writer}
+            people = found[item.id]
+            for writer in writers - {item.author_id}:
+                people.setdefault(writer, set()).add("earlier_version")
+            for origin in origins.get(item.item_id, ()):
+                for _, writer, _ in versions.get(origin, []):
+                    people.setdefault(writer, set()).add("source_item")
+            for item_id in {item.item_id} | origins.get(item.item_id, set()):
+                for person, why in study.get(item_id, {}).items():
+                    people.setdefault(person, set()).add(why)
+    return found
 
 
-def authors(session: Session, item: ReviewItem) -> set[uuid.UUID]:
+def authors(session: Session, item: ReviewItem) -> dict[uuid.UUID, set[Blocked]]:
     """Return the persons who cannot decide on the item because they made its content."""
-    return REVIEWABLE[item.item_type].authors(session, item)
+    return _authors_of(session, [item])[item.id]
 
 
-def _check_approver(session: Session, item: ReviewItem, user: User) -> str:
-    """Give the role in which the user can decide on an open item. Raise AppError if none."""
-    if user.id in authors(session, item):
-        raise AppError(403, "author_cannot_approve", "The author cannot decide on this item.")
-    role = approver_role(session, user, item.area)
+def refusal(why: Collection[Blocked]) -> AppError:
+    """Give the error for a person who made the content. The first reason of the list counts."""
+    reason = next(each for each in get_args(Blocked) if each in why)
+    message = "The author cannot decide on this item."
+    return AppError(403, "author_cannot_approve", message, {"reason": reason})
+
+
+def area_refusal() -> AppError:
+    message = "You cannot decide on items in this area."
+    return AppError(403, "forbidden", message, {"reason": "forbidden"})
+
+
+def refusals(
+    session: Session,
+    items: Collection[ReviewItem],
+    user: User,
+    roles: Collection[tuple[str, str | None]] | None = None,
+) -> dict[uuid.UUID, AppError]:
+    """Tell why the user cannot approve or reject. An item that is not here has no refusal.
+
+    A decision raises this error, and the read API shows its reason. So the two always agree.
+    The judgement of the sources (R5) is separate.
+    """
+    blocked = _authors_of(session, items)
+    if roles is None:
+        roles = user_roles(session, user)
+    decided = set(
+        session.execute(
+            select(Approval.review_item_id).where(
+                Approval.review_item_id.in_({item.id for item in items}),
+                Approval.approver_id == user.id,
+                Approval.decision.in_(("approve", "reject")),
+            )
+        ).scalars()
+    )
+    found = {}
+    for item in items:
+        if user.id in blocked[item.id]:
+            found[item.id] = refusal(blocked[item.id][user.id])
+        elif _role_in(roles, item.area) is None:
+            found[item.id] = area_refusal()
+        elif item.status != "open":
+            message = "The review item is closed."
+            found[item.id] = AppError(409, "not_open", message, {"reason": "not_open"})
+        elif item.id in decided:
+            message = "You already decided on this item."
+            extra = {"reason": "already_decided"}
+            found[item.id] = AppError(409, "already_decided", message, extra)
+    return found
+
+
+def decision_fields(error: AppError | None) -> dict[str, Any]:
+    """Give the fields that tell the present user if a decision is possible."""
+    reason = error.extra["reason"] if error is not None and error.extra else None
+    return {"can_decide": error is None, "cannot_decide_reason": reason}
+
+
+def _check_approver(session: Session, item: ReviewItem, user: User, *, again: bool) -> str:
+    """Give the role in which the user can decide on an open item. Raise AppError if none.
+
+    `again`: the user can also do this after their approval.
+    """
+    roles = user_roles(session, user)
+    error = refusals(session, [item], user, roles).get(item.id)
+    if error is not None and not (again and error.code == "already_decided"):
+        raise error
+    role = _role_in(roles, item.area)
     if role is None:
-        raise AppError(403, "forbidden", "You cannot decide on items in this area.")
-    if item.status != "open":
-        raise AppError(409, "not_open", "The review item is closed.")
+        raise area_refusal()
     return role
 
 
@@ -139,17 +286,8 @@ def decide(
     note: str | None,
 ) -> ReviewItem:
     item = _lock(session, review_item_id)
-    role = _check_approver(session, item, approver)
-    if decision in ("approve", "reject"):
-        done = session.execute(
-            select(Approval.id).where(
-                Approval.review_item_id == item.id,
-                Approval.approver_id == approver.id,
-                Approval.decision.in_(("approve", "reject")),
-            )
-        ).first()
-        if done is not None:
-            raise AppError(409, "already_decided", "You already decided on this item.")
+    is_final = decision in ("approve", "reject")
+    role = _check_approver(session, item, approver, again=not is_final)
 
     session.add(
         Approval(
@@ -255,8 +393,10 @@ class Related:
     verses: Verses
     # The number of the page and the name of its file, by the id of the page.
     pages: dict[uuid.UUID, tuple[int, str]]
-    # The code of each node at an end of a link, by its item_id.
+    # The code of each node at an end of a link, and of each rule with questions, by its item_id.
     codes: dict[uuid.UUID, str]
+    # The passages that support each node and each link, by the id of the row.
+    sources: dict[uuid.UUID, set[uuid.UUID]]
 
 
 def _show_passage(session: Session, row: Passage, related: Related) -> dict[str, Any]:
@@ -294,6 +434,7 @@ def _show_node(session: Session, row: Node, related: Related) -> dict[str, Any]:
         "label": row.label,
         "text": row.label,
         "data": row.data,
+        "reason": row.reason,
         "passage": None,
     }
 
@@ -314,6 +455,20 @@ def _show_link(session: Session, row: Link, related: Related) -> dict[str, Any]:
     }
 
 
+def _show_questions(session: Session, row: QuestionSet, related: Related) -> dict[str, Any]:
+    return {
+        "ref": related.codes.get(row.item_id),
+        "text": "\n".join(question.text for question in row.questions),
+        # A question is never a text of a source.
+        "label": "INFERENCE",
+        "rule_version": row.rule_version,
+        "questions": [
+            {"language": question.language, "text": question.text} for question in row.questions
+        ],
+        "passage": None,
+    }
+
+
 def _show_page_text(session: Session, row: TextVersion, related: Related) -> dict[str, Any]:
     number, file_name = related.pages[row.page_id]
     return {
@@ -330,7 +485,8 @@ def _related(session: Session, rows: Sequence[Any]) -> Related:
     passage_item_ids = {
         row.passage_item_id for row in rows if isinstance(row, Translation | Commentary)
     }
-    passage_item_ids |= {i for row in rows if isinstance(row, Node | Link) for i in source_ids(row)}
+    sources = source_ids(session, [row for row in rows if isinstance(row, Node | Link)])
+    passage_item_ids = passage_item_ids.union(*sources.values())
     page_ids = {row.page_id for row in rows if isinstance(row, TextVersion)}
     pages = {}
     if page_ids:
@@ -342,12 +498,14 @@ def _related(session: Session, rows: Sequence[Any]) -> Related:
             for page_id, number, file_name in session.execute(query.where(Page.id.in_(page_ids)))
         }
     ends = {i for row in rows if isinstance(row, Link) for i in (row.from_item_id, row.to_item_id)}
+    ends |= {row.item_id for row in rows if isinstance(row, QuestionSet)}
     codes = {}
     if ends:
         # Each version of a node has the same code.
         found = select(Node.item_id, Node.code).where(Node.item_id.in_(ends)).distinct()
         codes = {item_id: code for item_id, code in session.execute(found)}
-    return Related(_verses(session, passage_item_ids) if passage_item_ids else {}, pages, codes)
+    verses = _verses(session, passage_item_ids) if passage_item_ids else {}
+    return Related(verses, pages, codes, sources)
 
 
 # The judgement of the sources (R5)
@@ -361,8 +519,7 @@ _SHOWN_FIRST = {"node": ("ref", "type"), "link": ("evidence_passage_id",)}
 _KNOWS_TEXT = ("judgement", "approve", "reject")
 
 
-def source_ids(row: Node | Link) -> set[uuid.UUID]:
-    """Give the passages that support an item."""
+def _cited(row: Node | Link) -> set[uuid.UUID]:
     if isinstance(row, Link):
         return {row.evidence_passage_id} if row.evidence_passage_id else set()
     # The module engine uses this module, so this import cannot be at the start.
@@ -371,11 +528,41 @@ def source_ids(row: Node | Link) -> set[uuid.UUID]:
     return cited_passages(row)
 
 
-def _sources(row: Any, verses: Verses) -> list[dict[str, Any]]:
+def source_ids(session: Session, rows: Sequence[Node | Link]) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Give the passages that support each item, by the id of its row.
+
+    A proposal or a link of a study that cites no verse has the verses of its section, and so does a
+    copy of a proposal. So a change that removes the evidence does not remove the judgement of the
+    next approver.
+    """
+    found = {row.id: _cited(row) for row in rows}
+    empty = [row for row in rows if not found[row.id]]
+    if empty:
+        origins = _origins(session, {row.item_id for row in empty if isinstance(row, Node)})
+        ids = {row.item_id for row in empty}.union(*origins.values())
+        verses: dict[uuid.UUID, set[uuid.UUID]] = {}
+        made: Any
+        key: Any
+        for made, key in (
+            (StudyProposal, StudyProposal.node_item_id),
+            (StudyLink, StudyLink.link_item_id),
+        ):
+            parts = session.execute(
+                select(key, StudySection.passage_item_ids)
+                .join_from(made, StudySection, StudySection.id == made.section_id)
+                .where(key.in_(ids))
+            )
+            for item_id, passages in parts:
+                verses.setdefault(item_id, set()).update(passages)
+        for row in empty:
+            for item_id in {row.item_id} | origins.get(row.item_id, set()):
+                found[row.id] |= verses.get(item_id, set())
+    return found
+
+
+def _sources(item_ids: Collection[uuid.UUID], verses: Verses) -> list[dict[str, Any]]:
     """Give the verses of an item, with the text. A deleted verse is not a source."""
-    if not isinstance(row, Node | Link):
-        return []
-    found = [(item_id, *verses[item_id]) for item_id in source_ids(row) if item_id in verses]
+    found = [(item_id, *verses[item_id]) for item_id in item_ids if item_id in verses]
     return [
         {"item_id": item_id, "ref": ref, **verse}
         for item_id, ref, verse in sorted(found, key=lambda source: source[1])
@@ -419,23 +606,15 @@ def waiting_reviews(
     ]
     if not items:
         return {}
-    # As in _released_authors, with one query for all the items.
-    model = REVIEWABLE[item_type].model
-    versions = session.execute(
-        select(model.item_id, model.version, model.created_by, model.release_id)
-        .where(model.item_id.in_({item.item_id for item in items}))
-        .order_by(model.version)
-    ).all()
+    blocked = _authors_of(session, items)
     reviewed = _rows(session, items)
-    verses = _verses(session, {i for row in reviewed.values() for i in source_ids(row)})
-    waiting = {}
-    for item in items:
-        writers: set[uuid.UUID] = set()
-        for item_id, version, writer, release_id in versions:
-            if item_id == item.item_id and version < item.version:
-                writers = set() if release_id else writers | {writer}
-        if viewer.id not in writers and _sources(reviewed[item.id], verses):
-            waiting[item.item_id] = item.id
+    sources = source_ids(session, list(reviewed.values()))
+    verses = _verses(session, set().union(*sources.values()))
+    waiting = {
+        item.item_id: item.id
+        for item in items
+        if viewer.id not in blocked[item.id] and _sources(sources[reviewed[item.id].id], verses)
+    }
     return {
         row.id: waiting[row.item_id]
         for row in rows
@@ -463,7 +642,7 @@ def check_judged(session: Session, review_item_id: uuid.UUID, user: User) -> Non
 def judge(session: Session, review_item_id: uuid.UUID, user: User, text: str) -> ReviewItem:
     """Keep what a reviewer says about the sources, before the text shows. It cannot change."""
     item = _lock(session, review_item_id)
-    role = _check_approver(session, item, user)
+    role = _check_approver(session, item, user, again=True)
     if not _is_waiting(session, item, user):
         judged = select(Approval.id).where(
             Approval.review_item_id == item.id,
@@ -515,11 +694,12 @@ def _present_all(
     """
     rows = _rows(session, items)
     related = _related(session, list(rows.values()))
+    refused = refusals(session, items, viewer) if viewer else {}
     texts, sources = {}, {}
     for item in items:
         row = rows[item.id]
         texts[item.id] = REVIEWABLE[item.item_type].show(session, row, related)
-        sources[item.id] = _sources(row, related.verses)
+        sources[item.id] = _sources(related.sources.get(row.id, ()), related.verses)
     # Each item that waits, with the open item that takes the judgement.
     hidden: dict[uuid.UUID, uuid.UUID] = {}
     for name in _JUDGED_TYPES:
@@ -559,6 +739,8 @@ def _present_all(
             "required_approvals": item.required_approvals,
             "status": item.status,
             "author_id": item.author_id,
+            # For the present user. Before a decision, `judgement_needed` can also be true.
+            **decision_fields(refused.get(item.id)),
             "issues": item.issue_codes,
             "created_at": item.created_at,
             "approvals": approvals[item.id],
@@ -633,20 +815,21 @@ class ReviewableType:
     model: Any
     # The text that the review list shows.
     show: Callable[[Session, Any, Related], dict[str, Any]]
-    authors: Callable[[Session, ReviewItem], set[uuid.UUID]]
+    # The authors of the older versions are also authors, back to the last version with this event.
+    # None: only the author of the version counts.
+    free_after: Literal["release", "approval"] | None = None
     # The content that a release signs. It is None for a type that cannot be released.
     content: Callable[[Any, dict[uuid.UUID, str]], dict[str, Any]] | None = None
 
 
 REVIEWABLE: dict[str, ReviewableType] = {
-    "passage": ReviewableType(Passage, _show_passage, _item_author, _passage_content),
-    "translation": ReviewableType(
-        Translation, _show_translation, _item_author, _translation_content
-    ),
-    "commentary": ReviewableType(Commentary, _show_commentary, _item_author, _commentary_content),
-    "page_text": ReviewableType(TextVersion, _show_page_text, _page_text_authors),
-    "node": ReviewableType(Node, _show_node, _released_authors, _node_content),
-    "link": ReviewableType(Link, _show_link, _released_authors, _link_content),
+    "passage": ReviewableType(Passage, _show_passage, None, _passage_content),
+    "translation": ReviewableType(Translation, _show_translation, None, _translation_content),
+    "commentary": ReviewableType(Commentary, _show_commentary, None, _commentary_content),
+    "page_text": ReviewableType(TextVersion, _show_page_text, "approval"),
+    "node": ReviewableType(Node, _show_node, "release", _node_content),
+    "link": ReviewableType(Link, _show_link, "release", _link_content),
+    "questions": ReviewableType(QuestionSet, _show_questions, "approval"),
 }
 
 

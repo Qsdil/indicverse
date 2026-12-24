@@ -18,11 +18,21 @@ from app.modules.auth.models import AREAS, ROLES, User
 from app.modules.engine.computable import get_computable
 from app.modules.engine.conditions import FactKind, used_kinds, validate_expr
 from app.modules.knowledge.models import ACTIVE_STATUSES, NODE_TYPES, Library, Node, RuleUpdate
-from app.modules.knowledge.types import DATA_MODELS, is_storable, rule_facts
+from app.modules.knowledge.types import (
+    DATA_MODELS,
+    NOT_STATED,
+    Line,
+    RuleData,
+    RuleType,
+    is_storable,
+    item_lines,
+    rule_exprs,
+    rule_facts,
+)
 from app.modules.releases.models import Release
 from app.modules.releases.service import public_passages
 from app.modules.review.models import ReviewItem
-from app.modules.review.service import open_item
+from app.modules.review.service import open_item, study_items
 from app.modules.texts.models import GONE_STATUSES, Passage
 
 LIST_LIMIT = 200
@@ -79,12 +89,40 @@ def _strings(value: Any) -> Iterator[str]:
             pending += item
 
 
-def _passage_ids(value: Any) -> Iterator[uuid.UUID]:
-    if isinstance(value, dict):
-        if value.get("passage_item_id") is not None:
-            yield uuid.UUID(value["passage_item_id"])
-        for item in value.values():
-            yield from _passage_ids(item)
+def _wrong(message: str, *loc: str | int, code: str = "invalid_data") -> AppError:
+    """Give the error of a step. The page finds the step with `loc`."""
+    return AppError(422, code, message, {"detail": [{"loc": list(loc), "msg": message}]})
+
+
+def _check_procedure(rule: RuleData) -> None:
+    """Examine the steps. Raise AppError with the id of the step."""
+    if rule.rule_type != "PROCEDURE":
+        for name in ("steps", "materials", "purpose"):
+            if getattr(rule, name) not in ([], Line()):
+                raise _wrong(f"Only a PROCEDURE has the field {name}.", name)
+        return
+    if not rule.steps:
+        raise _wrong("A PROCEDURE needs one or more steps.", "steps")
+    ids = [step.id for step in rule.steps]
+    for number, step in enumerate(rule.steps):
+        place = ("steps", number)
+        if step.id in ids[:number]:
+            raise _wrong(f"Two steps have the id '{step.id}'.", *place, "id")
+        if step.action.text == NOT_STATED:
+            raise _wrong(f"The step '{step.id}' needs an action.", *place, "action")
+        if step.computable_id is not None and not get_computable(step.computable_id):
+            message = f"The step '{step.id}' needs a known computable_id."
+            raise _wrong(message, *place, "computable_id", code="unknown_computable")
+        for index, branch in enumerate(step.next):
+            if branch.go_to not in ids:
+                message = f"The step '{step.id}' goes to '{branch.go_to}', but no step has this id."
+                raise _wrong(message, *place, "next", index, "go_to")
+            try:
+                validate_expr(branch.condition_expr)
+            except AppError as error:
+                message = f"In the step '{step.id}': {error.message}"
+                where = (*place, "next", index, "condition_expr")
+                raise _wrong(message, *where, code=error.code) from None
 
 
 def checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -108,8 +146,11 @@ def checked_data(session: Session, node_type: str, data: dict[str, Any]) -> dict
         getattr(model, "computable_id", None) or ""
     ):
         raise AppError(422, "unknown_computable", "A COMPUTABLE rule needs a known computable_id.")
+    if isinstance(model, RuleData):
+        _check_procedure(model)
     result = model.model_dump(mode="json")
-    wanted = set(_passage_ids(result))
+    cited = (line["passage_item_id"] for line in item_lines(result).values())
+    wanted = {uuid.UUID(item_id) for item_id in cited if item_id is not None}
     if wanted:
         found = session.execute(
             public_passages(session)
@@ -151,9 +192,8 @@ def _check_fact_kinds(session: Session, row: Node) -> None:
                     f" in {place}. Use one kind or a different name.",
                 )
 
-    for field in ("condition_expr", "exception_expr"):
-        if row.data[field] is not None:
-            compare(used_kinds(row.data[field]), "a condition of this rule")
+    for expr in rule_exprs(row.data):
+        compare(used_kinds(expr), "a condition of this rule")
     others = select(Node.code, Node.data).where(Node.type == "rule", Node.item_id != row.item_id)
     if row.library == "personal":
         # A personal rule does not show the drafts of the shared library.
@@ -211,8 +251,9 @@ def create_item(
     actor: User,
     library: Library = "shared",
     reason: str | None = None,
+    source: Node | None = None,
 ) -> Node:
-    """Add version 1 of a new item."""
+    """Add version 1 of a new item. `source` is the version that the item comes from."""
     if type not in NODE_TYPES or area not in AREAS:
         raise AppError(422, "invalid_data", "The type or the area is not known.")
     checked = checked_data(session, type, data)
@@ -230,8 +271,21 @@ def create_item(
         owner_id=actor.id if library == "personal" else None,
         created_by=actor.id,
         reason=reason,
+        source_item_id=source.item_id if source else None,
     )
-    return _add(session, row, actor, "knowledge.create", risk_of(type, area))
+    risk = "high" if source and has_high_risk(session, source) else risk_of(type, area)
+    return _add(session, row, actor, "knowledge.create", risk)
+
+
+def has_high_risk(session: Session, row: Node) -> bool:
+    """Tell if the review of a version has a high risk, also because a person asked an expert."""
+    query = select(ReviewItem.id).where(
+        ReviewItem.item_type == "node",
+        ReviewItem.item_id == row.item_id,
+        ReviewItem.version == row.version,
+        ReviewItem.risk == "high",
+    )
+    return session.execute(query).first() is not None
 
 
 def _visible(actor: User) -> Any:
@@ -279,10 +333,14 @@ def new_version(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()
-    if review is not None and review.status != "approved":
+    # A release locks the version. After the wait, read its result.
+    session.refresh(latest, with_for_update=True)
+    is_waiting = latest.status == "approved" and bool(study_items(session, [item_id]))
+    if review is not None and (review.status != "approved" or latest.status == "approved"):
         # A new version must not remove the request for an expert.
         risk = "high" if review.risk == "high" else risk
-        if review.status == "open":
+        # The approval of a study proposal counts only for its newest version (Ruling K102).
+        if review.status == "open" or is_waiting:
             review.status = latest.status = "replaced"
             replaced = review
     row = Node(
@@ -391,13 +449,27 @@ def get_released(session: Session, item_id: uuid.UUID) -> Node | None:
 
 
 def list_items(
-    session: Session, actor: User, node_type: str | None, offset: int, shared: bool
+    session: Session,
+    actor: User,
+    node_type: str | None,
+    offset: int,
+    shared: bool,
+    rule_type: RuleType | None = None,
 ) -> list[Node]:
     """List the newest version of each item. `shared` is False for a user who is not staff."""
     query = select(Node).where(_visible(actor) if shared else Node.owner_id == actor.id)
     if node_type:
         query = query.where(Node.type == node_type)
     query = query.ext(distinct_on(Node.item_id)).order_by(Node.item_id, Node.version.desc())
+    if rule_type:
+        # Only the newest version decides. An older version can have a different type.
+        newest = query.with_only_columns(Node.id).subquery()
+        query = select(Node).where(
+            Node.id.in_(select(newest.c.id)),
+            Node.type == "rule",
+            Node.data["rule_type"].astext == rule_type,
+        )
+        query = query.order_by(Node.item_id)
     return list(session.execute(query.offset(offset).limit(LIST_LIMIT)).scalars())
 
 

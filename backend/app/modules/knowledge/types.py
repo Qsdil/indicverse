@@ -2,7 +2,7 @@
 
 import math
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -141,27 +141,117 @@ class NeededFact(_Model):
         return self
 
 
+RuleType = Literal["COMPUTABLE", "CONDITIONAL", "INTERPRETIVE", "PROCEDURE"]
+MAX_STEPS = 100
+# The reference to a computable function: `id` or `id@version`. With no version, it is version 1.
+ComputableId = Annotated[NoNul, Field(max_length=200)]
+
+
+class StepBranch(_Model):
+    """A decision after a step. The first true condition gives the next step."""
+
+    condition_expr: dict[str, Any]
+    go_to: str
+
+
+class ProcedureStep(_Model):
+    # The place of a line has the id, for example `steps.heat.why`. So the id has no full stop.
+    id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,50}$")]
+    action: Line
+    why: Line = Line()
+    when: Line = Line()
+    where: Line = Line()
+    how: Line = Line()
+    use: Line = Line()
+    result: Line = Line()
+    caution: Line = Line()
+    computable_id: ComputableId | None = None
+    # With no true condition, the next step of the list follows.
+    next: list[StepBranch] = Field(default_factory=list, max_length=50)
+
+
+# The lines of a step, in the sequence of the answer.
+STEP_LINES = ("action", "why", "when", "where", "how", "use", "result", "caution")
+
+
 class RuleData(ClaimData):
-    rule_type: Literal["COMPUTABLE", "CONDITIONAL", "INTERPRETIVE"]
+    rule_type: RuleType
     school: LineText = NOT_STATED
     # A rule always has a high risk.
     risk: Literal["high"] = "high"
     # engine/conditions.py gives the form of an expression. The service examines it.
     condition_expr: dict[str, Any] | None = None
     exception_expr: dict[str, Any] | None = None
-    # The function of a COMPUTABLE rule: `id` or `id@version`. With no version, it is version 1.
-    computable_id: Annotated[NoNul, Field(max_length=200)] | None = None
+    # The function of a COMPUTABLE rule.
+    computable_id: ComputableId | None = None
     # A text is only the name of a text fact with no choices.
     needed_facts: list[
         Annotated[NoNul, Field(min_length=1, max_length=MAX_FACT_NAME)] | NeededFact
     ] = Field(default_factory=list, max_length=200)
+    # Only a PROCEDURE has these fields. The service examines them.
+    purpose: Line = Line()
+    materials: list[Line] = Field(default_factory=list, max_length=100)
+    steps: list[ProcedureStep] = Field(default_factory=list, max_length=MAX_STEPS)
+
+
+def map_lines(
+    data: Mapping[str, Any], change: Callable[[str, dict[str, Any]], dict[str, Any]]
+) -> dict[str, Any]:
+    """Give the data of an item with a change of each line, also in the materials and the steps.
+
+    `change` gets the place of the line: `what`, `materials.1`, or `steps.<id>.why`. It gets each
+    object of the data, for example also a condition. The function accepts a wrong form.
+    """
+
+    def changed(value: Any, place: str) -> Any:
+        return change(place, value) if isinstance(value, dict) else value
+
+    def changed_step(step: Any) -> Any:
+        if not isinstance(step, dict):
+            return step
+        return {
+            name: changed(value, f"steps.{step.get('id')}.{name}") for name, value in step.items()
+        }
+
+    result = {name: changed(value, name) for name, value in data.items()}
+    if isinstance(data.get("materials"), list):
+        result["materials"] = [
+            changed(line, f"materials.{number}")
+            for number, line in enumerate(data["materials"], start=1)
+        ]
+    if isinstance(data.get("steps"), list):
+        result["steps"] = [changed_step(step) for step in data["steps"]]
+    return result
+
+
+def item_lines(data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Give each line of an item by its place, as in map_lines."""
+    found: dict[str, dict[str, Any]] = {}
+
+    def keep(place: str, line: dict[str, Any]) -> dict[str, Any]:
+        if "text" in line:
+            found[place] = line
+        return line
+
+    map_lines(data, keep)
+    return found
+
+
+def rule_exprs(data: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
+    """Give each condition of a rule: its condition, its exception, and those of its steps."""
+    for field in ("condition_expr", "exception_expr"):
+        if data.get(field):
+            yield data[field]
+    for step in data.get("steps", []):
+        for branch in step.get("next", []):
+            yield branch["condition_expr"]
 
 
 def rule_facts(data: Mapping[str, Any]) -> dict[str, NeededFact | None]:
     """Give the facts that a rule uses, by name. None: the rule gives only the name.
 
     A condition also uses facts, and it shows the kind of a fact that has only a name.
-    The inputs of a computable rule are numbers.
+    The inputs of a computable rule are numbers. The steps of a procedure also use facts.
     """
     facts: dict[str, NeededFact | None] = {}
     for item in data.get("needed_facts", []):
@@ -170,14 +260,15 @@ def rule_facts(data: Mapping[str, Any]) -> dict[str, NeededFact | None]:
         else:
             fact = NeededFact.model_validate(item)
             facts[fact.name] = fact
-    for field in ("condition_expr", "exception_expr"):
-        for name, kind in fact_kinds(data[field]).items() if data.get(field) else ():
+    for expr in rule_exprs(data):
+        for name, kind in fact_kinds(expr).items():
             if facts.get(name) is None:
                 facts[name] = NeededFact(name=name, kind=kind)
-    function = get_computable(data.get("computable_id") or "")
-    for name in function.input_names if function else ():
-        if facts.get(name) is None:
-            facts[name] = NeededFact(name=name, kind="number")
+    for part in (data, *data.get("steps", [])):
+        function = get_computable(part.get("computable_id") or "")
+        for name in function.input_names if function else ():
+            if facts.get(name) is None:
+                facts[name] = NeededFact(name=name, kind="number")
     return facts
 
 

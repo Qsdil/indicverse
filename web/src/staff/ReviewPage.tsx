@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { RefHandle } from "../components/RefHandle";
 import { DataView } from "../components/RuleEditor";
+import type { ItemDetail } from "../api/knowledge";
+import type { RuleQuestions } from "../api/questions";
 import { readSaved, save } from "../storage";
 import { CheckField, NoteField, SelectField } from "./Fields";
 import { AreaField, ModelNotice, Section } from "./ForgeParts";
@@ -11,8 +13,11 @@ import { LeaveWarning, useKept } from "./LeaveWarning";
 import { Badge, DateTime, DoneText, ErrorText, Part, Stated } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import {
+  canJudge,
+  isApprover,
   ITEM_TYPES,
   needsJudgement,
+  PART_TEXTS,
   permission,
   STATE_ICONS,
   textKey,
@@ -22,10 +27,12 @@ import {
   type ReviewItem,
 } from "./review";
 import { ReviewHistory } from "./ReviewHistory";
+import { QuestionList, QuestionsEditor } from "./RuleQuestions";
 import { hasCode, useStaffRequest, useStaffUser } from "./session";
 import { VerseList } from "./SourceVerses";
 import { useTextInView } from "./useTextInView";
 import { languageName } from "./values";
+import { isStudyReason, Writers } from "./Writers";
 
 const FILTERS = ["open", "approved", "rejected", "replaced", "all"];
 // The same number as LIST_LIMIT in backend/app/modules/review/service.py.
@@ -92,6 +99,7 @@ function KnowledgeText({ item, ref, hidden }: SourceTextProps & { item: Knowledg
             {t("knowledge.origin")} <Stated value={item.text.origin_source} /> ·{" "}
             <Stated value={item.text.origin_version} />
           </p>
+          {item.text.origin_source === "Study run" ? <p>{t("staff.study.secondPerson")}</p> : null}
         </>
       )}
     </div>
@@ -116,6 +124,18 @@ function SourceText({ item, ref, hidden }: SourceTextProps) {
   }
   if (item.item_type === "node" || item.item_type === "link") {
     return <KnowledgeText item={item} ref={ref} hidden={hidden} />;
+  }
+  if (item.item_type === "questions") {
+    const { ref: code, rule_version, questions } = item.text;
+    return (
+      <div className="staff-source" ref={ref}>
+        <p>{t("staff.questions.help")}</p>
+        <Link className="staff-link" to={`/staff/knowledge?code=${encodeURIComponent(code)}`}>
+          {t("staff.questions.readRule", { code, version: rule_version })}
+        </Link>
+        <QuestionList questions={questions} />
+      </div>
+    );
   }
   if (item.item_type === "page_text") {
     return (
@@ -211,6 +231,11 @@ function Judgements({ item }: { item: ReviewItem }) {
   );
 }
 
+/** Who wrote each version of a knowledge item that a person changed, or that a book study made. */
+function NodeWriters({ code }: { code: string }) {
+  return <Writers withRule load={useLoad<ItemDetail>(`/api/v1/knowledge/${encodeURIComponent(code)}`)} />;
+}
+
 interface DetailProps {
   item: ReviewItem;
   text: RefObject<HTMLDivElement | null>;
@@ -220,15 +245,16 @@ interface DetailProps {
   busy: boolean;
   error: string | null;
   onDecide: (step: Step) => void;
+  onQuestions: (saved: RuleQuestions) => void;
 }
 
-function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: DetailProps) {
+function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide, onQuestions }: DetailProps) {
   const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const [needsNote, setNeedsNote] = useState(false);
   const me = useStaffUser();
-  const { allowed, why } = permission(me, item);
+  const { allowed, why } = permission(item);
   const hidden = needsJudgement(me, item);
   const ref = useItemName()(item);
   const approvers = item.approvals.filter(({ decision }) => decision === "approve");
@@ -283,11 +309,16 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
           ))}
         </ul>
       ) : null}
-      {item.risk === "high" ? <p>{t("staff.review.highRisk")}</p> : null}
+      {item.risk === "high" ? (
+        <p>{t(item.item_type === "questions" && item.required_approvals === 1 ? "staff.questions.expertOnly" : "staff.review.highRisk")}</p>
+      ) : null}
+      {!hidden && item.item_type === "node" && (item.version > 1 || isStudyReason(item.text.reason)) ? (
+        <NodeWriters code={item.text.ref} />
+      ) : null}
       {hidden ? null : <Judgements item={item} />}
       {hidden ? null : <Decisions item={item} />}
       {why ? <p>{t(why)}</p> : null}
-      {hidden ? (
+      {hidden && !canJudge(item) ? null : hidden ? (
         <form
           className="staff-decide"
           onSubmit={(event) => {
@@ -339,6 +370,14 @@ function Detail({ item, text, note, onNote, shortcuts, busy, error, onDecide }: 
         </div>
       ) : null}
       <ErrorText>{error}</ErrorText>
+      {item.item_type === "questions" && item.status === "open" && isApprover(me, item.area) ? (
+        <QuestionsEditor
+          code={item.text.ref}
+          version={item.version}
+          questions={item.text.questions}
+          onSaved={onQuestions}
+        />
+      ) : null}
       {item.item_type === "passage" ? <ReviewHistory key={item.status} item={item} /> : null}
     </section>
   );
@@ -412,7 +451,8 @@ export function ReviewPage() {
   const action = useAction({
     not_open: "staff.review.closedNow",
     already_decided: "staff.review.decided",
-    author_cannot_approve: "staff.review.author",
+    ...PART_TEXTS,
+    author_cannot_approve: "staff.review.hadPart",
     forbidden: "staff.review.role",
     already_judged: "forge.judgedBefore",
     judgement_required: "forge.judgeFirst",
@@ -494,7 +534,7 @@ export function ReviewPage() {
     const decision = event.key === "a" ? "approve" : event.key === "r" ? "reject" : null;
     // A key must not decide on a text that the page hides.
     if (!decision || event.repeat || !item || hidden) return;
-    if (!permission(me, item).allowed.includes(decision)) return;
+    if (!permission(item).allowed.includes(decision)) return;
     // The text can be below the list or above the window. Show it first. The next key decides.
     if (source.check()) decide(item, decision);
     else {
@@ -618,6 +658,12 @@ export function ReviewPage() {
               busy={action.busy}
               error={action.error ? `${decidedRef}: ${t(action.error)}` : null}
               onDecide={(decision) => decide(item, decision)}
+              onQuestions={({ review_item_id }) => {
+                // The new version has its own review. The old one is closed.
+                if (review_item_id) select(review_item_id);
+                list.reload();
+                counts.reload();
+              }}
             />
           ) : id && list.data ? (
             <Part title={t("staff.review.item")} load={single}>

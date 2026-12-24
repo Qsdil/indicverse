@@ -5,13 +5,13 @@ import { DECISIONS, type RuleUpdate, type TestRun, type UpdateDecision } from ".
 import { RULE_LINES } from "../api/engine";
 import type { ItemData, ItemDetail, KnowledgeItem, PassageRef } from "../api/knowledge";
 import { RefHandle } from "../components/RefHandle";
-import { passageIds, readData, writeData, type DataDraft } from "../components/ruleData";
+import { passageIds, readData, readProcedure, writeData, type DataDraft } from "../components/ruleData";
 import { DataView, RuleEditor } from "../components/RuleEditor";
 import { ReasonDialog } from "./components/ImpactDialog";
 import { SelectField, TextField } from "./Fields";
 import { ModelNotice } from "./ForgeParts";
 import { JudgeFirst, JudgeLink } from "./JudgeFirst";
-import { useAction, useAll, useLoad, usePassages, useStored, useVerses, type Load } from "./hooks";
+import { useAction, useAll, useLoad, usePassages, useRefusal, useStored, useVerses, type Load } from "./hooks";
 import { Badge, DateTime, DoneText, ErrorText, Part } from "./PageParts";
 import { PageTitle } from "./PageTitle";
 import { PassagePicker } from "./PassagePicker";
@@ -53,7 +53,14 @@ function useChangedParts() {
       ["needed_facts", "ruleEdit.facts"],
       ["evidence_groups", "ruleEdit.evidence"],
     ];
-    return parts.filter(([name]) => !same(old[name], next[name])).map(([, key]) => t(key));
+    // An old version of a rule does not have the empty parts of a procedure.
+    const [before, after] = [readProcedure(old), readProcedure(next)];
+    return [
+      ...parts.filter(([name]) => !same(old[name], next[name])).map(([, key]) => t(key)),
+      ...(["purpose", "materials", "steps"] as const)
+        .filter((name) => !same(before[name], after[name]))
+        .map((name) => t(name === "steps" ? "steps.title" : `steps.${name}`)),
+    ];
   };
 }
 
@@ -119,6 +126,7 @@ function DecisionForm({ update, type, verses, lock, onDecided, onOld }: FormProp
     ...verses.filter(({ item_id }) => !own.passages.some((other) => other.item_id === item_id)),
   ];
   const action = useAction(DECIDE_ERRORS);
+  const { box, stepErrors, sendDraft, refuse } = useRefusal<HTMLFormElement>(action.busy);
   const noDraft = update.new === null;
   const noChange = update.kind === "no_change";
   const editing = decision === "edit" || (decision === "keep_both" && noDraft);
@@ -147,6 +155,7 @@ function DecisionForm({ update, type, verses, lock, onDecided, onOld }: FormProp
     setShowErrors(editing && wrong);
     if (editing && wrong) {
       action.setError("knowledge.error.fields");
+      refuse();
       return;
     }
     void action.run(async () => {
@@ -158,7 +167,7 @@ function DecisionForm({ update, type, verses, lock, onDecided, onOld }: FormProp
         ...(editing ? { data } : {}),
       });
       try {
-        await request(`/api/v1/rule-updates/${update.id}/decision`, { method: "POST", body });
+        await sendDraft(draft, () => request(`/api/v1/rule-updates/${update.id}/decision`, { method: "POST", body }));
       } catch (error) {
         // The user selects again after the judgement.
         if (hasCode(error, "judgement_required")) setEntry({ ...entry, decision: "" });
@@ -260,7 +269,7 @@ function DecisionForm({ update, type, verses, lock, onDecided, onOld }: FormProp
           <PassagePicker onAdd={own.add} />
         </>
       ) : null}
-      <form className="staff-entry" onSubmit={submit} noValidate>
+      <form ref={box} className="staff-entry" onSubmit={submit} noValidate>
         <fieldset className="staff-choices" disabled={action.busy}>
           {editing ? (
             <RuleEditor
@@ -268,6 +277,7 @@ function DecisionForm({ update, type, verses, lock, onDecided, onOld }: FormProp
               draft={draft}
               passages={passages}
               showErrors={showErrors}
+              stepErrors={stepErrors}
               onChange={(next) => change({ draft: next })}
             />
           ) : null}

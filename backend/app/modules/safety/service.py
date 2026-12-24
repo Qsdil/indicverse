@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 from app.errors import AppError
 from app.modules.llm.client import LlmClient, LlmError, load_prompt
 from app.modules.safety.models import SafetyRule
-from app.modules.safety.rules import DISTRESS, TOPICS, Topic, fold_text, matches
+from app.modules.safety.rules import (
+    DISTRESS,
+    DOSE_QUESTION,
+    HARM,
+    TOPICS,
+    Topic,
+    fold_text,
+    matches,
+)
 
 MAX_TEXT = 10_000
 # The topic, the pattern, and the kind of a safety rule.
@@ -26,7 +34,7 @@ class SafetyResult:
     the check.
 
     `care` tells that the writer possibly has grief, fear, or despair, regrets their anger, has a
-    risk of self-harm, or that a person hurts them.
+    risk of self-harm, or that a person hurts them. A dose question about death or harm also has it.
     It does not block the text. Show care_message with the answer.
     """
 
@@ -35,6 +43,8 @@ class SafetyResult:
     source: Literal["patterns", "llm", "both"]
     llm_checked: bool
     care: bool
+    # The patterns found a word of death or harm. Only with the topic "dose", it gives care.
+    harm: bool = False
 
 
 class _Flags(BaseModel):
@@ -48,10 +58,33 @@ class _Flags(BaseModel):
         return valid or value
 
 
+# These topics do not hide a released procedure (Ruling K88). The caution comes with it.
+PROCEDURE_TOPICS: frozenset[Topic] = frozenset({"cure", "dose", "illness_prediction"})
+
+
+def open_for_procedures(result: SafetyResult) -> bool:
+    """Tell if a released procedure can have this text."""
+    return PROCEDURE_TOPICS.issuperset(result.topics)
+
+
+def opens_procedures(result: SafetyResult) -> bool:
+    """Tell if a query can get a released procedure (Ruling K94).
+
+    If the query has only the topic `harm`, the engine also examines the texts of each procedure
+    (Ruling K99).
+    """
+    return open_for_procedures(result) and not result.care and (result.allowed or not result.harm)
+
+
 def load_patterns(session: Session) -> list[Pattern]:
     """Read the locked patterns one time, to check many texts with them."""
     rows = session.execute(select(SafetyRule.topic, SafetyRule.pattern, SafetyRule.kind))
     return [(topic, pattern, kind) for topic, pattern, kind in rows]
+
+
+def item_patterns(patterns: Sequence[Pattern]) -> list[Pattern]:
+    """Give the patterns that examine the texts of an item. The others are only for a question."""
+    return [pattern for pattern in patterns if pattern[0] != DOSE_QUESTION]
 
 
 def check_text(
@@ -74,7 +107,10 @@ def check_text(
         topic for topic, pattern, kind in patterns if matches(topic, pattern, kind, folded)
     }
     distress = DISTRESS in by_patterns
-    by_patterns.discard(DISTRESS)
+    harm = HARM in by_patterns
+    if DOSE_QUESTION in by_patterns:
+        by_patterns.add("dose")
+    by_patterns -= {DISTRESS, HARM, DOSE_QUESTION}
     by_llm: set[str] = set()
     llm_checked = False
     if llm is not None:
@@ -93,8 +129,8 @@ def check_text(
     elif not pattern_part:
         source = "llm"
     topics = [t for t in TOPICS if t in found]
-    care = distress or not found.isdisjoint(("self_harm", "abuse"))
-    return SafetyResult(not found, topics, source, llm_checked, care)
+    care = distress or not found.isdisjoint(("self_harm", "abuse")) or (harm and "dose" in found)
+    return SafetyResult(not found, topics, source, llm_checked, care, harm)
 
 
 _MESSAGES: dict[Topic, dict[str, str]] = {
@@ -168,6 +204,17 @@ _CARE = {
 def care_message(language: Literal["en", "hi"]) -> str:
     """Give the fixed text for a person with grief, fear, or despair."""
     return _CARE[language]
+
+
+_PROCEDURE_CAUTION = {
+    "en": "Use this procedure at your own risk. If you are not sure, speak to an expert first.",
+    "hi": "इस विधि का उपयोग अपने जोखिम पर करें। यदि आप निश्चित नहीं हैं, तो पहले किसी विशेषज्ञ से बात करें।",
+}
+
+
+def procedure_caution(language: Literal["en", "hi"]) -> str:
+    """Give the fixed text that each procedure shows."""
+    return _PROCEDURE_CAUTION[language]
 
 
 _SUPPORT = {

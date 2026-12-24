@@ -5,6 +5,7 @@ import { Loading } from "../components/Loading";
 import { AreaField } from "./ForgeParts";
 import { useAction, useStored } from "./hooks";
 import { ErrorText } from "./PageParts";
+import { PART_TEXTS } from "./review";
 import { hasCode, useStaffRequest, useStaffUser } from "./session";
 
 /** The page has an old state of the item when the server refuses a judgement with one of these. */
@@ -32,7 +33,8 @@ export function JudgeFirst({ reviewId, onLoad }: JudgeFirstProps) {
     already_judged: "knowledge.judgedBefore",
     judgement_not_needed: "knowledge.notNeeded",
     not_open: "staff.review.closedNow",
-    author_cannot_approve: "staff.review.author",
+    ...PART_TEXTS,
+    author_cannot_approve: "staff.review.hadPart",
     forbidden: "staff.review.role",
   });
 

@@ -1,4 +1,6 @@
 import type { ItemData, PassageRef } from "../api/knowledge";
+import type { EverydayQuestion } from "../api/questions";
+import type { CanDecide } from "../api/study";
 import { hasRole, type Me } from "./session";
 
 export const DECISIONS = ["approve", "reject", "add_detail", "ask_expert"] as const;
@@ -51,6 +53,14 @@ interface NodeText {
   label: string | null;
   text: string | null;
   data: ItemData | null;
+  reason?: string | null;
+}
+
+/** The everyday questions of a rule. Its `ref` is the code of the rule. */
+interface QuestionsText {
+  ref: string;
+  rule_version: number;
+  questions: EverydayQuestion[];
 }
 
 /**
@@ -67,14 +77,14 @@ interface LinkText {
   origin_version: string | null;
 }
 
-export const ITEM_TYPES = ["passage", "translation", "commentary", "page_text", "node", "link"] as const;
+export const ITEM_TYPES = ["passage", "translation", "commentary", "page_text", "node", "link", "questions"] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
 /** The JSON of GET /api/v1/review/counts: the number of items for each status and type. */
 export type ReviewCounts = Record<string, Partial<Record<ItemType, number>> | undefined>;
 
 /** The JSON of one item of GET /api/v1/review. */
-export type ReviewItem = {
+export type ReviewItem = CanDecide & {
   id: string;
   item_id: string;
   version: number;
@@ -109,6 +119,7 @@ export type ReviewItem = {
   | { item_type: "page_text"; text: PageText }
   | { item_type: "node"; text: NodeText }
   | { item_type: "link"; text: LinkText }
+  | { item_type: "questions"; text: QuestionsText }
 );
 
 export const STATE_ICONS: Record<string, "ok" | "pending" | "closed"> = {
@@ -130,21 +141,49 @@ interface Permission {
   why: string | null;
 }
 
-/** Give the decisions that the server accepts from this user (backend review/service.py). */
-export function permission(me: Me, item: ReviewItem): Permission {
-  if (item.status !== "open") return { allowed: [], why: "staff.review.closed" };
-  if (item.author_id === me.id) return { allowed: [], why: "staff.review.author" };
-  const inArea = me.roles.some(
-    ({ role, area }) => (role === "reviewer" || role === "expert") && area === item.area,
+/** Tell if the user can decide on the items of an area. */
+export function isApprover(me: Me, area: string): boolean {
+  return (
+    hasRole(me, ["superadmin"]) ||
+    me.roles.some((held) => (held.role === "reviewer" || held.role === "expert") && held.area === area)
   );
-  if (!inArea && !hasRole(me, ["superadmin"])) return { allowed: [], why: "staff.review.role" };
-  const decided = item.approvals.some(
-    ({ approver_id, decision }) =>
-      approver_id === me.id && (decision === "approve" || decision === "reject"),
-  );
-  return decided
-    ? { allowed: ["add_detail", "ask_expert"], why: "staff.review.decided" }
-    : { allowed: DECISIONS, why: null };
+}
+
+/** The i18n key for each reason of a person who had a part in the text. A refusal also has the reason. */
+export const PART_TEXTS = {
+  study_starter: "staff.review.starter",
+  author: "staff.review.author",
+  earlier_version: "staff.review.earlierVersion",
+  source_item: "staff.review.sourceItem",
+  study_comment: "staff.review.studyComment",
+};
+
+const REASONS: Record<string, string | undefined> = {
+  ...PART_TEXTS,
+  forbidden: "staff.review.role",
+  not_open: "staff.review.closed",
+  already_decided: "staff.review.decided",
+};
+
+/** Give the i18n key that tells why the user cannot decide. */
+export function reasonKey({ cannot_decide_reason: reason }: CanDecide): string {
+  return REASONS[reason ?? ""] ?? "staff.review.cannotDecide";
+}
+
+/** Give the decisions that the server accepts from the present user. */
+export function permission(item: CanDecide): Permission {
+  if (item.can_decide) return { allowed: DECISIONS, why: null };
+  const decided = item.cannot_decide_reason === "already_decided";
+  return { allowed: decided ? ["add_detail", "ask_expert"] : [], why: reasonKey(item) };
+}
+
+/**
+ * Tell if the server accepts a judgement from the user. This is also possible after an approval.
+ * An older draft is closed, but a different item takes its judgement.
+ */
+export function canJudge(item: CanDecide & Partial<Pick<ReviewItem, "id" | "judgement_item_id">>): boolean {
+  const isOlder = item.judgement_item_id != null && item.judgement_item_id !== item.id;
+  return permission(item).allowed.length > 0 || isOlder;
 }
 
 /**
@@ -156,7 +195,7 @@ export function needsJudgement(me: Me, item: ReviewItem): boolean {
   return (
     item.judgement_needed ||
     (item.no_source &&
-      permission(me, item).allowed.length > 0 &&
+      permission(item).allowed.length > 0 &&
       ![...item.approvals, ...item.judgements].some(({ approver_id }) => approver_id === me.id))
   );
 }

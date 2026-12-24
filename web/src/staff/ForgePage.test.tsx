@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
-import { DRAFT, DRAFT_ID, forgeDraft, hiddenDraft, ruleData, textLine } from "./forge-test-data";
+import { DRAFT, DRAFT_ID, forgeDraft, hiddenDraft, procedureData, ruleData, textLine } from "./forge-test-data";
 import { readEdit } from "./forge";
 import {
   errorAnswer,
@@ -10,6 +10,7 @@ import {
   held,
   ME,
   NOT_LOGGED_IN,
+  refusedAt,
   renderAt,
   sentJson,
   stubApi,
@@ -838,5 +839,107 @@ describe("the expert", () => {
     await heading("Staff log in");
     await act(() => router.navigate(`/staff/forge/${DRAFT_ID}`));
     expect(await screen.findByRole("textbox", FIELD)).toHaveValue("Act.");
+  });
+});
+
+describe("a procedure draft", () => {
+  const PROCEDURE = `${DRAFT}/rule?rule_type=PROCEDURE`;
+  const WRITE = "Let the language model write a procedure";
+  const MEAL = forgeDraft({ revision: 6, rule: procedureData() });
+  const action = async (number: number) => {
+    const step = await screen.findByRole("group", { name: new RegExp(`^Step ${number}\\b`) });
+    return within(within(step).getByRole("group", { name: "Action" })).getByRole("textbox");
+  };
+
+  it("asks the language model for a procedure, and shows its steps", async () => {
+    const { api } = open(forgeDraft(), { [PROCEDURE]: { body: MEAL } });
+    await click(WRITE);
+    expect(await action(3)).toHaveValue("Eat slowly.");
+    expect(api.count(`${DRAFT}/rule`)).toBe(0);
+    expect(await region("The rule")).toHaveTextContent("A language model possibly wrote this text.");
+  });
+
+  it("asks before a new text, and tells that the present steps stay", async () => {
+    const { api } = open(MEAL, { [PROCEDURE]: { body: { ...MEAL, revision: 7 } } });
+    await click(WRITE);
+    expect(screen.getByText(/The purpose, the materials, and the steps stay/)).toBeInTheDocument();
+    expect(api.count(PROCEDURE)).toBe(0);
+    await click("Replace the text");
+    await waitFor(() => expect(api.count(PROCEDURE)).toBe(1));
+  });
+
+  it("keeps the type Procedure and the steps if the user selected a different type", async () => {
+    const { api } = open(MEAL, { [PUT]: { body: MEAL }, [PROCEDURE]: { body: { ...MEAL, revision: 7 } } });
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Type of the rule" }), "INTERPRETIVE");
+    await click(WRITE);
+    expect(screen.getByText(/The purpose, the materials, and the steps stay/)).toBeInTheDocument();
+    await click("Replace the text");
+    await waitFor(() => expect(api.count(PROCEDURE)).toBe(1));
+    expect(sentJson(api, PUT)).toMatchObject({
+      rule: { rule_type: "PROCEDURE", steps: procedureData().steps },
+    });
+  });
+
+  it("shows a step with no action again if the user selected a different type", async () => {
+    const { api } = open(MEAL);
+    await userEvent.clear(await action(2));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Type of the rule" }), "INTERPRETIVE");
+    await click(WRITE);
+    await click("Replace the text");
+    await waitFor(async () => expect(await action(2)).toHaveFocus());
+    expect(api.count(PUT)).toBe(0);
+  });
+
+  it("lets the user select the type Procedure before the language model writes the steps", async () => {
+    const saved = forgeDraft({ revision: 5, rule: ruleData() });
+    const { api } = open(forgeDraft(), { [PUT]: { body: saved }, [PROCEDURE]: { body: MEAL } });
+    await click("Write the rule yourself");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Type of the rule" }), "Procedure");
+    await userEvent.type(within(screen.getByRole("group", { name: "Do" })).getByRole("textbox"), "Eat less.");
+    await click(WRITE);
+    await click("Replace the text");
+    expect(await action(1)).toHaveValue("Ask if you are hungry.");
+    // The server refuses a procedure with no steps.
+    expect(sentJson(api, PUT)).toMatchObject({ rule: { rule_type: "INTERPRETIVE", do: textLine("Eat less.") } });
+  });
+
+  it("does not save a procedure with no steps", async () => {
+    const { api } = open(forgeDraft({ rule: ruleData() }));
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Type of the rule" }), "Procedure");
+    await click("Save the draft");
+    expect(await screen.findByText("A procedure needs one or more steps.")).toBeInTheDocument();
+    expect(api.count(PUT)).toBe(0);
+  });
+
+  it("shows a refused step at its place, gives it the focus, and keeps the text", async () => {
+    open(MEAL, { [PUT]: refusedAt("invalid_data", "steps", 1, "action") });
+    await userEvent.type(await action(2), " Read a book.");
+    await click("Save the draft");
+    expect(await screen.findByRole("alert")).toHaveTextContent("The server did not accept the data.");
+    await waitFor(async () => expect(await action(2)).toHaveFocus());
+    expect(await action(2)).toHaveValue("Wait for some time. Read a book.");
+    expect(await action(2)).toHaveAccessibleDescription("The server did not accept this text of step 2.");
+  });
+
+  it("names the lines of a procedure that stop the use or that lost their label", async () => {
+    open(
+      forgeDraft({
+        rule: procedureData(),
+        safety_flags: [
+          { line: "purpose", topics: ["abuse"] },
+          { line: "steps.check.why", topics: ["coercion"] },
+        ],
+        line_changes: [
+          { line: "steps.check.why", old_label: "TEXT", passage_item_id: "p1" },
+          { line: "materials.1", old_label: null, passage_item_id: null },
+        ],
+      }),
+    );
+    const flags = await screen.findByRole("list", { name: "Lines that stop the use" });
+    expect(flags).toHaveTextContent("Purpose: abuse of a person");
+    expect(flags).toHaveTextContent("Step check, Why: force against a person");
+    const changes = screen.getByRole("list", { name: i18n.t("forge.changes") });
+    expect(changes).toHaveTextContent("Step check, Why");
+    expect(changes).toHaveTextContent("Material 1");
   });
 });

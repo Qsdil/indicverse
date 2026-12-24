@@ -2,8 +2,8 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
-import { ruleData, textLine } from "./forge-test-data";
-import { errorAnswer, heading, held, NOT_LOGGED_IN, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
+import { dataStep, procedureData, ruleData, textLine } from "./forge-test-data";
+import { errorAnswer, heading, held, NOT_LOGGED_IN, refusedAt, renderAt, sentJson, stubApi, withRoles, type Answer } from "./test-utils";
 
 const LIST = "/api/v1/rule-updates?offset=0";
 const RULE = "/api/v1/knowledge/RULE-0001";
@@ -429,5 +429,38 @@ describe("RuleUpdatePage", () => {
     await userEvent.click(within(box).getByRole("button", { name: "Make the draft" }));
     await waitFor(() => expect(sentJson(api, `POST ${RULE}/rollback`)).toEqual({ to_version: 1, reason: "Old was right" }));
     expect(await screen.findByText("RULE-0001: draft version 4 waits for a review.")).toBeInTheDocument();
+  });
+
+  describe("a procedure", () => {
+    const steps = [dataStep("check", "Ask if you are hungry."), dataStep("eat", "Eat slowly.")];
+    const meal = update({
+      old: { version: 2, label: "A meal", data: procedureData(), status: "released", tests: [] },
+      new: { ...draft(3, "Do the next task."), data: procedureData({ steps }) },
+    });
+
+    it("tells that the steps changed", async () => {
+      open(undefined, { [LIST]: { body: [meal] } });
+      expect(await screen.findByText("Changed parts: Steps")).toBeInTheDocument();
+    });
+
+    it("does not tell about a change if only the empty parts of a procedure are new", async () => {
+      const empty = { purpose: textLine("Not stated"), materials: [], steps: [] };
+      const next = { ...draft(3, "Do one task."), data: ruleData({ do: textLine("Do one task."), ...empty }) };
+      open(undefined, { [LIST]: { body: [update({ new: next })] } });
+      expect(await screen.findByText("Changed parts: Do")).toBeInTheDocument();
+    });
+
+    it("shows a refused step at its place, gives it the focus, and keeps the text", async () => {
+      open(undefined, { [LIST]: { body: [meal] }, [DECIDE]: refusedAt("invalid_data", "steps", 1, "action") });
+      await userEvent.click(await radio("Change the draft"));
+      const step = screen.getByRole("group", { name: /^Step 2\b/ });
+      const field = within(within(step).getByRole("group", { name: "Action" })).getByRole("textbox");
+      await userEvent.type(field, " Sit down.");
+      await click("Record the decision");
+      expect(await screen.findByRole("alert")).toHaveTextContent("The server did not accept the data.");
+      expect(field).toHaveAccessibleDescription("The server did not accept this text of step 2.");
+      await waitFor(() => expect(field).toHaveFocus());
+      expect(field).toHaveValue("Eat slowly. Sit down.");
+    });
   });
 });

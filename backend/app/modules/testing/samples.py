@@ -12,6 +12,7 @@ from app.errors import AppError
 from app.modules.auth.models import User
 from app.modules.knowledge.models import Node
 from app.modules.knowledge.service import create_item
+from app.modules.knowledge.types import item_lines, map_lines
 from app.modules.register.models import Edition
 from app.modules.releases.service import public_passages
 from app.modules.texts.models import Passage
@@ -34,22 +35,22 @@ class _RuleFile(BaseModel):
 def _refs(data: dict[str, Any]) -> Iterator[str]:
     for group in data.get("evidence", []):
         yield from group
-    for value in data.values():
-        if isinstance(value, dict) and "ref" in value:
-            yield value["ref"]
+    yield from (line["ref"] for line in item_lines(data).values() if "ref" in line)
 
 
 def _with_ids(data: dict[str, Any], ids: dict[str, uuid.UUID]) -> dict[str, Any]:
     """Change each reference into the id of its passage."""
-    found: dict[str, Any] = {}
-    for name, value in data.items():
-        if name == "evidence":
-            found["evidence_groups"] = [[str(ids[ref]) for ref in group] for group in value]
-        elif isinstance(value, dict) and "ref" in value:
-            line = {key: part for key, part in value.items() if key != "ref"}
-            found[name] = {**line, "passage_item_id": str(ids[value["ref"]])}
-        else:
-            found[name] = value
+
+    def with_id(_: str, line: dict[str, Any]) -> dict[str, Any]:
+        if "ref" not in line:
+            return line
+        rest = {key: part for key, part in line.items() if key != "ref"}
+        return {**rest, "passage_item_id": str(ids[line["ref"]])}
+
+    found = map_lines(data, with_id)
+    if "evidence" in found:
+        groups = found.pop("evidence")
+        found["evidence_groups"] = [[str(ids[ref]) for ref in group] for group in groups]
     return found
 
 

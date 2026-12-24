@@ -16,10 +16,12 @@ from app.modules.forge.service import expire_drafts
 from app.modules.graph.neo4j_sync import get_driver, sync_outbox
 from app.modules.intake.service import run_intake
 from app.modules.jobs.service import Handler, JobFailed, run_one
-from app.modules.llm.client import get_llm
+from app.modules.llm.client import get_llm, get_study_llm
 from app.modules.ocr.service import run_ocr
+from app.modules.questions.service import embed_questions, write_questions
 from app.modules.releases.service import verify_all_releases
 from app.modules.search.embed import EmbedError, embed_items, get_worker_embedder, load_model
+from app.modules.study.service import study_section
 from app.modules.testing.runner import run_test_set
 
 log = logging.getLogger(__name__)
@@ -56,11 +58,33 @@ def _run_test_set(session: Session, payload: dict[str, Any]) -> None:
         raise JobFailed(error.message) from error
 
 
+def _study_section(session: Session, payload: dict[str, Any]) -> None:
+    # Without the embeddings, the search uses only the words.
+    with suppress(EmbedError):
+        load_model()
+    study_section(session, payload, get_study_llm(), get_worker_embedder())
+
+
+def _write_questions(session: Session, payload: dict[str, Any]) -> None:
+    # Without the embeddings, the handler tries again later.
+    with suppress(EmbedError):
+        load_model()
+    write_questions(session, payload, get_study_llm(), get_worker_embedder())
+
+
+def _embed_questions(session: Session, payload: dict[str, Any]) -> None:
+    load_model()
+    embed_questions(session, payload, get_worker_embedder())
+
+
 HANDLERS: dict[str, Handler] = {
     "embed_items": _embed_items,
+    "embed_questions": _embed_questions,
     "intake_file": run_intake,
     "ocr_page": run_ocr,
     "run_test_set": _run_test_set,
+    "study_section": _study_section,
+    "write_questions": _write_questions,
 }
 
 

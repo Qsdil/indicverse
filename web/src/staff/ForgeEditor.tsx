@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../api/client";
 import { CONNECTIONS, type Connection, type ForgeConflict, type ForgeDraft } from "../api/forge";
@@ -6,9 +6,9 @@ import { EMPTY_LINE } from "../components/ruleData";
 import { RuleEditor, SafetyNotice } from "../components/RuleEditor";
 import { LineField } from "../components/RuleFields";
 import { SelectField, TextField } from "./Fields";
-import { DRAFTS, FORGE_ERRORS, hasOwnRule, readEdit, statedTexts, writeEdit, type Edit, type StepKind } from "./forge";
+import { beforeSteps, DRAFTS, FORGE_ERRORS, hasOwnRule, readEdit, statedTexts, writeEdit, type Edit, type StepKind } from "./forge";
 import { Conflicts, DraftText, ModelNotice, Progress, Section, TextList, Verses } from "./ForgeParts";
-import { useAction, useKeepFocus, type Load } from "./hooks";
+import { PROCEDURE, useAction, useKeepFocus, useRefusal, type Load } from "./hooks";
 import { LeaveWarning, useKept } from "./LeaveWarning";
 import { ConfirmButton, DoneText, ErrorText } from "./PageParts";
 import { useStaffRequest, useStaffUser } from "./session";
@@ -61,12 +61,9 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
   // A step that this page started, until its answer arrives.
   const [asked, setAsked] = useState<{ kind: StepKind; start: number } | null>(null);
   const [reads, setReads] = useState(0);
-  // A new object for each refused save, so that the focus moves each time.
-  const [refused, setRefused] = useState<object | null>(null);
   const [place, setPlace] = useState<Place>("save");
   // The save of a choice does not use the action of this component.
   const [saving, setSaving] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const action = useAction(FORGE_ERRORS);
   const { setError } = action;
   const running = draft.llm_step;
@@ -75,6 +72,7 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
   const waiting = action.busy || saving;
   const locked = waiting || job !== null;
   useKeepFocus(locked);
+  const { box, stepErrors, sendDraft, refuse } = useRefusal<HTMLDivElement>(locked);
 
   const set = (change: Partial<Edit>) => {
     setDone(null);
@@ -84,12 +82,7 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
   const unsaved = !same({ ...edit, questions: [] }, { ...readEdit(draft), questions: [] });
   const dirty = unsaved || !same(statedTexts(edit.questions), draft.questions);
   const showRule = byHand || draft.rule !== null || hasOwnRule(edit);
-
-  // A locked field cannot take the focus, so this waits for the end of the action.
-  useEffect(() => {
-    if (!refused || locked) return;
-    box.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [refused, locked]);
+  const replacesRule = showRule || edit.doubts.length > 0 || edit.counter_cases.length > 0;
 
   /** Show the draft that a read gave. The text that the user did not save stays. */
   function show(read: ForgeDraft): boolean {
@@ -131,21 +124,22 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
   }, [reading, reads, path, request]);
 
   /** Save the changes. Give false if the user must correct a field first. */
-  async function save(): Promise<boolean> {
+  async function save(text = edit): Promise<boolean> {
     setDone(null);
-    setRefused(null);
-    const { body, wrong } = writeEdit(edit, draft);
+    const { body, wrong } = writeEdit(text, draft);
     setShowErrors(wrong);
     if (wrong) {
       setPlace("save");
-      setRefused({});
+      refuse();
       setError("forge.wrongFields");
       return false;
     }
     if (!unsaved) return true;
     setSaving(true);
     try {
-      const saved = await request<ForgeDraft>(path, { method: "PUT", body: JSON.stringify(body) });
+      const saved = await sendDraft(text.rule, () =>
+        request<ForgeDraft>(path, { method: "PUT", body: JSON.stringify(body) }),
+      );
       onDraft(saved);
       setEdit((old) => ({ ...readEdit(saved), questions: old.questions }));
       setBehind(false);
@@ -163,15 +157,18 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
     });
   }
 
-  async function write(kind: StepKind) {
+  async function write(kind: StepKind, procedure = false) {
     setPlace(kind);
     await action.run(async () => {
-      if (!(await save())) return;
+      const text = procedure ? beforeSteps(edit, draft) : edit;
+      // The page must show the steps if the save refuses one of them.
+      if (text.rule.rule?.rule_type === PROCEDURE) setEdit(text);
+      if (!(await save(text))) return;
       setAsked({ kind, start: Date.now() });
       try {
         let answer: ForgeDraft;
         try {
-          answer = await request<ForgeDraft>(`${path}/${kind}`, { method: "POST" });
+          answer = await request<ForgeDraft>(`${path}/${kind}${procedure ? `?rule_type=${PROCEDURE}` : ""}`, { method: "POST" });
         } catch (error) {
           if (!noAnswer(error)) throw error;
           answer = await request<ForgeDraft>(path);
@@ -209,22 +206,29 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
     });
   }
 
-  const modelButton = (kind: StepKind, replaces: boolean) =>
+  const modelButton = (kind: StepKind, replaces: boolean, procedure = false) =>
     replaces ? (
       <ConfirmButton
         // A new text closes the question.
-        key={`replace-${draft.revision}`}
-        label={t(`forge.write.${kind}`)}
-        question={t("forge.replaces")}
+        key={`replace-${draft.revision}-${procedure}`}
+        label={t(`forge.write.${procedure ? "procedure" : kind}`)}
+        // The server does not replace the steps that the draft has.
+        question={t(procedure && edit.rule.rule?.procedure?.steps.length ? "forge.replacesNotSteps" : "forge.replaces")}
         confirmLabel={t("forge.replace")}
         onConfirm={() => {
-          void write(kind);
+          void write(kind, procedure);
           return Promise.resolve();
         }}
       />
     ) : (
-      <button key="write" type="button" className="button-secondary" aria-busy={action.busy} onClick={() => void write(kind)}>
-        {t(`forge.write.${kind}`)}
+      <button
+        key={`write-${procedure}`}
+        type="button"
+        className="button-secondary"
+        aria-busy={action.busy}
+        onClick={() => void write(kind, procedure)}
+      >
+        {t(`forge.write.${procedure ? "procedure" : kind}`)}
       </button>
     );
   const progress = (kind: StepKind) => (job?.kind === kind ? <Progress kind={kind} start={job.start} /> : null);
@@ -319,7 +323,8 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
         {progress("rule")}
         {problem("rule")}
         <fieldset className="forge-editor" disabled={locked}>
-          {modelButton("rule", showRule || edit.doubts.length > 0 || edit.counter_cases.length > 0)}
+          {modelButton("rule", replacesRule)}
+          {modelButton("rule", replacesRule, true)}
           {showRule || draft.safety_flags.length > 0 ? (
             <SafetyNotice flags={draft.rule || draft.safety_flags.length > 0 ? draft.safety_flags : undefined} />
           ) : null}
@@ -330,6 +335,7 @@ export function ForgeEditor({ draft, conflicts, onDraft, choices }: EditorProps)
                 draft={edit.rule}
                 passages={draft.passages}
                 showErrors={showErrors}
+                stepErrors={stepErrors}
                 onChange={(rule) => set({ rule })}
               />
             </>

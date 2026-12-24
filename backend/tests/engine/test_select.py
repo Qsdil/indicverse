@@ -142,9 +142,9 @@ def test_area_that_is_not_public_is_out_but_a_personal_rule_stays(db, author, pa
     assert ids(find(db, "anger", user_id=author.id)) == [mine.item_id]
 
 
-def test_only_gita_yoga_is_public_at_the_start(db):
+def test_only_mantra_tantra_is_closed_at_the_start(db):
     rows = db.execute(text("SELECT area FROM area_settings WHERE public")).scalars().all()
-    assert rows == ["gita_yoga"]
+    assert sorted(rows) == ["ayurveda", "gita_yoga", "jyotisha", "mathematics"]
 
 
 def test_embedding_service_down_still_gives_text_matches(db, rule):
@@ -305,7 +305,7 @@ def test_the_weights_come_from_adapt_params(db, rule):
         text("SELECT name, value, reason FROM adapt_params WHERE name LIKE 'rank.%' ORDER BY name")
     ).all()
     assert [tuple(row) for row in rows] == [
-        (f"rank.{name}", 1.0, "initial value") for name in ("embed", "graph", "text")
+        (f"rank.{name}", 1.0, "initial value") for name in ("embed", "graph", "question", "text")
     ]
     before = find(db, "anger")[0].score
     db.execute(text("UPDATE adapt_params SET value = 2 WHERE name = 'rank.text'"))

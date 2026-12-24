@@ -23,6 +23,8 @@ const base = (id: string, changes: object) => ({
   required_approvals: 1,
   status: "open",
   author_id: "author",
+  can_decide: true,
+  cannot_decide_reason: null,
   created_at: "2026-12-01T10:00:00Z",
   approvals: [],
   issues: [],
@@ -104,7 +106,7 @@ describe("ReviewPage item types", () => {
   });
 
   it("shows a replaced item", async () => {
-    const replaced = { ...PAGE_TEXT, status: "replaced" };
+    const replaced = { ...PAGE_TEXT, status: "replaced", can_decide: false, cannot_decide_reason: "not_open" };
     open([], { "/api/v1/review?status=replaced": { body: [replaced] } }, "/staff/review?status=replaced");
     const panel = await detail("book.pdf, page 7");
     expect(panel).toHaveTextContent("Replaced");
@@ -152,6 +154,18 @@ describe("ReviewPage high risk", () => {
     // The text of the judgement does not go into the note of the decision.
     expect(within(panel).getByRole("textbox", { name: "Note (optional)" })).toHaveValue("");
     expect(within(panel).getByRole("list", { name: "Judgements of the verses" })).toHaveTextContent("Act without a claim.");
+  });
+
+  it.each([
+    ["study_starter", "You started this study run.", 0],
+    ["already_decided", "You already approved or rejected this item.", 1],
+  ])("asks for a judgement only if the server accepts it: %s", async (reason, text, fields) => {
+    open([{ ...HIDDEN, can_decide: false, cannot_decide_reason: reason }]);
+    const panel = await detail("RULE-0001");
+    expect(within(panel).getByText("कर्मण्येवाधिकारस्ते")).toBeInTheDocument();
+    expect(panel).toHaveTextContent(text);
+    expect(within(panel).queryAllByRole("textbox", FIELD)).toHaveLength(fields);
+    expect(within(panel).queryByRole("button", { name: /Approve/ })).toBeNull();
   });
 
   it("reads the verses from the item, without more requests", async () => {
@@ -247,7 +261,7 @@ describe("ReviewPage high risk", () => {
   });
 
   it("sends the judgement of an older draft to the item that takes it", async () => {
-    const old = { ...HIDDEN, id: "r3", status: "replaced" };
+    const old = { ...HIDDEN, id: "r3", status: "replaced", can_decide: false, cannot_decide_reason: "not_open" };
     const path = "/staff/review?status=replaced";
     const { api } = open([], {
       "/api/v1/review?status=replaced": { body: [old] },

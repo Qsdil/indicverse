@@ -428,8 +428,9 @@ def test_the_list_does_not_need_a_query_for_each_item(client, db, imported):
     finally:
         event.remove(connection, "before_cursor_execute", count)
     assert len(items) == 6
-    # The decisions, the verses to review, the translations, and the verses of the translations.
-    assert len(statements) == 4
+    # The decisions, the decisions of the reader, the verses to review, the translations, and the
+    # verses of the translations.
+    assert len(statements) == 5
     for one in items:
         assert one == client.get(f"/api/v1/review/{one['id']}", headers=headers).json()
     notes = {one["id"]: [a["note"] for a in one["approvals"]] for one in items}

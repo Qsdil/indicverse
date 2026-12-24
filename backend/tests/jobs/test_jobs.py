@@ -478,6 +478,17 @@ def test_the_ocr_jobs_run_after_all_the_other_jobs(db):
     assert taken == [jobs[3].id, jobs[2].id, jobs[1].id, jobs[0].id]
 
 
+def test_the_study_jobs_run_after_the_ocr_jobs(db):
+    kinds = ("study_section", "write_questions", "ocr_page", "other")
+    study, questions, ocr, other = [enqueue(db, kind, {}) for kind in kinds]
+    study.run_after = func.now() - text("interval '9 minutes'")
+    questions.run_after = func.now() - text("interval '8 minutes'")
+    db.flush()
+    handlers = {kind: _ok for kind in kinds}
+    done = [run_one(db, handlers).id for _ in kinds]
+    assert done == [other.id, ocr.id, questions.id, study.id]
+
+
 def test_a_short_lock_of_a_second_worker_does_not_use_up_an_attempt():
     """A second worker can hold the row for a moment, immediately after the first commit (m165)."""
     own = create_engine(TEST_DATABASE_URL)

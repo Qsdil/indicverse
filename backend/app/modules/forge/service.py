@@ -31,7 +31,15 @@ from app.modules.forge.models import CONNECTIONS, ForgeDraft, ForgeJudgement, Ll
 from app.modules.knowledge.links import public_links
 from app.modules.knowledge.models import Library, Link
 from app.modules.knowledge.service import checked_data, create_item, role_of
-from app.modules.knowledge.types import NOT_STATED, Line, is_storable
+from app.modules.knowledge.types import (
+    MAX_STEPS,
+    NOT_STATED,
+    STEP_LINES,
+    Line,
+    is_storable,
+    item_lines,
+    map_lines,
+)
 from app.modules.llm.client import LlmClient, LlmError, Prompt, load_prompt
 from app.modules.llm.guards import guard_source_text
 from app.modules.register.models import Edition, Source
@@ -128,19 +136,16 @@ def check_lines(
     supported = set(
         session.execute(query.where(Passage.item_id.in_(set(passage_item_ids)))).scalars()
     )
-    checked = dict(data)
-    changes = []
-    for name, line in data.items():
-        if not isinstance(line, dict) or not line.keys() & {"label", "passage_item_id"}:
-            continue
+    changes: list[LineChange] = []
+
+    def check(name: str, line: dict[str, Any]) -> dict[str, Any]:
+        if not line.keys() & {"label", "passage_item_id"}:
+            return line
         passage, label = line.get("passage_item_id"), line.get("label")
         claimed = label in ("TEXT", "COMMENTATOR")
         if _uuid(passage) in supported or (passage is None and not claimed):
-            continue
+            return line
         found = _uuid(passage)
-        checked[name] = {**line, "passage_item_id": None}
-        if claimed:
-            checked[name]["label"] = "INFERENCE"
         changes.append(
             LineChange(
                 line=name,
@@ -148,6 +153,9 @@ def check_lines(
                 passage_item_id=str(found) if found else None,
             )
         )
+        return {**line, "passage_item_id": None, **({"label": "INFERENCE"} if claimed else {})}
+
+    checked = map_lines(data, check)
     groups = data.get("evidence_groups")
     if isinstance(groups, list):
         kept = []
@@ -479,7 +487,9 @@ def edit_draft(
             rule["evidence_groups"] = [[str(item_id) for item_id in draft.passage_item_ids]]
         rule, more = check_lines(session, rule, draft.passage_item_ids)
         rule = fields["rule"] = checked_data(session, "rule", rule)
-        changes = _open_changes(changes, rule, more, lambda c: c.line in rule)
+        lines = {**rule, **item_lines(rule)}
+        # The first part of the place of a line is the name of a field.
+        changes = _open_changes(changes, lines, more, lambda c: c.line.split(".")[0] in rule)
     for name, value in fields.items():
         setattr(draft, name, value)
     draft.line_changes = [change.model_dump() for change in changes]
@@ -743,7 +753,7 @@ def find_conflicts(
 # The LLM
 
 
-class _LlmLine(BaseModel):
+class LlmLine(BaseModel):
     text: str = NOT_STATED
     # The number of the passage in the prompt. A small LLM cannot copy an id without errors.
     passage: int | None = None
@@ -751,7 +761,7 @@ class _LlmLine(BaseModel):
 
 
 class _LlmClaims(BaseModel):
-    claims: list[_LlmLine]
+    claims: list[LlmLine]
     connection: str | None = None
 
 
@@ -761,8 +771,25 @@ class _LlmRule(BaseModel):
     counter_cases: list[str] = []
 
 
-_LINES: dict[str, Any] = {name: (_LlmLine, _LlmLine()) for name in RULE_LINES}
-_LlmRuleLines = create_model("_LlmRuleLines", __base__=_LlmRule, **_LINES)
+LLM_LINES: dict[str, Any] = {name: (LlmLine, LlmLine()) for name in RULE_LINES}
+LlmRuleLines = create_model("LlmRuleLines", __base__=_LlmRule, **LLM_LINES)
+
+
+class LlmStepLines(BaseModel):
+    action: LlmLine
+    why: LlmLine = LlmLine()
+    when: LlmLine = LlmLine()
+    where: LlmLine = LlmLine()
+    how: LlmLine = LlmLine()
+    use: LlmLine = LlmLine()
+    result: LlmLine = LlmLine()
+    caution: LlmLine = LlmLine()
+
+
+class LlmProcedure(LlmRuleLines):
+    purpose: LlmLine = LlmLine()
+    materials: list[LlmLine] = []
+    steps: list[LlmStepLines] = []
 
 
 def _no_llm_draft() -> AppError:
@@ -790,7 +817,90 @@ def _end_llm_step(draft: ForgeDraft, error: str | None = None) -> None:
     draft.llm_error = error
 
 
-class _Writer:
+class SafeTexts:
+    """Make the texts of the LLM about some passages safe. Each passage has the form of sources."""
+
+    def __init__(self, session: Session, passages: Sequence[Mapping[str, Any]]) -> None:
+        self.session = session
+        self.passages = passages
+        self.verses = [passage["text"] for passage in passages]
+
+    def shown(self) -> list[dict[str, Any]]:
+        """Give the passages for the prompt. The LLM names a passage with its number."""
+        return [
+            {"number": number, **{key: row[key] for key in ("ref", "text", "translation")}}
+            for number, row in enumerate(self.passages, start=1)
+        ]
+
+    def text(self, value: str) -> str:
+        """Remove each verse that is not a verse of the draft, and each text with a blocked topic.
+
+        Only the locked patterns examine the text (Ruling K60).
+        """
+        if not is_storable(value):
+            return NOT_STATED
+        text = guard_source_text(value[:MAX_LLM_TEXT], self.verses).text.strip()
+        # Only a verse end can stay after the guard.
+        if not any(char.isalnum() for char in text):
+            return NOT_STATED
+        return text if check_texts(self.session, [text], None).allowed else NOT_STATED
+
+    def texts(self, values: Sequence[str]) -> list[str]:
+        found = [self.text(value) for value in values[:MAX_LLM_ITEMS]]
+        return [text for text in found if text != NOT_STATED]
+
+    def line(self, line: LlmLine) -> dict[str, Any]:
+        text = self.text(line.text)
+        if text == NOT_STATED:
+            return Line().model_dump(mode="json")
+        known = line.passage is not None and 1 <= line.passage <= len(self.passages)
+        return {
+            "text": text,
+            "label": line.label if line.label in ("TEXT", "COMMENTATOR") else "INFERENCE",
+            "passage_item_id": str(self.passages[line.passage - 1]["item_id"])
+            if known and line.passage
+            else None,
+        }
+
+    def steps(
+        self, steps: Sequence[LlmStepLines], first: int = 1
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Give the safe steps. Tell also which texts are not there. `first` is the first number.
+
+        The id of a step has its number in the reply. So a gap in the sequence shows.
+        """
+        found, gaps = [], []
+        for number, step in enumerate(steps[:MAX_STEPS], start=first):
+            lines = {name: self.line(getattr(step, name)) for name in STEP_LINES}
+            if lines["action"]["text"] == NOT_STATED:
+                gaps.append(
+                    f"The step {number} is not in the draft, because its action is empty or is"
+                    " not permitted. Read the passages, and write this step."
+                )
+                continue
+            gaps += [
+                f"The line '{name}' of the step {number} is not in the draft, because its text is"
+                " not permitted. Read the passages, and write this line."
+                for name, line in lines.items()
+                if line["text"] == NOT_STATED
+                and getattr(step, name).text.strip() not in ("", NOT_STATED)
+            ]
+            found.append({"id": f"step-{number}", **lines})
+        return found, gaps
+
+    def procedure(self, reply: LlmProcedure, first: int = 1) -> tuple[dict[str, Any], list[str]]:
+        """Give the fields that only a procedure has. Tell also which texts are not there."""
+        steps, gaps = self.steps(reply.steps, first)
+        materials = [self.line(line) for line in reply.materials[:MAX_LLM_ITEMS]]
+        return {
+            "rule_type": "PROCEDURE",
+            "purpose": self.line(reply.purpose),
+            "materials": [line for line in materials if line["text"] != NOT_STATED],
+            "steps": steps,
+        }, gaps
+
+
+class _Writer(SafeTexts):
     """Ask the LLM about the passages of a draft, and make its texts safe.
 
     The LLM can need some minutes. So `ask` ends the transaction first, and the step holds no lock
@@ -809,15 +919,13 @@ class _Writer:
         if isinstance(llm_state(draft), tuple):
             message = "The LLM writes a part of this draft now. Wait for the result."
             raise AppError(409, "llm_step_runs", message)
-        self.session = session
         self.draft_id = draft.id
         self.revision = draft.revision
         self.llm = llm
-        self.passages = sources(session, draft.passage_item_ids)
+        super().__init__(session, sources(session, draft.passage_item_ids))
         if not self.passages:
             message = "The draft has no released passage now. The LLM needs one."
             raise AppError(409, "passage_not_released", message)
-        self.verses = [passage["text"] for passage in self.passages]
         self.started = datetime.now(UTC)
         draft.llm_step, draft.llm_started_at, draft.llm_error = step, self.started, None
         session.flush()
@@ -841,45 +949,12 @@ class _Writer:
             _end_llm_step(draft, error)
 
     def ask[T: BaseModel](self, prompt: Prompt, data: dict[str, Any], schema: type[T]) -> T:
-        shown = [
-            {"number": number, **{key: row[key] for key in ("ref", "text", "translation")}}
-            for number, row in enumerate(self.passages, start=1)
-        ]
+        shown = self.shown()
         self.session.commit()
         try:
             return self.llm.complete_json(prompt, {"passages": shown, **data}, schema)
         except LlmError:
             raise _no_llm_draft() from None
-
-    def text(self, value: str) -> str:
-        """Remove each verse that is not a verse of the draft, and each text with a blocked topic.
-
-        Only the locked patterns examine the text (Ruling K60).
-        """
-        if not is_storable(value):
-            return NOT_STATED
-        text = guard_source_text(value[:MAX_LLM_TEXT], self.verses).text.strip()
-        # Only a verse end can stay after the guard.
-        if not any(char.isalnum() for char in text):
-            return NOT_STATED
-        return text if check_texts(self.session, [text], None).allowed else NOT_STATED
-
-    def texts(self, values: Sequence[str]) -> list[str]:
-        found = [self.text(value) for value in values[:MAX_LLM_ITEMS]]
-        return [text for text in found if text != NOT_STATED]
-
-    def line(self, line: _LlmLine) -> dict[str, Any]:
-        text = self.text(line.text)
-        if text == NOT_STATED:
-            return Line().model_dump(mode="json")
-        known = line.passage is not None and 1 <= line.passage <= len(self.passages)
-        return {
-            "text": text,
-            "label": line.label if line.label in ("TEXT", "COMMENTATOR") else "INFERENCE",
-            "passage_item_id": str(self.passages[line.passage - 1]["item_id"])
-            if known and line.passage
-            else None,
-        }
 
 
 @contextmanager
@@ -914,25 +989,40 @@ def draft_claims(session: Session, draft: ForgeDraft, owner: User, llm: LlmClien
         return edit_draft(session, draft, owner, **fields)
 
 
-def draft_rule(session: Session, draft: ForgeDraft, owner: User, llm: LlmClient) -> ForgeDraft:
+def draft_rule(
+    session: Session, draft: ForgeDraft, owner: User, llm: LlmClient, *, procedure: bool = False
+) -> ForgeDraft:
     """Let the LLM write the lines of the rule, the doubts, and the counter-cases.
 
     The LLM writes no condition expression. The type and the expressions of the user stay.
+    With `procedure`, the draft becomes a PROCEDURE, and the LLM also writes its steps, materials,
+    and purpose. If the draft has steps, these three parts stay as the person wrote them.
     """
+    new_steps = procedure and not (draft.rule or {}).get("steps")
     with _llm_step(session, draft, owner, llm, "rule") as writer:
         data = {
             "connection": draft.connection,
             "claims": [{"text": claim["text"], "label": claim["label"]} for claim in draft.claims],
         }
-        reply = writer.ask(load_prompt("forge_rule"), data, _LlmRuleLines)
+        reply: Any = (
+            writer.ask(load_prompt("forge_procedure"), data, LlmProcedure)
+            if new_steps
+            else writer.ask(load_prompt("forge_rule"), data, LlmRuleLines)
+        )
         draft = writer.lock(owner)
         lines = {name: writer.line(getattr(reply, name)) for name in RULE_LINES}
-        if all(line["text"] == NOT_STATED for line in lines.values()):
+        procedure_fields, gaps = writer.procedure(reply) if new_steps else ({}, [])
+        if (
+            not procedure_fields["steps"]
+            if new_steps
+            else all(line["text"] == NOT_STATED for line in lines.values())
+        ):
             # An empty reply must not replace the lines of the user.
             raise _no_llm_draft()
+        rule = {**(draft.rule or {"rule_type": "INTERPRETIVE"}), **lines, **procedure_fields}
         fields: dict[str, Any] = {
-            "rule": {**(draft.rule or {"rule_type": "INTERPRETIVE"}), **lines},
-            "doubts": writer.texts(reply.doubts),
+            "rule": rule,
+            "doubts": [*gaps, *writer.texts(reply.doubts)][:MAX_LLM_ITEMS],
             "counter_cases": writer.texts(reply.counter_cases),
         }
         label = writer.text(reply.label)[:MAX_LABEL]

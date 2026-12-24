@@ -281,6 +281,56 @@
     "removeValue": "Remove value {{number}}",
     "incomplete": "Give the name of the fact and each value. Write a number of 15 digits or fewer."
   },
+  "steps": {
+    "title": "Steps",
+    "purpose": "Purpose",
+    "materials": "Materials",
+    "material": "Material {{number}}",
+    "addMaterial": "Add a material",
+    "step": "Step {{number}}",
+    "stepText": "Step {{number}}: {{text}}",
+    "lineOf": "Step {{id}}, {{name}}",
+    "lines": {
+      "action": "Action",
+      "why": "Why",
+      "when": "When",
+      "where": "Where",
+      "how": "How",
+      "use": "What to use",
+      "result": "Result",
+      "caution": "Caution"
+    },
+    "decisions": "Decisions",
+    "decision": "Decision {{number}}",
+    "help": "Without a decision, the next step of the list follows. The first decision with a true condition selects a different step.",
+    "addDecision": "Add a decision to step {{number}}",
+    "removeDecision": "Remove decision {{decision}} of step {{number}}",
+    "condition": "Condition",
+    "goTo": "Go to",
+    "more": "Other parts of step {{number}}",
+    "stated": "These parts have a text: {{parts}}",
+    "add": "Add a step",
+    "up": "Move step {{number}} up",
+    "down": "Move step {{number}} down",
+    "remove": "Remove step {{number}}",
+    "moved": "The step is now step {{number}} of {{total}}.",
+    "removeQuestion": "Step {{number}} has text. Remove it?",
+    "keep": "Keep the step",
+    "removeIt": "Remove the step",
+    "error": {
+      "noStep": "A procedure needs one or more steps.",
+      "action": "Step {{number}} needs an action.",
+      "text": "The server did not accept this text of step {{number}}.",
+      "decision": "The server did not accept this decision of step {{number}}.",
+      "condition": "Add a check, or remove this decision.",
+      "goTo": "Select a step."
+    },
+    "calculation": "Result of the calculation: {{value}}",
+    "then": "Then go to step {{number}}.",
+    "next": "Next step: {{number}}",
+    "selected": "Your facts select this step",
+    "openVerse": "Open {{ref}}"
+  },
   "ruleEdit": {
     "label": "Label",
     "verse": "Verse",
@@ -291,7 +341,8 @@
     "types": {
       "COMPUTABLE": "The application calculates it",
       "CONDITIONAL": "It has a condition",
-      "INTERPRETIVE": "It is an interpretation"
+      "INTERPRETIVE": "It is an interpretation",
+      "PROCEDURE": "Procedure"
     },
     "needsType": "Select the type of the rule.",
     "school": "School",
@@ -300,6 +351,7 @@
     "condition": "Condition check",
     "exception": "Exception check",
     "unusedChecks": "The application does not examine the checks of an interpretation. It only shows this rule.",
+    "unusedSteps": "The purpose, the materials, and the steps are only for a procedure. A save with this type removes them.",
     "noCondition": "This rule has no condition check, so the application only shows it. Add a condition check.",
     "facts": "Facts that the rule needs",
     "evidence": "Verses that support this",
@@ -308,7 +360,7 @@
     "addGroup": "Add a group",
     "noVerses": "Find a verse first.",
     "safetyTitle": "Before the review",
-    "safety": "The application does not use a rule that has a text about a blocked topic, for example a medicine or a danger to life. Read each line before you send the rule.",
+    "safety": "The application does not use a rule that has a text about a blocked topic, for example self-harm or a danger to life. Read each line before you send the rule.",
     "error": {
       "function": "The application does not know this function. Correct its name.",
       "condition": "The server did not accept a check of the rule. Correct the condition or the exception.",
@@ -406,9 +458,11 @@
     "notStatedHelp": "A line can show “Not stated” because the verses do not tell it, or because the application removed an unsafe text. The page does not fill it.",
     "write": {
       "claims": "Let the language model tell what the verses say",
-      "rule": "Let the language model write the rule"
+      "rule": "Let the language model write the rule",
+      "procedure": "Let the language model write a procedure"
     },
     "replaces": "The new text replaces the present text of this step.",
+    "replacesNotSteps": "The purpose, the materials, and the steps stay. The new text replaces the other lines, the doubts, and the counter-cases.",
     "replace": "Replace the text",
     "job": {
       "name": "The language model writes",
@@ -633,12 +687,13 @@
     "area": "Area",
     "version": "Version {{version}}",
     "typeVersion": "{{type}}, version {{version}}",
-    "types": { "passage": "Verse", "translation": "Translation", "commentary": "Commentary", "page_text": "Page text", "node": "Knowledge item", "link": "Link" },
+    "types": { "passage": "Verse", "translation": "Translation", "commentary": "Commentary", "page_text": "Page text", "node": "Knowledge item", "link": "Link", "questions": "Everyday questions" },
     "areas": {
       "gita_yoga": "Gita and Yoga",
       "mathematics": "Mathematics",
       "jyotisha": "Jyotisha",
-      "mantra_tantra": "Mantra and Tantra"
+      "mantra_tantra": "Mantra and Tantra",
+      "ayurveda": "Ayurveda"
     },
     "roles": {
       "reader": "Reader",
@@ -896,7 +951,13 @@
       "needsJudgement": "Write your judgement first.",
       "recordJudgement": "Record the judgement and show the text",
       "judged": "{{ref}}: the judgement is saved.",
-      "judgements": "Judgements of the verses"
+      "judgements": "Judgements of the verses",
+      "hadPart": "You had a part in this text, so you cannot decide on it. A different person must do it.",
+      "starter": "You started this study run. A different person must decide on it.",
+      "earlierVersion": "You wrote an earlier version of this item. A different person must decide on it.",
+      "sourceItem": "You wrote a version of the item that this item comes from. A different person must decide on it.",
+      "studyComment": "The study used your comment or your corrected answer. A different person must decide on it.",
+      "cannotDecide": "The server does not permit your decision on this item."
     },
     "reading": {
       "heading": "Reading",
@@ -915,7 +976,158 @@
       "missing": "This edition has no passage at {{place}}.",
       "empty": "This edition has no approved passage here.",
       "entries": "Dictionary entries for {{word}}",
-      "noEntry": "No dictionary has this word."
+      "noEntry": "No dictionary has this word.",
+      "study": "Study"
+    },
+    "questions": {
+      "title": "Everyday questions",
+      "help": "These questions help the search to find a rule. They are not the text of a source. Approve or reject them together.",
+      "readRule": "Read the rule {{code}} v{{version}}",
+      "expertOnly": "Only the approval of an expert completes this review.",
+      "used": "The search uses these questions. They are not the text of a source.",
+      "none": "This rule has no everyday questions yet.",
+      "old": "These questions are for an older version of the rule. The search does not use them until an expert confirms them.",
+      "usedVersion": "The search uses version {{version}}.",
+      "openReview": "Open the review of version {{version}}",
+      "write": "Write the questions",
+      "change": "Change the questions",
+      "effect": "After the save, you cannot approve these questions. A different expert must do it.",
+      "one": "Question {{number}}",
+      "language": "Language of question {{number}}",
+      "remove": "Remove question {{number}}",
+      "add": "Add a question",
+      "save": "Save the questions",
+      "stale": "Your text is not saved, because a newer version is there. Compare the two texts. A new save replaces the newer version.",
+      "newer": "Version {{version}} from a different person",
+      "refused": "The questions are not saved. Correct the marked questions.",
+      "notActive": "The answers do not use this rule now, so it cannot have questions.",
+      "reasons": {
+        "source_text": "This question has the text of a source. Write it in everyday words.",
+        "blocked_topic": "This question has a topic that the application does not answer.",
+        "duplicate": "This question is almost the same as a different one.",
+        "different_rule": "This question is nearer to a different rule. Change it or remove it."
+      }
+    },
+    "study": {
+      "title": "Study of this book",
+      "none": "There is no study of this book yet.",
+      "noSection": "This study does not have this verse.",
+      "start": "Study this book",
+      "pause": "Pause",
+      "continue": "Continue",
+      "run": "Study run",
+      "allChapters": "all chapters",
+      "chapter": "chapter {{chapter}}",
+      "runStates": {
+        "running": "Studies the book now",
+        "paused": "Paused",
+        "done": "Complete"
+      },
+      "progress": "Progress of the study",
+      "sections": "{{now}} of {{all}} sections are complete.",
+      "failed": "Failed: {{number}}",
+      "waiting": "Waiting for the language model: {{number}}",
+      "model": "Model: {{model}}",
+      "agree": "Models that agree: {{number}}",
+      "pass": "Pass",
+      "passNumber": "Pass {{number}}",
+      "states": {
+        "queued": {
+          "none": "The language model did not study this section yet."
+        },
+        "waiting": {
+          "none": "The section waits for the language model.",
+          "llm_unavailable": "The language model is not available. The section waits. You can read the verse and work without the model.",
+          "llm_timeout": "The language model was too slow. The application tries again."
+        },
+        "failed": {
+          "none": "The study of this section stopped because of an error.",
+          "llm_timeout": "The language model was too slow, and the study of this section stopped.",
+          "llm_bad_output": "The answer of the language model was not usable.",
+          "no_approved_text": "This section has no approved text now."
+        }
+      },
+      "removed": "A verse of this section is in the bin. The study does not show its text.",
+      "judge": "Judge the verses first",
+      "waitingJudgement": "Proposals that wait for your judgement: {{number}}",
+      "otherPass": "A proposal of a different pass waits for your judgement. Select that pass first.",
+      "understanding": "What the verses say",
+      "questions": "Questions and answers",
+      "kinds": {
+        "what": "What",
+        "why": "Why",
+        "how": "How",
+        "when": "When",
+        "where": "Where",
+        "who": "Who",
+        "limits": "Limits",
+        "exceptions": "Exceptions",
+        "doubts": "Doubts",
+        "daily_problem": "Daily problem"
+      },
+      "recalled": "This answer comes from the memory of the model. It cannot support a rule.",
+      "correction": "Corrected answer",
+      "answerStates": {
+        "open": "Waits for a decision",
+        "approved": "Approved",
+        "corrected": "Corrected",
+        "rejected": "Rejected"
+      },
+      "answer": {
+        "approve": "Approve the answer",
+        "reject": "Reject the answer",
+        "correct": "Correct the answer",
+        "yours": "Your answer",
+        "missing": "Write your answer first.",
+        "save": "Save your answer"
+      },
+      "answerRule": "If a new pass uses your answer, a different person must approve the new proposals.",
+      "secondPerson": "These persons cannot approve or release a proposal or its links: the person who started the study run, each person who changed a version, the person who gave the type of a link, and the writer of a comment or a corrected answer that a new pass used. A different person must do it.",
+      "proposals": "Proposed claims and rules",
+      "noProposals": "The study proposed no claim and no rule.",
+      "writers": "Versions and their writers",
+      "person": "Person {{id}}",
+      "change": "Change the proposal",
+      "changeRule": "After the save, you cannot approve or release this proposal. A different person must do it. The save removes the approvals of the present version.",
+      "newer": "A different person saved version {{version}}. It shows above. Compare it with your text. A save replaces version {{version}}.",
+      "links": "Links to other books",
+      "noLinks": "The study found no link to a different book. It does not show a pair with no relation.",
+      "link": "Link {{number}}",
+      "linkStates": {
+        "open": "Waits for a decision",
+        "proposed": "Proposed",
+        "accepted": "Accepted",
+        "rejected": "Rejected",
+        "replaced": "Replaced"
+      },
+      "same": "This verse says the same as {{code}}.",
+      "notSure": "The model is not sure of the relation. {{from}} and {{to}} are possibly related.",
+      "words": "The exact words that prove the link",
+      "showVerses": "Show the two verses",
+      "type": "Type of the relation",
+      "needsType": "Select the type first.",
+      "typeRule": "If you give the type, you cannot approve or release the link. A different person must do it.",
+      "propose": "Propose the link",
+      "acceptSame": "Accept as new evidence",
+      "rejectLink": "Reject the link",
+      "commentOf": "Comment for this pass:",
+      "comment": "Comment for the next pass",
+      "commentRule": "If you send a comment, a different person must approve the new proposals.",
+      "repeat": "Study this section again",
+      "error": {
+        "noText": "This book has no approved text here. Approve the text first.",
+        "active": "A study of this book is active now. Wait for its end.",
+        "state": "The state of the study changed. The page shows the new state.",
+        "stale": "Your text is not saved, because a newer version is there.",
+        "comment": "Write a comment, or correct an answer first.",
+        "newerPass": "This section has a newer pass. Load the page again.",
+        "linkDecided": "A different person already decided. The page shows the new state.",
+        "linkExists": "This link is already in the library.",
+        "notActive": "The present item is not active now.",
+        "updateExists": "The rule updates already have this evidence.",
+        "evidence": "A person rejected this evidence for this item before.",
+        "notReleased": "The verse has no release. Release the verse first."
+      }
     },
     "releases": {
       "candidates": "Approved items",

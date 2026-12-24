@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy import ColumnElement, case, func, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.jobs.models import Job
@@ -17,7 +17,8 @@ RETRY_SECONDS = 30
 MAX_RETRY_SECONDS = 3600
 ERROR_LIMIT = 2000
 # The worker takes a job of these types only if no other job is due. A long book has many of them.
-LOW_PRIORITY = ("ocr_page",)
+# The last type waits for all the other types.
+LOW_PRIORITY = ("ocr_page", "write_questions", "study_section")
 
 Handler = Callable[[Session, dict[str, Any]], None]
 FAILURE_HOOKS: dict[str, Handler] = {}
@@ -109,9 +110,12 @@ def run_one(session: Session, handlers: dict[str, Handler]) -> Job | None:
     JobFailed can keep this work.
     """
     queued = select(Job).where(Job.status == "queued")
+    turn = case(
+        {kind: number for number, kind in enumerate(LOW_PRIORITY, 1)}, value=Job.type, else_=0
+    )
     job = session.execute(
         queued.where(Job.run_after <= func.now())
-        .order_by(Job.type.in_(LOW_PRIORITY), Job.run_after, Job.id)
+        .order_by(turn, Job.run_after, Job.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     ).scalar_one_or_none()

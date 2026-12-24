@@ -32,14 +32,21 @@ from app.modules.knowledge.service import (
     LIST_LIMIT,
     check_role,
     create_item,
+    has_high_risk,
     new_version,
     risk_of,
     role_of,
 )
-from app.modules.knowledge.types import Line
+from app.modules.knowledge.types import Line, map_lines
 from app.modules.releases.service import content_sha256, public_passages
 from app.modules.review.models import ReviewItem
-from app.modules.review.service import approver_role, not_judged, open_item, waiting_reviews
+from app.modules.review.service import (
+    approver_role,
+    not_judged,
+    open_item,
+    open_questions,
+    waiting_reviews,
+)
 from app.modules.review.service import decide as decide_review
 from app.modules.texts.models import Passage
 
@@ -159,12 +166,13 @@ def _person_draft(
 def _without(data: dict[str, Any], passage_item_id: uuid.UUID) -> dict[str, Any]:
     """Remove a passage from the evidence groups, and each line that comes from it."""
     removed = str(passage_item_id)
-    result = {
-        name: Line().model_dump(mode="json")
-        if isinstance(value, dict) and value.get("passage_item_id") == removed
-        else value
-        for name, value in data.items()
-    }
+
+    def kept(_: str, line: dict[str, Any]) -> dict[str, Any]:
+        if line.get("passage_item_id") == removed:
+            return Line().model_dump(mode="json")
+        return line
+
+    result = map_lines(data, kept)
     if "evidence_groups" in data:
         groups = data["evidence_groups"]
         result["evidence_groups"] = [group for group in groups if removed not in group]
@@ -181,6 +189,8 @@ def _same_draft(session: Session, rule: Node, reason: str, without: uuid.UUID | 
     latest = versions[-1]
     is_open = latest.version > rule.version and latest.status in _OPEN_STATUSES
     base = latest if is_open else rule
+    # The new draft must not remove the request for an expert.
+    asks_expert = is_open and has_high_risk(session, latest)
     closed = _close_drafts(session, versions, rule, "replaced")
     row = Node(
         item_id=rule.item_id,
@@ -205,7 +215,7 @@ def _same_draft(session: Session, rule: Node, reason: str, without: uuid.UUID | 
         version=row.version,
         area=row.area,
         author_id=row.created_by,
-        risk=risk_of(row.type, row.area),
+        risk="high" if asks_expert else risk_of(row.type, row.area),
     )
     _point(session, rule, closed, row.version)
     return row.version
@@ -598,6 +608,8 @@ def decide_update(
             area=rule.area,
             actor=actor,
             reason=reason,
+            # `data` can also be a copy. So the authors of the item stay authors (Ruling K110).
+            source=draft or rule,
         )
     elif decision == "reject" and draft is not None:
         _close_drafts(session, [draft], rule, "rejected")
@@ -851,6 +863,8 @@ def suspend(session: Session, code: str, reason: str, actor: User) -> Node:
     for row in versions:
         if row.release_id is not None and row.status != "purged":
             row.status = "suspended"
+    for review in open_questions(session, [rule.item_id]):
+        review.status = "replaced"
     session.flush()
     record(
         session,

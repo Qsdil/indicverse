@@ -31,6 +31,14 @@ class LlmUnavailable(LlmError):
     """The LLM service cannot be reached, is too slow, or gave an error."""
 
 
+class LlmTimeout(LlmUnavailable):
+    """The LLM service took the request, but its answer was not complete in time."""
+
+
+# After this number of time limits, a job does not try again (Ruling K101).
+MAX_TIMEOUTS = 3
+
+
 class LlmBadOutput(LlmError):
     """The answer of the LLM is not usable, also after one repeat."""
 
@@ -147,7 +155,7 @@ class OllamaLlm(_BaseLlm):
         with client.stream("POST", f"{self.url}/api/chat", json=body) as response:
             for part in response.iter_bytes():
                 if time.monotonic() > deadline:
-                    raise LlmUnavailable("The LLM service did not answer in time.")
+                    raise LlmTimeout("The LLM service did not answer in time.")
                 content += part
             return response.status_code, bytes(content)
 
@@ -167,6 +175,8 @@ class OllamaLlm(_BaseLlm):
             else:
                 with httpx.Client(timeout=self.timeout, verify=_certificates()) as client:
                     status, content = self._post(client, body)
+        except httpx.ReadTimeout as error:
+            raise LlmTimeout("The LLM service did not answer in time.") from error
         except (httpx.HTTPError, httpx.InvalidURL) as error:
             raise LlmUnavailable(f"The LLM service cannot be reached: {error}") from error
         if status != 200:
@@ -202,3 +212,9 @@ def get_llm() -> LlmClient:
     """Give the LLM client of the settings. This is a FastAPI dependency."""
     settings = get_settings()
     return OllamaLlm(settings.ollama_url, settings.llm_model, settings.llm_timeout)
+
+
+def get_study_llm() -> LlmClient:
+    """Give the LLM client of the book study. No person waits for its answer."""
+    settings = get_settings()
+    return OllamaLlm(settings.ollama_url, settings.llm_model, settings.study_llm_timeout)

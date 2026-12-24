@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { Conflict, EngineAnswer, LineName, RuleResult } from "../api/engine";
+import { ProcedureSteps } from "../reader/ProcedureSteps";
 import { LabelMark } from "./LabelMark";
 import { RuleLines, RuleLink, RuleMarks } from "./RuleLines";
 import { answerLabel, computedStatement, isRemoved, isStated, ruleHandle, useRuleText } from "./ruleText";
@@ -14,11 +15,12 @@ interface AdviceProps {
   answer: EngineAnswer;
   result: RuleResult;
   names: LineName[];
+  questionOf: (fact: string) => string;
 }
 
 const readingId = (code: string) => `reading-${code}`;
 
-function Advice({ answer, result, names }: AdviceProps) {
+function Advice({ answer, result, names, questionOf }: AdviceProps) {
   const { t } = useTranslation();
   const computed = computedStatement(answer, result);
   return (
@@ -37,9 +39,11 @@ function Advice({ answer, result, names }: AdviceProps) {
       ) : null}
       <RuleLines
         result={result}
-        names={names}
+        // The steps tell what to do, so an advice line with no text does not show beside them.
+        names={result.steps.length > 0 && result.outcome === "applies" ? names.filter((name) => isStated(result, name)) : names}
         labelOf={(name) => answerLabel(answer, result, name)}
       />
+      <ProcedureSteps result={result} questionOf={questionOf} />
       {result.exceptions.length > 0 ? (
         <p>{t("answer.exceptionRules", { codes: result.exceptions.join(", ") })}</p>
       ) : null}
@@ -100,10 +104,12 @@ interface SchoolGroupsProps {
   answer: EngineAnswer;
   /** The rules that the application applied, or the rules that it only shows. */
   outcome: "applies" | "shown_only";
+  /** Give the question of a fact. */
+  questionOf: (fact: string) => string;
 }
 
 /** One group for each school. Two schools stand side by side, and none is merged. */
-export function SchoolGroups({ answer, outcome }: SchoolGroupsProps) {
+export function SchoolGroups({ answer, outcome, questionOf }: SchoolGroupsProps) {
   const { t } = useTranslation();
   const show = useRuleText();
   const id = useId();
@@ -156,6 +162,7 @@ export function SchoolGroups({ answer, outcome }: SchoolGroupsProps) {
                     answer={answer}
                     result={result}
                     names={reading ? READING_LINES : ADVICE_LINES}
+                    questionOf={questionOf}
                   />
                 ) : (
                   <UncheckedRule key={result.item_id} result={result} />

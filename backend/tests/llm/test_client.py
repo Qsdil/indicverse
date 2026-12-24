@@ -8,6 +8,7 @@ from app.modules.llm import client as llm_client
 from app.modules.llm.client import (
     FakeLlm,
     LlmBadOutput,
+    LlmTimeout,
     LlmUnavailable,
     OllamaLlm,
     Prompt,
@@ -106,8 +107,21 @@ def test_a_stopped_service_is_unavailable():
 def test_a_slow_answer_is_unavailable(monkeypatch):
     times = iter([0.0, 100.0])
     monkeypatch.setattr(llm_client.time, "monotonic", lambda: next(times))
-    with pytest.raises(LlmUnavailable, match="in time"):
+    with pytest.raises(LlmTimeout, match="in time"):
         _ollama(lambda request: _answer("Red.")).complete_text(PROMPT, {})
+
+
+@pytest.mark.parametrize(
+    ("error", "is_timeout"),
+    [(httpx.ReadTimeout, True), (httpx.ConnectTimeout, False), (httpx.ConnectError, False)],
+)
+def test_only_a_service_that_took_the_request_can_be_too_slow(error, is_timeout):
+    def handler(request):
+        raise error("no answer")
+
+    with pytest.raises(LlmUnavailable) as raised:
+        _ollama(handler).complete_text(PROMPT, {})
+    assert isinstance(raised.value, LlmTimeout) is is_timeout
 
 
 def test_a_prompt_file_gives_its_version(tmp_path, monkeypatch):

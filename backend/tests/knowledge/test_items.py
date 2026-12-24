@@ -392,7 +392,7 @@ def test_the_routes_create_change_and_show_an_item(client, db, author, reviewer)
 def test_each_releasable_type_of_the_registry_has_signed_content():
     releasable = {name for name, kind in REVIEWABLE.items() if kind.content is not None}
     assert releasable == {"passage", "translation", "commentary", "node", "link"}
-    assert set(REVIEWABLE) == releasable | {"page_text"}
+    assert set(REVIEWABLE) == releasable | {"page_text", "questions"}
 
 
 def test_the_signed_content_of_a_commentary_did_not_change():

@@ -30,6 +30,16 @@ export function errorAnswer(status: number, code: string): Answer {
   return { status, body: { error: { code, message: "x" } } };
 }
 
+/** The answer for a decision of a person who had a part in the text. */
+export function refusal(reason: string): Answer {
+  return { status: 403, body: { error: { code: "author_cannot_approve", message: "x" }, reason } };
+}
+
+/** The answer for data that the server refuses. `loc` tells the place, for example a step. */
+export function refusedAt(code: string, ...loc: (string | number)[]): Answer {
+  return { status: 422, body: { error: { code, message: "x" }, detail: [{ loc, msg: "x" }] } };
+}
+
 // These pages are the start pages. Their lists are empty if a test gives no answer.
 const EMPTY_LISTS: Record<string, Answer> = {
   "/api/v1/sources": { body: [] },

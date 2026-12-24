@@ -25,6 +25,7 @@ from app.modules.graph import outbox
 from app.modules.knowledge.links import public_links
 from app.modules.knowledge.models import Link, Node
 from app.modules.knowledge.service import public_nodes
+from app.modules.knowledge.types import item_lines, map_lines
 from app.modules.releases.service import public_passages
 from app.modules.texts.models import Passage
 
@@ -84,7 +85,7 @@ def _any(ids: Collection[uuid.UUID]) -> Any:
 def _nodes(session: Session, query: Select[Node]) -> list[dict[str, Any]]:
     """Give the items for the copy, with no words of a passage that is not public."""
     rows = session.execute(query.execution_options(populate_existing=True)).scalars().all()
-    lines = [line for row in rows for line in row.data.values() if isinstance(line, dict)]
+    lines = [line for row in rows for line in item_lines(row.data).values()]
     cited = {uuid.UUID(line["passage_item_id"]) for line in lines if line.get("passage_item_id")}
     passages = public_passages(session).where(Passage.item_id == _any(cited))
     public = set(session.execute(passages.with_only_columns(Passage.item_id)).scalars())
@@ -92,12 +93,12 @@ def _nodes(session: Session, query: Select[Node]) -> list[dict[str, Any]]:
 
 
 def _node(row: Node, removed: Collection[str]) -> dict[str, Any]:
-    data = {
-        name: {**line, "text": REFERENCE_REMOVED}
-        if isinstance(line, dict) and line.get("passage_item_id") in removed
-        else line
-        for name, line in row.data.items()
-    }
+    def shown(_: str, line: dict[str, Any]) -> dict[str, Any]:
+        return (
+            {**line, "text": REFERENCE_REMOVED} if line.get("passage_item_id") in removed else line
+        )
+
+    data = map_lines(row.data, shown)
     return {
         "item_id": str(row.item_id),
         "version": row.version,

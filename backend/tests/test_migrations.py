@@ -552,7 +552,7 @@ def test_the_selection_tables_go_up_down_and_up(empty_database):
     assert key.split() == ["krsna", "act", "now"]
     _alembic(engine, "downgrade", "0039")
     assert state() == (False, 0)
-    _alembic(engine, "upgrade", "head")
+    _alembic(engine, "upgrade", "0040")
     assert state() == (True, 3)
 
 
@@ -712,3 +712,131 @@ def test_the_bin_goes_up_down_and_up(empty_database):
     assert (there(), functions()) == ([False] * 3, 0)
     _alembic(engine, "upgrade", "0049")
     assert (there(), functions()) == ([True] * 3, 5)
+
+
+def test_the_procedure_migration_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    functions = text(
+        "SELECT proname, prosrc, proacl::text FROM pg_proc WHERE proname IN"
+        " ('purge_reference', 'add_release_outbox_rows') ORDER BY proname"
+    )
+
+    def state():
+        with engine.connect() as connection:
+            areas = connection.execute(text("SELECT area, public FROM area_settings")).all()
+            index = "SELECT count(*) FROM pg_indexes WHERE indexname = 'nodes_search_trgm_idx'"
+            return (
+                connection.execute(functions).all(),
+                sorted(areas),
+                connection.execute(text(index)).scalar_one(),
+            )
+
+    _alembic(engine, "upgrade", "0053")
+    before = state()
+    assert before[2] == 1
+    _alembic(engine, "upgrade", "0054")
+    after = state()
+    assert after[0] != before[0] and ("ayurveda", True) in after[1] and after[2] == 1
+    _alembic(engine, "downgrade", "0053")
+    assert state() == before
+    _alembic(engine, "upgrade", "0054")
+    assert state() == after
+
+
+def test_the_patterns_of_a_harmful_dose_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def rules():
+        with engine.connect() as connection:
+            query = "SELECT version, count(*) FROM safety_rules GROUP BY version"
+            return {version: count for version, count in connection.execute(text(query))}
+
+    _alembic(engine, "upgrade", "0054")
+    before = rules()
+    _alembic(engine, "upgrade", "0055")
+    after = rules()
+    assert set(after) == {1, 2, 3, 4} and after[4] > 0
+    assert {version: after[version] for version in before} == before
+    with pytest.raises(DBAPIError, match="locked"), engine.begin() as connection:
+        connection.execute(text("DELETE FROM safety_rules"))
+    _alembic(engine, "downgrade", "0054")
+    assert rules() == before
+    _alembic(engine, "upgrade", "0055")
+    assert rules() == after
+
+
+def test_the_book_study_goes_up_down_and_up(empty_database):
+    engine = empty_database
+    tables = ("study_runs", "study_sections", "study_questions", "study_proposals", "study_links")
+
+    def there():
+        return [inspect(engine).has_table(name) for name in tables]
+
+    _alembic(engine, "upgrade", "0056")
+    assert there() == [True] * 5
+    _alembic(engine, "downgrade", "0055")
+    assert there() == [False] * 5
+    _alembic(engine, "upgrade", "0056")
+    assert there() == [True] * 5
+
+
+def test_the_everyday_questions_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def state():
+        with engine.connect() as connection:
+            weight = "SELECT value FROM adapt_params WHERE name = 'rank.question'"
+            check = (
+                "SELECT pg_get_constraintdef(oid) LIKE '%questions%' FROM pg_constraint"
+                " WHERE conname = 'review_items_item_type_check'"
+            )
+            return (
+                [inspect(engine).has_table(name) for name in ("question_sets", "rule_questions")],
+                connection.execute(text(weight)).scalar_one_or_none(),
+                connection.execute(text(check)).scalar_one(),
+            )
+
+    _alembic(engine, "upgrade", "0057")
+    assert state() == ([True, True], 1.0, True)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (email, display_name, password_hash) VALUES ('a', 'A', 'x');"
+                "INSERT INTO review_items"
+                " (id, item_type, item_id, version, area, author_id, required_approvals, status)"
+                " SELECT gen_random_uuid(), 'questions', gen_random_uuid(), 1, 'gita_yoga', id, 1,"
+                " 'open' FROM users;"
+                "INSERT INTO approvals (id, review_item_id, approver_id, role, decision)"
+                " SELECT gen_random_uuid(), i.id, u.id, 'expert', 'approve'"
+                " FROM review_items i, users u"
+            )
+        )
+    # The downgrade also removes the reviews of the questions and their approvals.
+    _alembic(engine, "downgrade", "0056")
+    assert state() == ([False, False], None, False)
+    _alembic(engine, "upgrade", "0057")
+    assert state() == ([True, True], 1.0, True)
+
+
+def test_the_authors_of_a_copy_and_of_a_comment_go_up_down_and_up(empty_database):
+    engine = empty_database
+
+    def there():
+        found = inspect(engine)
+        return [
+            name in {column["name"] for column in found.get_columns(table)}
+            for table, name in (
+                ("nodes", "source_item_id"),
+                ("study_sections", "contributor_ids"),
+                ("study_questions", "writer_ids"),
+            )
+        ]
+
+    _alembic(engine, "upgrade", "0057")
+    assert there() == [False] * 3
+    _alembic(engine, "upgrade", "0058")
+    assert there() == [True] * 3
+    _alembic(engine, "downgrade", "0057")
+    assert there() == [False] * 3
+    _alembic(engine, "upgrade", "0058")
+    assert there() == [True] * 3

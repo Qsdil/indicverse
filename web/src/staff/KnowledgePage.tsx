@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { NODE_STATES, NODE_TYPES, type ItemDetail, type KnowledgeItem } from "../api/knowledge";
@@ -7,7 +7,7 @@ import { passageIds, readData, writeData, type DataDraft } from "../components/r
 import { DataView, RuleEditor, SafetyNotice } from "../components/RuleEditor";
 import { ruleHandle } from "../components/ruleText";
 import { SelectField, TextField } from "./Fields";
-import { useAction, useKeepFocus, useKnowledge, useLoad, usePassages, useVerses } from "./hooks";
+import { PROCEDURE, useAction, useKeepFocus, useKnowledge, useLoad, usePassages, useRefusal, useVerses } from "./hooks";
 import { ModelNotice } from "./ForgeParts";
 import { JudgeFirst, JudgeLink } from "./JudgeFirst";
 import { LeaveWarning, useKept } from "./LeaveWarning";
@@ -16,6 +16,7 @@ import { PageTitle } from "./PageTitle";
 import { PassagePicker } from "./PassagePicker";
 import { STATE_ICONS } from "./review";
 import { endOf } from "./ReviewHistory";
+import { RuleQuestions } from "./RuleQuestions";
 import { hasCode, hasRole, useStaffRequest, useStaffUser } from "./session";
 import { SourceVerses } from "./SourceVerses";
 import { AREAS } from "./values";
@@ -37,16 +38,6 @@ const ERRORS = {
 };
 
 const same = (one: unknown, two: unknown) => JSON.stringify(one) === JSON.stringify(two);
-
-/** Move the focus to the first wrong field after the page marks it. */
-function useFirstError() {
-  const box = useRef<HTMLFormElement>(null);
-  const [refused, setRefused] = useState<object | null>(null);
-  useEffect(() => {
-    if (refused) box.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-  }, [refused]);
-  return { box, refuse: () => setRefused({}) };
-}
 
 interface EditorProps {
   latest: KnowledgeItem;
@@ -71,8 +62,8 @@ function ItemEditor({ latest, onSaved }: EditorProps) {
   const [showErrors, setShowErrors] = useState(false);
   const [done, setDone] = useState<number | null>(null);
   const { verses, passages, add, addIds } = usePassages(() => passageIds(writeData(draft).data));
-  const { box, refuse } = useFirstError();
   const action = useAction(ERRORS);
+  const { box, stepErrors, sendDraft, refuse } = useRefusal<HTMLFormElement>(action.busy);
   const dirty = !same(draft, readData(saved.type, saved.data ?? {})) || reason.trim() !== "";
   // The answer of a save has no flags. They come when the page reads the item again.
   const flags = latest.version === saved.version ? latest.safety_flags : undefined;
@@ -91,7 +82,7 @@ function ItemEditor({ latest, onSaved }: EditorProps) {
     void action.run(async () => {
       try {
         const body = JSON.stringify({ base_version: base, data, reason: reason.trim() || null });
-        const next = await request<KnowledgeItem>(path, { method: "PUT", body });
+        const next = await sendDraft(draft, () => request<KnowledgeItem>(path, { method: "PUT", body }));
         setSaved(next);
         setDraft(readData(next.type, next.data ?? {}));
         setBase(next.version);
@@ -141,7 +132,14 @@ function ItemEditor({ latest, onSaved }: EditorProps) {
       <form ref={box} className="staff-entry" onSubmit={save} noValidate>
         <ModelNotice />
         <fieldset className="forge-editor" disabled={action.busy}>
-          <RuleEditor withGroups draft={draft} passages={passages} showErrors={showErrors} onChange={setDraft} />
+          <RuleEditor
+            withGroups
+            draft={draft}
+            passages={passages}
+            showErrors={showErrors}
+            stepErrors={stepErrors}
+            onChange={setDraft}
+          />
           <TextField
             label={t("staff.pageText.reason")}
             maxLength={2000}
@@ -239,6 +237,10 @@ function Detail({ code, items, onSaved }: DetailProps) {
               ) : (
                 <ItemView item={latest} />
               )}
+              {/* Only a rule in the shared library with a release has questions. */}
+              {!personal && latest.type === "rule" && versions.some(({ status }) => status === "released" || status === "stale") ? (
+                <RuleQuestions code={code} area={latest.area} />
+              ) : null}
               <h3>{t("knowledge.links")}</h3>
               {links.length === 0 ? <p>{t("knowledge.noLinks")}</p> : null}
               <ul className="staff-history">
@@ -322,8 +324,8 @@ function NewItem({ onMade }: { onMade: (code: string) => void }) {
   const [showErrors, setShowErrors] = useState(false);
   const [made, setMade] = useState<string | null>(null);
   const { passages, add } = usePassages(() => passageIds(writeData(draft).data));
-  const { box, refuse } = useFirstError();
   const action = useAction(ERRORS);
+  const { box, stepErrors, sendDraft, refuse } = useRefusal<HTMLFormElement>(action.busy);
   const hidden = hasHiddenText(before, draft);
   const dirty = made === null && (entry.type !== "" || entry.area !== "" || entry.label !== "" || hidden);
   useKeepFocus(action.busy);
@@ -365,7 +367,7 @@ function NewItem({ onMade }: { onMade: (code: string) => void }) {
     }
     void action.run(async () => {
       const body = JSON.stringify({ ...entry, label: entry.label.trim(), data });
-      setMade((await request<KnowledgeItem>(LIST, { method: "POST", body })).code);
+      setMade((await sendDraft(draft, () => request<KnowledgeItem>(LIST, { method: "POST", body }))).code);
     });
   }
 
@@ -408,7 +410,14 @@ function NewItem({ onMade }: { onMade: (code: string) => void }) {
               />
             </div>
             {entry.type ? (
-              <RuleEditor withGroups draft={draft} passages={passages} showErrors={showErrors} onChange={setDraft} />
+              <RuleEditor
+                withGroups
+                draft={draft}
+                passages={passages}
+                showErrors={showErrors}
+                stepErrors={stepErrors}
+                onChange={setDraft}
+              />
             ) : null}
             <ErrorText>{action.error ? t(action.error) : null}</ErrorText>
             <button type="submit" className="button-primary" aria-busy={action.busy}>
@@ -427,11 +436,11 @@ export function KnowledgePage() {
   const { t } = useTranslation();
   const me = useStaffUser();
   const [search, setSearch] = useSearchParams();
-  const type = NODE_TYPES.find((value) => value === search.get("type")) ?? "";
+  const type = [...NODE_TYPES, PROCEDURE].find((value) => value === search.get("type")) ?? "";
   const area = AREAS.find((value) => value === search.get("area")) ?? "";
   const status = NODE_STATES.find((value) => value === search.get("status")) ?? "";
   const code = search.get("code");
-  // The API has a filter only for the type.
+  // The API has a filter only for the type and for the type of a rule.
   const list = useKnowledge(type);
 
   function show(name: string, value: string) {
@@ -454,7 +463,10 @@ export function KnowledgePage() {
     <>
       <PageTitle title={t("staff.pages.knowledge")} />
       <div className="staff-filters">
-        {filter("type", t("staff.review.type"), type, NODE_TYPES.map((value) => ({ value, text: t(`knowledge.types.${value}`) })))}
+        {filter("type", t("staff.review.type"), type, [
+          ...NODE_TYPES.map((value) => ({ value, text: t(`knowledge.types.${value}`) })),
+          { value: PROCEDURE, text: t("ruleEdit.types.PROCEDURE") },
+        ])}
         {filter("area", t("staff.area"), area, AREAS.map((value) => ({ value, text: t(`staff.areas.${value}`) })))}
         {filter("status", t("knowledge.status"), status, NODE_STATES.map((value) => ({ value, text: t(`staff.states.${value}`) })))}
         {hasRole(me, ["developer", "superadmin"]) ? (

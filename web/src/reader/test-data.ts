@@ -1,4 +1,6 @@
+import { STEP_LINES, type StepLineName } from "../api/engine";
 import type {
+  AnswerStep,
   Asked,
   CitedPassage,
   EngineAnswer,
@@ -121,8 +123,50 @@ export function rule(change: Partial<RuleResult> = {}): RuleResult {
     is_sample: false,
     marks: [],
     exceptions: [],
+    caution: null,
+    purpose: null,
+    materials: [],
+    steps: [],
     ...change,
   };
+}
+
+export function answerStep(id: string, action: string, change: Partial<AnswerStep> = {}): AnswerStep {
+  const none = Object.fromEntries(STEP_LINES.map((name) => [name, line("Not stated")])) as Record<StepLineName, RuleLine>;
+  return { ...none, id, action: line(action), next: [], computed: null, note: null, note_code: null, next_step: null, ...change };
+}
+
+export const CAUTION = "Use this procedure at your own risk. If you are not sure, speak to an expert first.";
+
+/** A procedure with a decision after its first step. */
+export function procedure(change: Partial<RuleResult> = {}): RuleResult {
+  const none = Object.fromEntries(Object.keys(rule().lines).map((name) => [name, line("Not stated")]));
+  return rule({
+    code: "RULE-0009",
+    item_id: "r9",
+    label: "A light evening meal",
+    rule_type: "PROCEDURE",
+    lines: { ...none, what: line("Eat a small meal."), do_not: line("Do not eat late.") },
+    caution: CAUTION,
+    purpose: line("Eat in moderation."),
+    materials: [line("Warm food.")],
+    steps: [
+      answerStep("check", "Ask if you are hungry.", {
+        why: line("A habit is not hunger.", { label: "TEXT", passage_item_id: "p1" }),
+        next: [
+          { condition_expr: { eq: ["is_hungry", true] }, go_to: "eat" },
+          { condition_expr: { eq: ["is_hungry", false] }, go_to: "wait" },
+        ],
+        next_step: "eat",
+      }),
+      answerStep("wait", "Wait for some time.", {
+        next: [{ condition_expr: { eq: ["is_hungry", false] }, go_to: "check" }],
+        next_step: "eat",
+      }),
+      answerStep("eat", "Eat slowly.", { caution: line("Do not drink cold water.", { label: "COMMENTATOR" }) }),
+    ],
+    ...change,
+  });
 }
 
 /** Give an answer. Its statements come from the rules that apply, as in the backend. */

@@ -36,6 +36,21 @@ export function useCodedText(nameOf: (fact: string) => string = (fact) => fact) 
   };
 }
 
+/** Give the function that names a line by its place, for example "steps.heat.why". */
+export function useLineName() {
+  const { t } = useTranslation();
+  return (line: string): string => {
+    if (line === "purpose") return t("steps.purpose");
+    const material = /^materials\.(\d+)$/.exec(line);
+    if (material) return t("steps.material", { number: material[1] });
+    const step = /^steps\.([^.]+)\.(.+)$/.exec(line);
+    if (step) {
+      return t("steps.lineOf", { id: step[1], name: t(`steps.lines.${step[2]}`, { defaultValue: step[2] }) });
+    }
+    return t(`rule.lines.${line}`, { defaultValue: line });
+  };
+}
+
 /** Give the language of an API text that has no language field, from most of its letters. */
 export function textLang(text: string): "en" | "hi" {
   const hindi = text.match(/[\u0900-\u097f]/g)?.length ?? 0;
@@ -45,6 +60,9 @@ export function textLang(text: string): "en" | "hi" {
 export function ruleHandle({ code, version }: { code: string; version: number }): string {
   return `${code} v${version}`;
 }
+
+/** Give the id of the element that shows a verse of a rule. */
+export const passageAnchor = (code: string, passageId: string) => `passage-${code}-${passageId}`;
 
 export function isRemoved(result: RuleResult): boolean {
   return result.marks.includes("rule removed");

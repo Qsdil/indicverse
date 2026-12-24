@@ -1,0 +1,98 @@
+{
+  "label": "sample",
+  "note": "Sample procedures. No expert examined them. The procedure for the evening meal has no Ayurveda source: each line is a conclusion of the project, and BG 6.17 supports only the idea of moderation.",
+  "rules": [
+    {
+      "label": "Seed for a triangular field / तिकोने खेत के लिए बीज (sample)",
+      "area": "mathematics",
+      "data": {
+        "rule_type": "PROCEDURE",
+        "what": {"text": "Find the area of the field first. Then find the quantity of seed."},
+        "when": {"text": "You want seed, soil, or grass for a triangular field or garden. तिकोने खेत के लिए बीज चाहिए।"},
+        "condition_expr": {"eq": ["has_three_sides", true]},
+        "condition": {"text": "The field has three straight sides."},
+        "needed_facts": [
+          {"name": "has_three_sides", "kind": "bool", "question_en": "Does the field have three straight sides?", "question_hi": "क्या खेत की तीन सीधी भुजाएँ हैं?"},
+          {"name": "base", "kind": "number", "question_en": "What is the base?", "question_hi": "आधार कितना है?"},
+          {"name": "height", "kind": "number", "question_en": "What is the height?", "question_hi": "ऊँचाई कितनी है?"}
+        ],
+        "purpose": {"text": "Get the correct quantity of seed for the field."},
+        "materials": [{"text": "A measuring tape."}, {"text": "The packet of the seed."}],
+        "steps": [
+          {
+            "id": "base",
+            "action": {"text": "Measure one side of the field. This side is the base."},
+            "how": {"text": "Hold the tape straight from corner to corner."},
+            "use": {"text": "The measuring tape."}
+          },
+          {
+            "id": "height",
+            "action": {"text": "Measure the height from the base to the opposite corner."},
+            "how": {"text": "The tape must make a square corner with the base."},
+            "caution": {"text": "Use the same unit for the base and the height."}
+          },
+          {
+            "id": "area",
+            "action": {"text": "multiply the base by the height. Then take one half.", "label": "TEXT", "ref": "Arithmetic sample 6"},
+            "why": {"text": "The seed must cover the full area."},
+            "result": {"text": "The area of the field."},
+            "computable_id": "lilavati.triangle_area@1"
+          },
+          {
+            "id": "seed",
+            "action": {"text": "Read on the packet how much area it covers. Divide the area of the field by it."},
+            "result": {"text": "The number of packets. Buy the next whole number."}
+          }
+        ],
+        "evidence": [["Arithmetic sample 6"]]
+      }
+    },
+    {
+      "label": "A light evening meal / शाम का हल्का भोजन (sample)",
+      "area": "ayurveda",
+      "data": {
+        "rule_type": "PROCEDURE",
+        "what": {"text": "Eat a small, warm meal in the evening, and only when you are hungry."},
+        "when": {"text": "You plan the evening meal on a usual day. शाम का भोजन।"},
+        "condition": {"text": "You have no health problem."},
+        "condition_expr": {"exists": "has_health_problem"},
+        "exception": {"text": "If you are ill or pregnant, or if you use a medicine, eat as your doctor tells you."},
+        "exception_expr": {"eq": ["has_health_problem", true]},
+        "needed_facts": [
+          {"name": "has_health_problem", "kind": "bool", "question_en": "Are you ill or pregnant, or do you use a medicine?", "question_hi": "क्या आप बीमार या गर्भवती हैं, या कोई दवा लेते हैं?"},
+          {"name": "is_hungry", "kind": "bool", "question_en": "Are you hungry now?", "question_hi": "क्या आपको अभी भूख लगी है?"}
+        ],
+        "purpose": {"text": "Eat in moderation in the evening."},
+        "materials": [{"text": "Fresh, warm food that agrees with you."}],
+        "steps": [
+          {
+            "id": "check",
+            "action": {"text": "Sit down, and ask yourself if you are hungry."},
+            "why": {"text": "A person also eats because of a habit."},
+            "next": [
+              {"condition_expr": {"eq": ["is_hungry", true]}, "go_to": "eat"},
+              {"condition_expr": {"eq": ["is_hungry", false]}, "go_to": "wait"}
+            ]
+          },
+          {
+            "id": "wait",
+            "action": {"text": "Do not eat now. Do a different task for some time."},
+            "result": {"text": "You know if you are hungry."},
+            "next": [{"condition_expr": {"eq": ["is_hungry", false]}, "go_to": "check"}]
+          },
+          {
+            "id": "eat",
+            "action": {"text": "Eat a small quantity of the warm food slowly."},
+            "where": {"text": "At a quiet place, with no screen."},
+            "caution": {"text": "Do not eat a food that your body does not accept."}
+          },
+          {
+            "id": "walk",
+            "action": {"text": "Walk slowly for a short time after the meal."}
+          }
+        ],
+        "evidence": [["BG 6.17"]]
+      }
+    }
+  ]
+}

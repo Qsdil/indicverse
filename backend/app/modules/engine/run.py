@@ -34,10 +34,12 @@ from app.modules.engine.apply import apply_rule
 from app.modules.engine.explain import explain
 from app.modules.engine.router import Route, check_premise, route
 from app.modules.engine.select import (
+    MEDICINE_WORDS,
     Candidate,
     LoadedBy,
     RuleLink,
     check_query,
+    cited_passages,
     make_candidate,
     select_rules,
 )
@@ -57,25 +59,34 @@ from app.modules.engine.situation import (
 from app.modules.knowledge.links import public_links
 from app.modules.knowledge.models import Link, Node
 from app.modules.knowledge.service import public_nodes
-from app.modules.knowledge.types import NOT_STATED, merge_facts, rule_facts
+from app.modules.knowledge.types import NOT_STATED, item_lines, merge_facts, rule_facts
 from app.modules.llm.client import LlmClient, StopAfterFailure
+from app.modules.releases.service import public_passages, public_translations
+from app.modules.safety.doses import shows_a_dose
 from app.modules.safety.rules import Topic
 from app.modules.safety.service import (
     MAX_TEXT,
+    PROCEDURE_TOPICS,
     Pattern,
     SafetyResult,
     care_message,
     check_text,
+    item_patterns,
     load_patterns,
+    open_for_procedures,
+    opens_procedures,
     support_line,
 )
 from app.modules.search.embed import Embedder
+from app.modules.texts.models import Passage, Translation
 
 log = logging.getLogger(__name__)
 
 ENGINE = "engine"
 # An exception of an exception of an exception is the last one that the engine loads.
 MAX_EXCEPTION_STEPS = 3
+# A question with a word of death or harm opens no procedure of these areas (Ruling K104).
+NO_HARM_AREAS = frozenset({"ayurveda"})
 _SENTENCE = re.compile(r"[^.!?।॥\n]+[.!?।॥]?")
 
 
@@ -90,7 +101,10 @@ class Problem:
 
 
 class Asked(BaseModel):
-    """The first step: the facts to confirm. A blocked query has an answer and no situation."""
+    """The first step: the facts to confirm. If the answer is `blocked`, there is no situation.
+
+    The facts can block a query later. Then the application removes the situation (Ruling K95).
+    """
 
     situation_id: uuid.UUID | None = None
     language: Language
@@ -123,17 +137,15 @@ def check_texts(
     results = [check_text(session, part, client, patterns) for part in parts]
     first = next((result for result in results if not result.allowed), results[0])
     topics = list(dict.fromkeys(topic for result in results for topic in result.topics))
-    return replace(first, topics=topics, care=any(result.care for result in results))
+    harm = any(result.harm for result in results)
+    care = any(result.care for result in results) or (harm and "dose" in topics)
+    return replace(first, topics=topics, care=care, harm=harm)
 
 
 def _named_texts(node_type: str, label: str, data: dict[str, Any]) -> list[tuple[str, str]]:
     """Give each text of a rule or a claim that a user or the LLM can see, with its place."""
     texts = [("label", label), ("school", data.get("school", NOT_STATED))]
-    texts += [
-        (name, line["text"])
-        for name, line in data.items()
-        if isinstance(line, dict) and "text" in line
-    ]
+    texts += [(name, line["text"]) for name, line in item_lines(data).items()]
     for name, fact in rule_facts(data).items() if node_type == "rule" else ():
         if fact is not None:
             said = [fact.question_en or "", fact.question_hi or "", *fact.choices]
@@ -141,13 +153,23 @@ def _named_texts(node_type: str, label: str, data: dict[str, Any]) -> list[tuple
     return [(name, text) for name, text in texts if text and text != NOT_STATED]
 
 
+def _is_open(node_type: str, data: dict[str, Any], library: str) -> bool:
+    """Tell if the topics of PROCEDURE_TOPICS do not hide this item. The engine uses a shared item
+    only after its release."""
+    return node_type == "rule" and data["rule_type"] == "PROCEDURE" and library == "shared"
+
+
 def is_safe(session: Session, node: Node, patterns: Sequence[Pattern] | None = None) -> bool:
     """Examine the texts of an item with the locked patterns (Ruling K44).
 
     A person approved a shared item, so an error of the small LLM must not remove it.
+    Only the topics of PROCEDURE_TOPICS do not hide a released procedure (Ruling K88).
     """
     texts = [text for _, text in _named_texts(node.type, node.label, node.data)]
+    patterns = item_patterns(load_patterns(session) if patterns is None else patterns)
     found = check_texts(session, texts, None, patterns)
+    if _is_open(node.type, node.data, node.library) and open_for_procedures(found):
+        return True
     if not found.allowed:
         topics = ",".join(found.topics)
         log.warning(
@@ -159,8 +181,8 @@ def is_safe(session: Session, node: Node, patterns: Sequence[Pattern] | None = N
 class SafetyFlag(BaseModel):
     """A line with a blocked topic. The engine does not use the item (Ruling K44)."""
 
-    # `label`, `school`, the name of a line, `needed_facts.<name>`, or `rule`. `rule`: only the
-    # lines together give the flag.
+    # `label`, `school`, the name of a line, `materials.<number>`, `steps.<id>.<name>`,
+    # `needed_facts.<name>`, or `rule`. `rule`: only the lines together give the flag.
     line: str
     topics: list[Topic]
 
@@ -171,19 +193,22 @@ def safety_flags(
     label: str,
     data: dict[str, Any],
     patterns: Sequence[Pattern] | None = None,
+    library: str = "shared",
 ) -> list[SafetyFlag]:
     """Tell the author which lines stop the use of an item. It is the check of is_safe."""
     texts = _named_texts(node_type, label, data)
+    patterns = item_patterns(load_patterns(session) if patterns is None else patterns)
+    no_flag = PROCEDURE_TOPICS if data and _is_open(node_type, data, library) else frozenset()
     found = check_texts(session, [text for _, text in texts], None, patterns)
-    if found.allowed:
+    if no_flag.issuperset(found.topics):
         return []
     flags: dict[str, list[Topic]] = {}
     for name, text in texts:
         for topic in check_texts(session, [text], None, patterns).topics:
-            if topic not in flags.setdefault(name, []):
+            if topic not in flags.setdefault(name, []) and topic not in no_flag:
                 flags[name].append(topic)
     known = {topic for topics in flags.values() for topic in topics}
-    flags["rule"] = [topic for topic in found.topics if topic not in known]
+    flags["rule"] = [topic for topic in found.topics if topic not in known | no_flag]
     return [SafetyFlag(line=name, topics=topics) for name, topics in flags.items() if topics]
 
 
@@ -201,7 +226,8 @@ class _Selected:
     nodes: dict[uuid.UUID, Node]
     links: dict[RuleLink, list[Pair]]
     embedding_ok: bool
-    # False if the step limit dropped an exception that an answer can show (Ruling K86).
+    # False if the step limit or the query dropped an exception that an answer can show (Ruling
+    # K86), or if an exception to a shown procedure is hidden.
     exceptions_complete: bool
 
     def links_of(self, link_type: RuleLink) -> list[Pair]:
@@ -227,20 +253,78 @@ def _rule_links(session: Session, rules: Collection[uuid.UUID]) -> dict[RuleLink
     return links
 
 
+def _harmless(
+    session: Session, procedures: Collection[Node], patterns: Sequence[Pattern]
+) -> set[uuid.UUID]:
+    """Give the procedures that can answer a question with a word of death or harm (Ruling K104).
+
+    A closed procedure is the safe error. Do not use this check for a usual question: it would hide
+    an approved rule.
+    """
+    cited = {node.item_id: cited_passages(node) for node in procedures}
+    # The answer also shows each cited passage, with its translation. Read all of them one time.
+    ids = any_(literal(list(set().union(*cited.values())), ARRAY(UUID(as_uuid=True))))
+    shown: dict[uuid.UUID, list[str]] = {}
+    for query in (
+        public_passages(session)
+        .where(Passage.item_id == ids)
+        .with_only_columns(Passage.item_id, Passage.text_dev),
+        public_translations(session)
+        .where(Translation.passage_item_id == ids)
+        .with_only_columns(Translation.passage_item_id, Translation.text),
+    ):
+        for item_id, text in session.execute(query):
+            shown.setdefault(item_id, []).append(text)
+
+    def is_harmless(node: Node) -> bool:
+        if node.area in NO_HARM_AREAS:
+            return False
+        texts = [text for _, text in _named_texts(node.type, node.label, node.data)]
+        texts += [text for item_id in cited[node.item_id] for text in shown.get(item_id, [])]
+        return not shows_a_dose(texts) and check_texts(session, texts, None, patterns).allowed
+
+    return {node.item_id for node in procedures if is_harmless(node)}
+
+
 def _select(
     session: Session,
     problem: Problem,
     user_id: uuid.UUID | None,
     llm: LlmClient | None,
     embedder: Embedder | None,
+    safety: SafetyResult,
 ) -> _Selected:
     """Give the class of the query, the safe candidates, and the version of each one.
 
     The search can miss a rule that changes a found rule. So load the contradictions of each found
     rule, one step only, and then the exceptions of all these rules. Each loaded rule is one of the
     rules that the selection permits, and it is safe. The walk stops at each other rule.
+    If the query has a blocked topic, each candidate is a released procedure (Ruling K88), and the
+    LLM does not get the query for its class. If the query needs care, no candidate is a procedure
+    (Ruling K94). If it has only a word of death or harm, a candidate is a procedure only if
+    `_harmless` gives it (Rulings K99 and K104).
     """
-    found = route(problem.query, llm)
+    only_procedures = not safety.allowed
+    patterns = load_patterns(session)
+    # The rules that the query permits.
+    allowed: set[uuid.UUID] = set()
+
+    def permitted(rules: Collection[Node]) -> set[uuid.UUID]:
+        if only_procedures:
+            found = {n.item_id for n in rules if _is_open(n.type, n.data, n.library)}
+        else:
+            procedures = [node for node in rules if node.data["rule_type"] == "PROCEDURE"]
+            found = {node.item_id for node in rules} - {node.item_id for node in procedures}
+            if opens_procedures(safety):
+                found |= (
+                    _harmless(session, procedures, patterns)
+                    if safety.harm
+                    else {node.item_id for node in procedures}
+                )
+        allowed.update(found)
+        return found
+
+    found = route(problem.query, None if only_procedures else llm)
     selection = select_rules(
         session,
         problem.query,
@@ -248,9 +332,10 @@ def _select(
         user_id=user_id,
         use_graph=found.use_graph,
         embedder=embedder,
+        permitted=permitted,
+        ignored=MEDICINE_WORDS if only_procedures else frozenset(),
     )
     rules = selection.rules
-    patterns = load_patterns(session)
     links = _rule_links(session, rules)
     candidates: list[Candidate] = []
     nodes: dict[uuid.UUID, Node] = {}
@@ -263,7 +348,7 @@ def _select(
         if node.item_id in seen:
             return False
         seen.add(node.item_id)
-        if not is_safe(session, node, patterns):
+        if node.item_id not in allowed or not is_safe(session, node, patterns):
             return False
         nodes[node.item_id] = node
         candidates.append(candidate)
@@ -288,11 +373,37 @@ def _select(
     ends |= follow("contradicts", both, ends)
     for _ in range(MAX_EXCEPTION_STEPS):
         ends = follow("exception_to", links["exception_to"], ends)
+    # The query also drops each exception that it does not permit. A procedure can show a dose, so
+    # the reader must know of each exception to it, also of one that is not safe.
     dropped = any(
-        end in ends and start not in seen and is_safe(session, rules[start], patterns)
+        rules[end].data["rule_type"] == "PROCEDURE"
+        or (
+            ((end in ends and start not in seen) or start not in allowed)
+            and is_safe(session, rules[start], patterns)
+        )
         for start, end in links["exception_to"]
+        if end in nodes and start not in nodes
     )
     return _Selected(found, candidates, nodes, links, selection.embedding_ok, not dropped)
+
+
+def is_refused(
+    session: Session,
+    problem: Problem,
+    safety: SafetyResult,
+    user_id: uuid.UUID | None,
+    embedder: Embedder | None,
+) -> bool:
+    """Tell if a query gets only the safe message. Then the LLM must not read its facts.
+
+    A topic of PROCEDURE_TOPICS refuses the query only if the query needs care, if it also has a
+    word of death or harm, or if no released procedure is a candidate.
+    """
+    if safety.allowed:
+        return False
+    if not opens_procedures(safety):
+        return True
+    return not _select(session, problem, user_id, None, embedder, safety).candidates
 
 
 def ask(
@@ -315,13 +426,13 @@ def ask(
     safety = check_text(session, query, client)
     asked.care = safety.care
     asked.care_message = care_message(language) if safety.care else None
-    if not safety.allowed:
+    if is_refused(session, Problem(query, language, Facts()), safety, user.id, embedder):
         asked.answer = build_answer(session, blocked(language, safety))
         return asked
     allowed = known_facts(session, user.id)
     facts = extract_facts(query, language, client, allowed)
     problem = Problem(query, language, facts)
-    selected = _select(session, problem, user.id, client, embedder)
+    selected = _select(session, problem, user.id, client, embedder, safety)
     row = create_situation(session, user_id=user.id, query=query, language=language, facts=facts)
     asked.situation_id = row.id
     asked.facts = facts
@@ -418,12 +529,15 @@ def _decide(
     embedder: Embedder | None,
 ) -> Decision:
     safety = check_texts(session, _user_texts(problem), client)
-    if not safety.allowed:
+    only_procedures = not safety.allowed
+    if only_procedures and not opens_procedures(safety):
         return blocked(problem.language, safety)
-    selected = _select(session, problem, user_id, client, embedder)
+    selected = _select(session, problem, user_id, client, embedder, safety)
     if not selected.exceptions_complete:
         log.warning("engine.exceptions_dropped steps=%d", MAX_EXCEPTION_STEPS)
     checks, needed = _check_rules(selected.candidates, selected.nodes, problem.facts)
+    if only_procedures and _verdict(checks) == "no_rule":
+        return blocked(problem.language, safety)
     decision = Decision(
         language=problem.language,
         verdict=_verdict(checks),
@@ -437,7 +551,8 @@ def _decide(
             fact_question(name, fact, problem.language)
             for name, fact in merge_facts(needed.values()).items()
         ],
-        premises=_claims_of(session, problem.query),
+        # The answer to a query about a dose has only the procedures.
+        premises=[] if only_procedures else _claims_of(session, problem.query),
         search_complete=selected.embedding_ok,
         exceptions_complete=selected.exceptions_complete,
     )
@@ -449,7 +564,7 @@ def _decide(
     }
     for ref in decision.checks:
         ref.passages = shown[ref.item_id]
-    if client is not None:
+    if client is not None and not only_procedures:
         decision.explanation = _explained(session, answer, client)
     return decision
 

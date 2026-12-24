@@ -24,6 +24,7 @@ from app.modules.knowledge.models import Node, NodeEmbedding
 from app.modules.knowledge.service import public_nodes
 from app.modules.llm.client import get_llm
 from app.modules.ocr.benchmark import BenchmarkError, run_benchmark
+from app.modules.questions.service import enqueue_rules, rules_to_write
 from app.modules.releases.signing import generate_key
 from app.modules.search.embed import Embedder, EmbedError, get_worker_embedder, load_model
 from app.modules.testing.paths import PATHS
@@ -283,6 +284,16 @@ def embed_nodes_command() -> int:
     return 0
 
 
+def write_questions_command() -> int:
+    """Add a job for each rule of the engine with no everyday questions. The worker runs it."""
+    with Session(get_engine()) as session:
+        rules = rules_to_write(session)
+        enqueue_rules(session, rules)
+        session.commit()
+    print(f"The worker writes the questions of {len(rules)} rules.")
+    return 0
+
+
 def gen_signing_key() -> int:
     path = get_settings().signing_key_path
     try:
@@ -335,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
     dictionary.add_argument("--actor", required=True, help="the email of the actor")
     sub.add_parser("gen-signing-key")
     sub.add_parser("embed-nodes", help="make the missing embeddings of the public items")
+    sub.add_parser("write-questions", help="write the missing everyday questions of the rules")
     sub.add_parser("rebuild-graph", help="clear the Neo4j copy and send all the public items")
     sub.add_parser("ocr-benchmark").add_argument("directory")
     rules = sub.add_parser("load-rules", help="add the rules of a file as drafts")
@@ -356,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
         return gen_signing_key()
     if args.command == "embed-nodes":
         return embed_nodes_command()
+    if args.command == "write-questions":
+        return write_questions_command()
     if args.command == "rebuild-graph":
         return rebuild_graph_command()
     if args.command == "ocr-benchmark":

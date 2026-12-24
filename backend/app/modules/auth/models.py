@@ -18,7 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 Role = Literal["reader", "reviewer", "expert", "developer", "superadmin"]
-Area = Literal["gita_yoga", "mathematics", "jyotisha", "mantra_tantra"]
+Area = Literal["gita_yoga", "mathematics", "jyotisha", "mantra_tantra", "ayurveda"]
 # The last role has the most rights.
 ROLES: tuple[str, ...] = get_args(Role)
 AREAS: tuple[str, ...] = get_args(Area)

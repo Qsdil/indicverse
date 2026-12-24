@@ -71,6 +71,8 @@ def _to_explain(groups: Sequence[SchoolGroup]) -> list[RuleResult]:
     A rule comes only with each rule that is an exception to it or contradicts it, if that rule
     also applies. So the words of the LLM cannot show a rule as valid without its exception. The
     rules with such a rule come first. If a rule does not fit with all of them, it stays out.
+    The LLM never gets a procedure, so it cannot tell a step in different words. Thus a rule also
+    stays out if it needs a procedure.
     """
     applied = [
         result
@@ -97,10 +99,11 @@ def _to_explain(groups: Sequence[SchoolGroup]) -> list[RuleResult]:
 
     if large := sum(len(needed(code)) > MAX_RULES for code in changes):
         log.warning("explain.rules_left_out count=%d", large)
+    procedures = {result.code for result in applied if result.rule_type == "PROCEDURE"}
     chosen: set[str] = set()
     for result in sorted(applied, key=lambda result: not changes[result.code]):
         together = chosen | needed(result.code)
-        if len(together) <= MAX_RULES:
+        if len(together) <= MAX_RULES and not together & procedures:
             chosen = together
     return [result for result in applied if result.code in chosen]
 

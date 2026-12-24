@@ -80,6 +80,8 @@ class Node(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     reason: Mapped[str | None] = mapped_column(Text)
     release_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Only the version 1 of an item from `keep_both` has it. The authors of the source stay authors.
+    source_item_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     @property
     def had_release(self) -> bool:

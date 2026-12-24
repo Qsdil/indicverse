@@ -10,7 +10,8 @@ from app.db import Base
 
 ReviewStatus = Literal["open", "approved", "rejected", "replaced"]
 
-ItemType = Literal["passage", "translation", "commentary", "page_text", "node", "link"]
+# `questions`: the everyday questions of a rule. The item id is the item id of the rule.
+ItemType = Literal["passage", "translation", "commentary", "page_text", "node", "link", "questions"]
 ITEM_TYPES = get_args(ItemType)
 # The judgement of the sources is also a row of the approvals. `note` has its text.
 DECISIONS = ("approve", "reject", "add_detail", "ask_expert", "judgement")

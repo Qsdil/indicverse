@@ -1,15 +1,18 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { RULE_LINES } from "../api/engine";
+import { RULE_LINES, type RuleLine } from "../api/engine";
 import type { SafetyFlag } from "../api/forge";
 import { RULE_TYPES, type ItemData, type PassageRef } from "../api/knowledge";
 import { NOT_STATED } from "../api/types";
 import { CheckField, SelectField, TextField } from "../staff/Fields";
+import type { StepError } from "../staff/stepErrors";
+import { StepsEditor } from "../staff/StepsEditor";
 import { ConditionEditor, ConditionText } from "./ConditionEditor";
 import { LabelMark, Mark } from "./LabelMark";
-import { factNames, needsFunction, needsType, refOf, type DataDraft } from "./ruleData";
+import { EMPTY_PROCEDURE, factNames, isProcedure, needsFunction, needsType, refOf, type DataDraft } from "./ruleData";
+import { ProcedureList } from "./ProcedureList";
 import { RuleFields } from "./RuleFields";
-import { useRuleText } from "./ruleText";
+import { useLineName, useRuleText } from "./ruleText";
 import "./RuleEditor.css";
 import "./RuleLines.css";
 
@@ -21,12 +24,13 @@ interface SafetyNoticeProps {
 /** Tell the author which lines stop the use of an item (Ruling K44). */
 export function SafetyNotice({ flags }: SafetyNoticeProps) {
   const { t } = useTranslation();
+  const lineName = useLineName();
   const nameOf = (line: string) => {
     if (line === "label") return t("ruleEdit.nameLine");
     if (line === "school") return t("ruleEdit.school");
     if (line === "rule") return t("ruleEdit.together");
     const fact = /^needed_facts\.(.*)$/.exec(line);
-    return fact ? t("ruleEdit.factLine", { name: fact[1] }) : t(`rule.lines.${line}`, { defaultValue: line });
+    return fact ? t("ruleEdit.factLine", { name: fact[1] }) : lineName(line);
   };
   return (
     <div className="rule-notice" role="note">
@@ -57,6 +61,8 @@ interface RuleEditorProps {
   showErrors: boolean;
   /** The Rule Forge gives the evidence groups itself. */
   withGroups?: boolean;
+  /** The steps of a procedure that the server refused. */
+  stepErrors: StepError[];
   onChange: (draft: DataDraft) => void;
 }
 
@@ -97,7 +103,7 @@ function EvidenceGroups({ groups, passages, onChange }: {
 }
 
 /** The fields of the data of an item: the lines, and the parts of a rule. */
-export function RuleEditor({ draft, passages, showErrors, withGroups = false, onChange }: RuleEditorProps) {
+export function RuleEditor({ draft, passages, showErrors, withGroups = false, stepErrors, onChange }: RuleEditorProps) {
   const { t } = useTranslation();
   const id = useId();
   const { rule, groups } = draft;
@@ -109,6 +115,7 @@ export function RuleEditor({ draft, passages, showErrors, withGroups = false, on
   // The same rules as `apply_rule` in backend/app/modules/engine/apply.py.
   const unused = rule?.rule_type === "INTERPRETIVE" && (rule.condition_expr !== null || rule.exception_expr !== null);
   const noCondition = rule?.rule_type === "CONDITIONAL" && rule.condition_expr === null;
+  const unusedSteps = rule !== null && !isProcedure(rule) && rule.procedure !== undefined;
   return (
     <>
       {rule ? (
@@ -160,6 +167,7 @@ export function RuleEditor({ draft, passages, showErrors, withGroups = false, on
         <>
           <div role="status">
             {unused || noCondition ? <p>{t(unused ? "ruleEdit.unusedChecks" : "ruleEdit.noCondition")}</p> : null}
+            {unusedSteps ? <p>{t("ruleEdit.unusedSteps")}</p> : null}
           </div>
           <ConditionEditor
             title={t("ruleEdit.condition")}
@@ -175,6 +183,16 @@ export function RuleEditor({ draft, passages, showErrors, withGroups = false, on
             showErrors={showErrors}
             onChange={(exception_expr) => setRule({ exception_expr })}
           />
+          {isProcedure(rule) ? (
+            <StepsEditor
+              value={rule.procedure ?? EMPTY_PROCEDURE}
+              onChange={(procedure) => setRule({ procedure })}
+              errors={stepErrors}
+              passages={passages}
+              facts={factNames(draft.base)}
+              showErrors={showErrors}
+            />
+          ) : null}
         </>
       ) : null}
       {withGroups && groups ? (
@@ -193,68 +211,81 @@ export function DataView({ type, data, passages }: { type: string; data: ItemDat
     { name: "ruleEdit.condition", value: data.condition_expr },
     { name: "ruleEdit.exception", value: data.exception_expr },
   ];
+  const labelOf = ({ label, passage_item_id }: RuleLine) => (
+    <LabelMark
+      label={label}
+      reference={label === "TEXT" && passage_item_id ? refOf(passages, passage_item_id) : undefined}
+    />
+  );
   return (
-    <dl className="rule-lines">
-      {type === "rule" ? (
-        <>
-          <div>
-            <dt>{t("ruleEdit.type")}</dt>
-            <dd>{data.rule_type ? t(`ruleEdit.types.${data.rule_type}`) : t("notStated")}</dd>
-          </div>
-          <div>
-            <dt>{t("ruleEdit.school")}</dt>
-            <dd>{show(data.school)}</dd>
-          </div>
-          {data.computable_id ? (
+    <>
+      <dl className="rule-lines">
+        {type === "rule" ? (
+          <>
             <div>
-              <dt>{t("ruleEdit.function")}</dt>
-              <dd translate="no">{data.computable_id}</dd>
+              <dt>{t("ruleEdit.type")}</dt>
+              <dd>{data.rule_type ? t(`ruleEdit.types.${data.rule_type}`) : t("notStated")}</dd>
             </div>
-          ) : null}
-        </>
-      ) : null}
-      {names.map((name) => {
-        const line = data[name];
-        const passage = line?.passage_item_id;
-        return (
-          <div key={name}>
-            <dt>{t(name === "note" ? "ruleEdit.noteLine" : `rule.lines.${name}`)}</dt>
+            <div>
+              <dt>{t("ruleEdit.school")}</dt>
+              <dd>{show(data.school)}</dd>
+            </div>
+            {data.computable_id ? (
+              <div>
+                <dt>{t("ruleEdit.function")}</dt>
+                <dd translate="no">{data.computable_id}</dd>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {names.map((name) => {
+          const line = data[name];
+          return (
+            <div key={name}>
+              <dt>{t(name === "note" ? "ruleEdit.noteLine" : `rule.lines.${name}`)}</dt>
+              <dd>
+                <span className="rule-line-text">{show(line?.text)}</span>
+                {line && line.text !== NOT_STATED ? labelOf(line) : null}
+              </dd>
+            </div>
+          );
+        })}
+        {type === "rule"
+          ? conditions.map(({ name, value }) => (
+              <div key={name}>
+                <dt>{t(name)}</dt>
+                <dd>{value ? <ConditionText value={value} /> : t("condition.none")}</dd>
+              </div>
+            ))
+          : null}
+        {type === "rule" ? (
+          <div>
+            <dt>{t("ruleEdit.facts")}</dt>
+            <dd translate="no">{factNames(data).join(", ") || t("notStated")}</dd>
+          </div>
+        ) : null}
+        {type === "rule" || type === "claim" ? (
+          <div>
+            <dt>{t("ruleEdit.evidence")}</dt>
             <dd>
-              <span className="rule-line-text">{show(line?.text)}</span>
-              {line && line.text !== NOT_STATED ? (
-                <LabelMark
-                  label={line.label}
-                  reference={line.label === "TEXT" && passage ? refOf(passages, passage) : undefined}
-                />
-              ) : null}
+              {(data.evidence_groups ?? [])
+                .map((group) => group.map((id) => refOf(passages, id)).join(" + "))
+                .join("; ") || t("notStated")}
             </dd>
           </div>
-        );
-      })}
-      {type === "rule"
-        ? conditions.map(({ name, value }) => (
-            <div key={name}>
-              <dt>{t(name)}</dt>
-              <dd>{value ? <ConditionText value={value} /> : t("condition.none")}</dd>
-            </div>
-          ))
-        : null}
-      {type === "rule" ? (
-        <div>
-          <dt>{t("ruleEdit.facts")}</dt>
-          <dd translate="no">{factNames(data).join(", ") || t("notStated")}</dd>
-        </div>
+        ) : null}
+      </dl>
+      {type === "rule" && isProcedure(data) ? (
+        <ProcedureList purpose={data.purpose} materials={data.materials ?? []} steps={data.steps ?? []} labelOf={labelOf}>
+          {({ computable_id }) =>
+            computable_id ? (
+              <p>
+                {t("ruleEdit.function")}: <span translate="no">{computable_id}</span>
+              </p>
+            ) : null
+          }
+        </ProcedureList>
       ) : null}
-      {type === "rule" || type === "claim" ? (
-        <div>
-          <dt>{t("ruleEdit.evidence")}</dt>
-          <dd>
-            {(data.evidence_groups ?? [])
-              .map((group) => group.map((id) => refOf(passages, id)).join(" + "))
-              .join("; ") || t("notStated")}
-          </dd>
-        </div>
-      ) : null}
-    </dl>
+    </>
   );
 }

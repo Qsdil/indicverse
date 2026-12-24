@@ -235,7 +235,7 @@ def test_an_exception_in_a_closed_area_stays_out(db, rule, apart, connect):
     general, special = rule(), apart()
     connect((special, general))
     assert special.code in results(run(db))
-    special.area = "jyotisha"
+    special.area = "mantra_tantra"
     db.flush()
     assert set(results(run(db))) == {general.code}
 

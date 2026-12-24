@@ -1,7 +1,7 @@
 // These types match the JSON of backend/app/modules/knowledge (routes.py and types.py), and the
 // condition forms of backend/app/modules/engine/conditions.py.
 import type { SafetyFlag } from "./forge";
-import type { FactKind, FactValue, LineName, NodeStatus, RuleLine } from "./engine";
+import type { FactKind, FactValue, LineName, NodeStatus, ProcedureStep, RuleLine } from "./engine";
 
 /** A condition is an object with one operator. */
 export type Condition =
@@ -48,7 +48,7 @@ export const NODE_STATES = [
   "purged",
 ] as const satisfies NodeStatus[];
 
-export const RULE_TYPES = ["COMPUTABLE", "CONDITIONAL", "INTERPRETIVE"];
+export const RULE_TYPES = ["COMPUTABLE", "CONDITIONAL", "INTERPRETIVE", "PROCEDURE"];
 
 /** The data of a node. A rule and a claim have 12 lines. The other types have only a note. */
 export type ItemData = Partial<Record<LineName | "note", RuleLine>> & {
@@ -60,7 +60,15 @@ export type ItemData = Partial<Record<LineName | "note", RuleLine>> & {
   exception_expr?: Condition | null;
   computable_id?: string | null;
   needed_facts?: (string | NeededFact)[];
+  /** Only a procedure has a text in these fields. */
+  purpose?: RuleLine;
+  materials?: RuleLine[];
+  steps?: DataStep[];
 };
+
+export interface DataStep extends ProcedureStep {
+  computable_id: string | null;
+}
 
 export interface KnowledgeItem {
   item_id: string;

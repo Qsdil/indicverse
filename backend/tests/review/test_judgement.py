@@ -68,6 +68,7 @@ def test_a_reviewer_judges_the_verse_before_the_text_shows(client, db, draft, re
         "label": None,
         "text": None,
         "data": None,
+        "reason": None,
         "passage": None,
     }
     [source] = item["sources"]

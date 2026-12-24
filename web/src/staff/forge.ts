@@ -3,7 +3,7 @@ import type { Connection, DraftState, ForgeDraft } from "../api/forge";
 import type { RuleLine } from "../api/engine";
 import type { ItemData } from "../api/knowledge";
 import type { IconName } from "../components/LabelMark";
-import { needsPassage, readData, readLine, writeData, writeLine, type DataDraft } from "../components/ruleData";
+import { EMPTY_PROCEDURE, isProcedure, needsPassage, readData, readLine, writeData, writeLine, type DataDraft } from "../components/ruleData";
 
 export const DRAFTS = "/api/v1/forge/drafts";
 export const REVIEWS = "/api/v1/forge/reviews";
@@ -29,6 +29,7 @@ export const FORGE_ERRORS = {
   wrong_state: "forge.error.state",
   no_rule: "forge.error.noRule",
   no_evidence: "forge.error.noEvidence",
+  invalid_data: "knowledge.error.data",
   invalid_condition: "ruleEdit.error.condition",
   unknown_computable: "ruleEdit.error.function",
   fact_kind_conflict: "ruleEdit.error.factKind",
@@ -64,6 +65,21 @@ export function readEdit(draft: ForgeDraft): Edit {
     counter_cases: draft.counter_cases,
     questions: draft.questions.length > 0 ? draft.questions : [""],
   };
+}
+
+/**
+ * Give the edit for a save before the language model writes a procedure. An edit with steps becomes
+ * a procedure, because a save with a different type removes the steps of a person. The server
+ * refuses a procedure with no steps, so a procedure that nobody started keeps the old type until then.
+ */
+export function beforeSteps(edit: Edit, draft: ForgeDraft): Edit {
+  const { rule } = edit.rule;
+  if (!rule) return edit;
+  const typed = (rule_type: string) => ({ ...edit, rule: { ...edit.rule, rule: { ...rule, rule_type } } });
+  if (rule.procedure?.steps.length) return isProcedure(rule) ? edit : typed("PROCEDURE");
+  const started = JSON.stringify(rule.procedure ?? EMPTY_PROCEDURE) !== JSON.stringify(EMPTY_PROCEDURE);
+  if (!isProcedure(rule) || started) return edit;
+  return typed(draft.rule?.rule_type ?? "INTERPRETIVE");
 }
 
 /** Give the texts that are not empty. */

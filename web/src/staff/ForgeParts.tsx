@@ -5,7 +5,7 @@ import { LabelMark, Mark } from "../components/LabelMark";
 import { RefHandle } from "../components/RefHandle";
 import { refOf } from "../components/ruleData";
 import { DataView } from "../components/RuleEditor";
-import { ruleHandle, useRuleText } from "../components/ruleText";
+import { ruleHandle, useLineName, useRuleText } from "../components/ruleText";
 import type { Load } from "./hooks";
 import type { StepKind } from "./forge";
 import { Part } from "./PageParts";
@@ -166,13 +166,14 @@ export function DraftText({ draft }: { draft: ForgeDraft }) {
 export function Changes({ draft }: { draft: ForgeDraft }) {
   const { t } = useTranslation();
   const id = useId();
+  const lineName = useLineName();
   if (draft.line_changes.length === 0) return null;
   const text = ({ line, old_label, passage_item_id }: LineChange) => {
     const ref = passage_item_id ? refOf(draft.passages, passage_item_id) : t("forge.aVerse");
     if (line === "passages") return t("forge.change.passage", { ref });
     if (line === "evidence_groups") return t("forge.change.evidence", { ref });
     const claim = /^claims\.(\d+)$/.exec(line);
-    const name = claim ? t("forge.claim", { number: claim[1] }) : t(`rule.lines.${line}`);
+    const name = claim ? t("forge.claim", { number: claim[1] }) : lineName(line);
     return old_label === "TEXT" || old_label === "COMMENTATOR"
       ? t("forge.change.label", { name, label: t(`labels.${old_label}`) })
       : t("forge.change.reference", { name });
